@@ -3,6 +3,7 @@ module specter.dev/specter
 go 1.25.5
 
 require (
+	ergo.services/ergo v1.999.330
 	github.com/fergusstrange/embedded-postgres v1.34.0
 	github.com/google/jsonschema-go v0.4.4
 	github.com/google/uuid v1.6.0

@@ -37,8 +37,28 @@ func over(level string, limit, used, next spec.Budget) *Limit {
 	return nil
 }
 
-// Reserve sets aside a call's expected use, or says which budget has too little left.
-func (c *Control) Reserve(ctx context.Context, ref AgentRef, task string, estimate spec.Budget) (id string, limit *Limit, err error) {
+// near reports that 80% or more of a limit is already used.
+func near(level string, limit, used spec.Budget) []Limit {
+	var all []Limit
+	l, u := fields(limit), fields(used)
+	for i := range l {
+		if l[i] > 0 && u[i] >= l[i]-l[i]/5 {
+			all = append(all, Limit{level, fieldNames[i], u[i], l[i]})
+		}
+	}
+	return all
+}
+
+// Reservation is what was set aside for a call. If Over is set, the call may
+// not be made. Near lists limits that are at least 80% used.
+type Reservation struct {
+	ID   string
+	Over *Limit
+	Near []Limit
+}
+
+// Reserve sets aside a call's expected use, unless a budget has too little left.
+func (c *Control) Reserve(ctx context.Context, ref AgentRef, task string, estimate spec.Budget) (r Reservation, err error) {
 	err = c.asAgent(ctx, ref, func(w *write, run Run) error {
 		if _, err := w.openTask(ctx, ref, task); err != nil {
 			return err
@@ -51,20 +71,21 @@ func (c *Control) Reserve(ctx context.Context, ref AgentRef, task string, estima
 		if err != nil {
 			return err
 		}
-		if limit = over("role", a.Role.Budget, taskUsed, estimate); limit != nil {
+		if r.Over = over("role", a.Role.Budget, taskUsed, estimate); r.Over != nil {
 			return nil
 		}
-		if limit = over("run", run.Budget, run.Used, estimate); limit != nil {
+		if r.Over = over("run", run.Budget, run.Used, estimate); r.Over != nil {
 			return nil
 		}
-		id = uuid.NewString()
+		r.Near = append(near("role", a.Role.Budget, taskUsed), near("run", run.Budget, run.Used)...)
+		r.ID = uuid.NewString()
 		f := fields(estimate)
 		_, err = w.Exec(ctx, `INSERT INTO ledger (id, project, run_uid, task_uid, agent_uid, endpoint, model, state,
 			tokens, cached_tokens, turns, active_ms, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, 'reserved', $8, $9, $10, $11, now())`,
-			id, run.Project, run.UID, task, ref.UID, a.Role.Model.EndpointRef, a.Role.Model.Name, f[0], f[1], f[2], f[3])
+			r.ID, run.Project, run.UID, task, ref.UID, a.Role.Model.EndpointRef, a.Role.Model.Name, f[0], f[1], f[2], f[3])
 		return err
 	})
-	return id, limit, err
+	return r, err
 }
 
 // CommitReply stores a model's reply together with what it used.

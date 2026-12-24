@@ -24,14 +24,14 @@ const appRole = "specter_app"
 
 // appPassword is derived from the owner's, so nothing extra has to be stored.
 func appPassword(ownerURL string) (string, error) {
-	c, err := pgx.ParseConfig(ownerURL)
+	c, err := pgxpool.ParseConfig(ownerURL)
 	if err != nil {
 		return "", errors.New("the database URL is not valid") // the original error may repeat the URL
 	}
-	if c.Password == "" {
+	if c.ConnConfig.Password == "" {
 		return "", errors.New("the database URL must include a password")
 	}
-	h := hmac.New(sha256.New, []byte(c.Password))
+	h := hmac.New(sha256.New, []byte(c.ConnConfig.Password))
 	h.Write([]byte(appRole))
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -42,7 +42,11 @@ func Migrate(ctx context.Context, ownerURL string) error {
 	if err != nil {
 		return err
 	}
-	conn, err := pgx.Connect(ctx, ownerURL)
+	c, err := pgxpool.ParseConfig(ownerURL) // it also accepts pool settings
+	if err != nil {
+		return errors.New("the database URL is not valid")
+	}
+	conn, err := pgx.ConnectConfig(ctx, c.ConnConfig)
 	if err != nil {
 		return err
 	}

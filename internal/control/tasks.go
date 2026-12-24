@@ -2,6 +2,8 @@ package control
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -41,6 +44,7 @@ type Assignment struct {
 	AgentUID string
 	Address  string
 	Epoch    int64
+	State    string
 	Role     spec.Role
 	RuleSets []spec.RuleSet // in the order the model sees them
 	Endpoint spec.ModelEndpoint
@@ -143,7 +147,7 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 	var member string
 	var idx int
 	var runUID string
-	err := q.QueryRow(ctx, `SELECT uid, run_uid, member, idx, epoch FROM agents WHERE uid = $1`, agent).Scan(&a.AgentUID, &runUID, &member, &idx, &a.Epoch)
+	err := q.QueryRow(ctx, `SELECT uid, run_uid, member, idx, epoch, state FROM agents WHERE uid = $1`, agent).Scan(&a.AgentUID, &runUID, &member, &idx, &a.Epoch, &a.State)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, refuse("NotFound", "there is no such agent")
 	}
@@ -300,8 +304,8 @@ func (w *write) openTask(ctx context.Context, ref AgentRef, uid string) (Task, e
 }
 
 // FinishTask records a successful result. In this version a run has one task,
-// so the run ends with it.
-func (c *Control) FinishTask(ctx context.Context, ref AgentRef, uid string, r Result) error {
+// so the run ends with it. The record joins the conversation in the same transaction.
+func (c *Control) FinishTask(ctx context.Context, ref AgentRef, uid string, r Result, record ...model.Message) error {
 	return c.asAgent(ctx, ref, func(w *write, run Run) error {
 		t, err := w.openTask(ctx, ref, uid)
 		if err != nil {
@@ -311,6 +315,9 @@ func (c *Control) FinishTask(ctx context.Context, ref AgentRef, uid string, r Re
 			if err := checkResult(t.ResultSchema, r.Data); err != nil {
 				return refuse("InvalidResult", "data does not match the task's schema: %v", err)
 			}
+		}
+		if err := w.addMessages(ctx, ref, uid, record...); err != nil {
+			return err
 		}
 		return w.endRun(ctx, run, "Succeeded", "", &r)
 	})
@@ -365,7 +372,7 @@ func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Re
 	return nil
 }
 
-func (c *Control) BlockTask(ctx context.Context, ref AgentRef, uid, reason string) error {
+func (c *Control) BlockTask(ctx context.Context, ref AgentRef, uid, reason string, record ...model.Message) error {
 	return c.asAgent(ctx, ref, func(w *write, run Run) error {
 		if _, err := w.openTask(ctx, ref, uid); err != nil {
 			return err
@@ -374,6 +381,9 @@ func (c *Control) BlockTask(ctx context.Context, ref AgentRef, uid, reason strin
 			return err
 		}
 		if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Idle', reason = '' WHERE uid = $1`, ref.UID); err != nil {
+			return err
+		}
+		if err := w.addMessages(ctx, ref, uid, record...); err != nil {
 			return err
 		}
 		return w.audit(ctx, run.taskEntry("task.blocked", "succeeded", uid)) // the reason is model output, so it stays out
@@ -406,4 +416,19 @@ func (c *Control) ExpireTasks(ctx context.Context, now time.Time) error {
 	}
 	_, err = c.db.Exec(ctx, `DELETE FROM operations WHERE created_at < $1`, now.Add(-operationsKept))
 	return err
+}
+
+// DenyTool records a tool call that was refused before it ran.
+func (c *Control) DenyTool(ctx context.Context, ref AgentRef, task string, call model.ToolCall, code string) error {
+	return c.asAgent(ctx, ref, func(w *write, run Run) error {
+		e := run.taskEntry("tool.denied", "denied", task)
+		e.Target = audit.Target{Kind: "ToolCall", ID: task + "/" + call.ID, Name: call.Name}
+		e.Context.ToolCall = call.ID
+		e.Reason = &audit.Reason{Code: code}
+		sum := sha256.Sum256([]byte(call.Args))
+		const kept = 4 << 10
+		e.Details = map[string]any{"arguments": call.Args[:min(len(call.Args), kept)], "argumentsSize": len(call.Args),
+			"argumentsHash": "sha256:" + hex.EncodeToString(sum[:])}
+		return w.audit(ctx, e)
+	})
 }

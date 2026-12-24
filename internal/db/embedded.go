@@ -62,18 +62,62 @@ func Embedded(ctx context.Context, dir string) (string, func() error, error) {
 	if err != nil {
 		return fail(err)
 	}
+	programs, unpacked, err := programs()
+	if err != nil {
+		return fail(err)
+	}
 	var log bytes.Buffer
 	pg := embedded.NewDatabase(embedded.DefaultConfig().Version(embedded.V17).
 		Port(uint32(port)).Username("postgres").Password(password).
-		DataPath(data).RuntimePath(filepath.Join(dir, "runtime")).BinariesPath(filepath.Join(dir, "postgres-"+embeddedVersion)).
+		DataPath(data).RuntimePath(filepath.Join(dir, "runtime")).BinariesPath(programs).
 		StartParameters(map[string]string{"listen_addresses": "127.0.0.1", "unix_socket_directories": "", "max_connections": "200"}).
 		StartTimeout(time.Minute).Logger(&log))
-	if err := pg.Start(); err != nil {
+	err = pg.Start()
+	unpacked(err == nil)
+	if err != nil {
 		return fail(err)
 	}
 	u := url.URL{Scheme: "postgres", User: url.UserPassword("postgres", password), Host: fmt.Sprintf("127.0.0.1:%d", port),
 		Path: "/postgres", RawQuery: "sslmode=disable"}
 	return u.String(), func() error { defer unlock(); return pg.Stop() }, nil
+}
+
+// programs finds the shared folder for PostgreSQL's programs. If they are not
+// there yet, it returns holding a lock, so that one process unpacks them.
+// The caller reports whether that worked.
+func programs() (dir string, unpacked func(ok bool), err error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", nil, err
+	}
+	base = filepath.Join(base, "specter")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", nil, err
+	}
+	dir = filepath.Join(base, "postgres-"+string(embedded.V17))
+	marker := dir + ".complete"
+	f, err := os.OpenFile(dir+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return "", nil, err
+	}
+	if _, err := os.Stat(marker); err == nil {
+		f.Close()
+		return dir, func(bool) {}, nil
+	}
+	if err := os.RemoveAll(dir); err != nil { // left half-unpacked by an interrupted start
+		f.Close()
+		return "", nil, err
+	}
+	return dir, func(ok bool) {
+		if ok {
+			os.WriteFile(marker, nil, 0o600)
+		}
+		f.Close()
+	}, nil
 }
 
 // Secret reads a random value from a private file, creating it if needed.

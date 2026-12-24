@@ -2,6 +2,7 @@ package control
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,11 +25,11 @@ func lines(t *testing.T, pool *pgxpool.Pool) (states []string) {
 
 func reserve(t *testing.T, c *Control, ref AgentRef, task string, tokens int64) string {
 	t.Helper()
-	id, over, err := c.Reserve(ctx, ref, task, spec.Budget{Tokens: tokens, Turns: 1})
-	if err != nil || over != nil {
-		t.Fatalf("over %+v, %v", over, err)
+	r, err := c.Reserve(ctx, ref, task, spec.Budget{Tokens: tokens, Turns: 1})
+	if err != nil || r.Over != nil {
+		t.Fatalf("over %+v, %v", r.Over, err)
 	}
-	return id
+	return r.ID
 }
 
 func reply(text string) model.Message { return model.Message{Role: "assistant", Text: text} }
@@ -84,9 +85,9 @@ func TestReserveOverLimit(t *testing.T) {
 	c.SetRunBudget(ctx, by("b"), runKey("r1"), spec.Budget{Tokens: 1000})
 	id := reserve(t, c, ref, a.Task.UID, 900)
 	c.CommitReply(ctx, ref, id, nil, reply("hi"), &model.Usage{Tokens: 900}, 0)
-	_, over, err := c.Reserve(ctx, ref, a.Task.UID, spec.Budget{Tokens: 200, Turns: 1})
-	if err != nil || over == nil || *over != (Limit{Level: "run", Field: "tokens", Used: 900, Max: 1000}) {
-		t.Errorf("over %+v, %v", over, err)
+	r, err := c.Reserve(ctx, ref, a.Task.UID, spec.Budget{Tokens: 200, Turns: 1})
+	if err != nil || r.Over == nil || *r.Over != (Limit{Level: "run", Field: "tokens", Used: 900, Max: 1000}) {
+		t.Errorf("over %+v, %v", r.Over, err)
 	}
 	if l := lines(t, pool); len(l) != 1 {
 		t.Errorf("lines %v", l)
@@ -99,9 +100,9 @@ func TestTightestWins(t *testing.T) {
 	for range 10 {
 		c.CommitReply(ctx, ref, reserve(t, c, ref, a.Task.UID, 1), nil, reply("x"), &model.Usage{Tokens: 1}, 0)
 	}
-	_, over, err := c.Reserve(ctx, ref, a.Task.UID, spec.Budget{Tokens: 1, Turns: 1})
-	if err != nil || over == nil || over.Level != "role" || over.Field != "turns" {
-		t.Errorf("over %+v, %v", over, err)
+	r, err := c.Reserve(ctx, ref, a.Task.UID, spec.Budget{Tokens: 1, Turns: 1})
+	if err != nil || r.Over == nil || r.Over.Level != "role" || r.Over.Field != "turns" {
+		t.Errorf("over %+v, %v", r.Over, err)
 	}
 }
 
@@ -132,5 +133,33 @@ func TestConversationOrder(t *testing.T) {
 	got, err := c.Conversation(ctx, a.Task.UID)
 	if want := []model.Message{ask, call, result}; err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+func TestNearLimit(t *testing.T) {
+	c, _, a, ref := started(t, "")
+	c.SetRunBudget(ctx, by("b"), runKey("r1"), spec.Budget{Tokens: 1000})
+	for _, tt := range []struct {
+		tokens int64
+		near   []Limit
+	}{{799, nil}, {1, nil}, {1, []Limit{{"run", "tokens", 800, 1000}}}} {
+		r, err := c.Reserve(ctx, ref, a.Task.UID, spec.Budget{Tokens: tt.tokens, Turns: 1})
+		if err != nil || !reflect.DeepEqual(r.Near, tt.near) {
+			t.Errorf("near %+v, %v", r.Near, err)
+		}
+		c.CommitReply(ctx, ref, r.ID, nil, reply("x"), &model.Usage{Tokens: tt.tokens}, 0)
+	}
+}
+
+func TestDenyTool(t *testing.T) {
+	c, pool, a, ref := started(t, "")
+	long := strings.Repeat("x", 100<<10)
+	if err := c.DenyTool(ctx, ref, a.Task.UID, model.ToolCall{ID: "c1", Name: "fly", Args: long}, "ToolDenied"); err != nil {
+		t.Fatal(err)
+	}
+	es := entries(t, pool)
+	e := es[len(es)-1]
+	if e.Action != "tool.denied" || e.Outcome != "denied" || e.Target.Name != "fly" || e.Context.ToolCall != "c1" || e.Details["argumentsSize"] != float64(len(long)) {
+		t.Errorf("entry %+v", e)
 	}
 }

@@ -58,6 +58,9 @@ func New(t *testing.T) *pgxpool.Pool {
 func withDatabase(name string) string {
 	u, _ := url.Parse(serverURL)
 	u.Path = "/" + name
+	q := u.Query()
+	q.Set("pool_max_conns", "5") // tests run in parallel against one server
+	u.RawQuery = q.Encode()
 	return u.String()
 }
 
@@ -66,7 +69,11 @@ func OwnerURL(pool *pgxpool.Pool) string { return withDatabase(pool.Config().Con
 
 func Exec(t *testing.T, url, sql string) {
 	t.Helper()
-	conn, err := pgx.Connect(context.Background(), url)
+	c, err := pgxpool.ParseConfig(url) // it understands pool_max_conns
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.ConnectConfig(context.Background(), c.ConnConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
