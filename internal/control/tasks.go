@@ -370,7 +370,7 @@ func (c *Control) BlockTask(ctx context.Context, ref AgentRef, uid, reason strin
 		if _, err := w.openTask(ctx, ref, uid); err != nil {
 			return err
 		}
-		if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2 WHERE uid = $1`, uid, reason); err != nil {
+		if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2 WHERE uid = $1`, uid, strings.ReplaceAll(reason, "\x00", "")); err != nil {
 			return err
 		}
 		if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Idle', reason = '' WHERE uid = $1`, ref.UID); err != nil {

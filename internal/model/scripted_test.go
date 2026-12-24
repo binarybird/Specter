@@ -1,0 +1,105 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+const script = `
+replies:
+  - {text: "Thinking about it.", usage: {tokens: 100}}
+  - toolCalls: [{name: task_complete, args: {text: "Done."}}]
+    usage: {tokens: 50, cachedTokens: 80}
+    delay: 1ms
+`
+
+func load(t *testing.T, s string) *Scripted {
+	t.Helper()
+	p, err := LoadScript(strings.NewReader(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func after(n int) Request {
+	r := Request{System: "sys", Messages: []Message{{Role: "user", Text: "go"}}}
+	for range n {
+		r.Messages = append(r.Messages, Message{Role: "assistant", Text: "x"})
+	}
+	return r
+}
+
+func TestScriptChoosesByHistory(t *testing.T) {
+	ctx := context.Background()
+	for range 2 { // a fresh provider continues at the same place
+		m, u, err := load(t, script).Call(ctx, after(1))
+		if err != nil || len(m.ToolCalls) != 1 || m.ToolCalls[0].Name != "task_complete" || m.ToolCalls[0].Args != `{"text":"Done."}` ||
+			m.ToolCalls[0].ID == "" || *u != (Usage{Tokens: 50, CachedTokens: 80}) || m.Role != "assistant" {
+			t.Errorf("%+v %+v %v", m, u, err)
+		}
+	}
+	m, u, err := load(t, script).Call(ctx, after(0))
+	if err != nil || m.Text != "Thinking about it." || u.Tokens != 100 {
+		t.Errorf("%+v %+v %v", m, u, err)
+	}
+}
+
+func TestScriptExhausted(t *testing.T) {
+	_, _, err := load(t, script).Call(context.Background(), after(2))
+	var temporary *TemporaryError
+	if err == nil || errors.As(err, &temporary) || !strings.Contains(err.Error(), "reply 3") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestScriptErrorsHappenOnce(t *testing.T) {
+	p := load(t, "replies:\n  - {error: temporary}\n  - {text: ok}\n  - {error: permanent}\n  - {text: later}\n")
+	ctx := context.Background()
+	_, _, err := p.Call(ctx, after(0))
+	var temporary *TemporaryError
+	if !errors.As(err, &temporary) {
+		t.Fatalf("got %v", err)
+	}
+	if m, u, err := p.Call(ctx, after(0)); err != nil || m.Text != "ok" || u != nil {
+		t.Errorf("%+v %v %v", m, u, err)
+	}
+	if _, _, err := p.Call(ctx, after(1)); err == nil || errors.As(err, &temporary) {
+		t.Errorf("got %v", err)
+	}
+	if m, _, err := p.Call(ctx, after(1)); err != nil || m.Text != "later" {
+		t.Errorf("%+v %v", m, err)
+	}
+}
+
+func TestScriptMatch(t *testing.T) {
+	p := load(t, "replies:\n  - {match: apples, text: about apples}\n  - {match: pears, text: about pears}\n  - {text: end}\n")
+	r := Request{Messages: []Message{{Role: "user", Text: "tell me of pears"}}}
+	if m, _, err := p.Call(context.Background(), r); err != nil || m.Text != "about pears" {
+		t.Errorf("%+v %v", m, err)
+	}
+	r.Messages = append(r.Messages, Message{Role: "assistant"})
+	if m, _, err := p.Call(context.Background(), r); err != nil || m.Text != "end" {
+		t.Errorf("%+v %v", m, err)
+	}
+}
+
+func TestScriptCancel(t *testing.T) {
+	p := load(t, "replies:\n  - {text: slow, delay: 1h}\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, _, err := p.Call(ctx, after(0)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestScriptChecked(t *testing.T) {
+	for _, s := range []string{"replies: []", "replys: [{text: a}]", "replies: [{error: odd}]", "replies: [{delay: soon, text: a}]", ""} {
+		if _, err := LoadScript(strings.NewReader(s)); err == nil {
+			t.Errorf("%q accepted", s)
+		}
+	}
+}

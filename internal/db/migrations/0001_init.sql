@@ -84,7 +84,7 @@ CREATE TABLE tasks (
   reason        text NOT NULL DEFAULT '',
   input         jsonb NOT NULL,
   result_schema jsonb,
-  result        jsonb,
+  result        json,
   deadline      timestamptz NOT NULL,
   created_at    timestamptz NOT NULL
 );
@@ -94,7 +94,7 @@ CREATE TABLE messages (
   task_uid uuid NOT NULL REFERENCES tasks ON DELETE CASCADE,
   seq      bigint NOT NULL,
   epoch    bigint NOT NULL,
-  body     jsonb NOT NULL,
+  body     json NOT NULL,         -- not jsonb, which refuses some model output
   PRIMARY KEY (task_uid, seq)
 );
 
@@ -112,7 +112,6 @@ CREATE TABLE ledger (
   cached_tokens  bigint NOT NULL,
   turns          bigint NOT NULL,
   active_ms      bigint NOT NULL,
-  output_tokens  bigint NOT NULL DEFAULT 0,
   created_at     timestamptz NOT NULL
 );
 CREATE INDEX ledger_run ON ledger (run_uid);
