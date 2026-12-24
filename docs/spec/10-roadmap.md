@@ -189,7 +189,7 @@ Accepted for v1, and listed so that they are not mistaken for oversights:
 | Saved browser logins | Credentials through `secrets` on each start |
 | Deleting a person's data from transcripts | Delete whole runs |
 
-Later: external agents, stronger isolation, web UI, autoscaling, semantic search, multiple clusters, and a bundled MCP server for wrapping commands.
+Later: external agents, [outside controllers](09-extensions.md#writing-a-controller), stronger isolation, web UI, autoscaling, semantic search, multiple clusters, and a bundled MCP server for wrapping commands.
 
 ## Decisions for review
 
