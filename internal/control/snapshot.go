@@ -1,0 +1,95 @@
+package control
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/gowebpki/jcs"
+	"specter.dev/specter/internal/spec"
+)
+
+// Pin names one exact revision of a definition.
+type Pin struct {
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	UID      string `json:"uid"`
+	Revision int64  `json:"revision"`
+}
+
+// Snapshot is everything a run is pinned to, named by its hash.
+type Snapshot struct {
+	Hash string
+	Pins []Pin
+}
+
+// takeSnapshot pins a team and all that it refers to, at current revisions.
+func (w *write) takeSnapshot(ctx context.Context, team spec.Key) (Snapshot, error) {
+	seen := map[spec.Key]bool{}
+	var s Snapshot
+	for queue := []spec.Key{team}; len(queue) > 0; queue = queue[1:] {
+		k := queue[0]
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		o, err := get(ctx, w, k)
+		if err != nil {
+			return s, err
+		}
+		s.Pins = append(s.Pins, Pin{k.Kind, k.Name, o.UID, o.Revision})
+		queue = append(queue, o.Object.Refs()...)
+	}
+	slices.SortFunc(s.Pins, func(a, b Pin) int { return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name)) })
+	b, err := json.Marshal(s.Pins)
+	if err != nil {
+		return s, err
+	}
+	if b, err = jcs.Transform(b); err != nil {
+		return s, err
+	}
+	sum := sha256.Sum256(b)
+	s.Hash = "sha256:" + hex.EncodeToString(sum[:])
+	_, err = w.Exec(ctx, `INSERT INTO snapshots (hash, body) VALUES ($1, $2) ON CONFLICT DO NOTHING`, s.Hash, string(b))
+	return s, err
+}
+
+// pinned holds the definitions of a snapshot.
+type pinned map[string]any // "Kind name" to spec
+
+func loadSnapshot(ctx context.Context, q queryer, hash string) (pinned, error) {
+	var body string
+	if err := q.QueryRow(ctx, `SELECT body FROM snapshots WHERE hash = $1`, hash).Scan(&body); err != nil {
+		return nil, err
+	}
+	var pins []Pin
+	if err := json.Unmarshal([]byte(body), &pins); err != nil {
+		return nil, err
+	}
+	p := pinned{}
+	for _, pin := range pins {
+		var b []byte
+		if err := q.QueryRow(ctx, `SELECT spec FROM object_revisions WHERE uid = $1 AND revision = $2`, pin.UID, pin.Revision).Scan(&b); err != nil {
+			return nil, err
+		}
+		s, err := spec.DecodeSpec(pin.Kind, b)
+		if err != nil {
+			return nil, err
+		}
+		p[pin.Kind+" "+pin.Name] = s
+	}
+	return p, nil
+}
+
+func pin[T any](p pinned, kind, name string) (T, error) {
+	v, ok := p[kind+" "+name].(*T)
+	if !ok {
+		var none T
+		return none, fmt.Errorf("the snapshot has no %s %s", kind, name)
+	}
+	return *v, nil
+}

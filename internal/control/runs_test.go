@@ -1,0 +1,267 @@
+package control
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/spec"
+)
+
+func runKey(name string) spec.Key { return spec.Key{Project: "default", Kind: "TeamRun", Name: name} }
+
+func runYAML(name, extra string) string {
+	return "apiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: " + name + "}\nspec:\n  teamRef: solo\n  task: {input: {text: Say hello}" + extra + "}\n"
+}
+
+// started applies the example and one run, and starts its agent.
+func started(t *testing.T, extra string) (*Control, *pgxpool.Pool, Assignment, AgentRef) {
+	t.Helper()
+	c, pool := setup(t)
+	apply(t, c, "defs", example(t))
+	apply(t, c, "run", decode(t, runYAML("r1", extra)))
+	a := only(t, c)
+	a, err := c.StartAgent(ctx, a.AgentUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, pool, a, AgentRef{a.AgentUID, a.Epoch}
+}
+
+func only(t *testing.T, c *Control) Assignment {
+	t.Helper()
+	as, err := c.Assignments(ctx)
+	if err != nil || len(as) != 1 {
+		t.Fatalf("assignments %+v, %v", as, err)
+	}
+	return as[0]
+}
+
+func status(t *testing.T, c *Control, name string) *RunStatus {
+	t.Helper()
+	s, err := c.Get(ctx, runKey(name))
+	if err != nil || s.Status == nil {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	return s.Status
+}
+
+func TestCreateRun(t *testing.T) {
+	c, pool := setup(t)
+	apply(t, c, "1", append(decode(t, runYAML("r1", "")), example(t)...)) // the run is listed before what it needs
+	s := status(t, c, "r1")
+	if s.Phase != "Running" || s.Task.Phase != "Queued" || len(s.Agents) != 1 || s.Agents[0].Address != "r1/writer-0" ||
+		s.Agents[0].State != "Pending" || s.Budget.Tokens != 10000 {
+		t.Errorf("status %+v", s)
+	}
+	if d := time.Until(s.Task.Deadline); d < 23*time.Hour || d > 24*time.Hour {
+		t.Errorf("deadline in %v", d)
+	}
+	a := actions(t, pool)
+	if !slices.Contains(a, "run.created") || !slices.Contains(a, "task.created") {
+		t.Errorf("entries %v", a)
+	}
+	as := only(t, c)
+	if as.Address != "r1/writer-0" || as.Role.Description != "Writes short texts." || len(as.RuleSets) != 1 ||
+		as.Endpoint.Provider != "anthropic" || as.Task.Input.Text != "Say hello" {
+		t.Errorf("assignment %+v", as)
+	}
+}
+
+func TestCreateRunTwice(t *testing.T) {
+	c, pool := setup(t)
+	apply(t, c, "1", example(t))
+	for range 2 {
+		apply(t, c, "2", decode(t, runYAML("r1", "")))
+	}
+	only(t, c)
+	if n := len(slices.DeleteFunc(actions(t, pool), func(a string) bool { return a != "task.created" })); n != 1 {
+		t.Errorf("%d tasks", n)
+	}
+}
+
+func TestRunIsPinned(t *testing.T) {
+	c, _ := setup(t)
+	apply(t, c, "1", example(t))
+	apply(t, c, "2", decode(t, runYAML("r1", "")))
+	apply(t, c, "3", example(t, "what you are asked", "NEW"))
+	apply(t, c, "4", decode(t, runYAML("r2", "")))
+	as, err := c.Assignments(ctx)
+	if err != nil || len(as) != 2 {
+		t.Fatalf("%v %v", as, err)
+	}
+	slices.SortFunc(as, func(a, b Assignment) int { return strings.Compare(a.Address, b.Address) })
+	if strings.Contains(as[0].Role.Prompt.Text, "NEW") || !strings.Contains(as[1].Role.Prompt.Text, "NEW") {
+		t.Errorf("prompts %q, %q", as[0].Role.Prompt.Text, as[1].Role.Prompt.Text)
+	}
+	if as[0].Run.Snapshot == as[1].Run.Snapshot {
+		t.Error("the runs share a snapshot")
+	}
+}
+
+func TestRunIsImmutable(t *testing.T) {
+	c, _, _, _ := started(t, "")
+	_, err := c.Apply(ctx, by("x"), decode(t, strings.Replace(runYAML("r1", ""), "Say hello", "Say bye", 1)), ApplyOptions{})
+	wantCode(t, err, "ValidationFailed")
+	wantCode(t, c.Delete(ctx, by("y"), runKey("r1")), "InvalidRequest") // still active
+}
+
+func TestFinishTask(t *testing.T) {
+	c, pool, a, ref := started(t, "")
+	if err := c.FinishTask(ctx, ref, a.Task.UID, Result{Text: "Done."}); err != nil {
+		t.Fatal(err)
+	}
+	s := status(t, c, "r1")
+	if s.Phase != "Succeeded" || s.Task.Phase != "Succeeded" || s.Task.Result.Text != "Done." || s.Agents[0].State != "Stopped" {
+		t.Errorf("status %+v", s)
+	}
+	es := entries(t, pool)
+	last := es[len(es)-1]
+	if last.Action != "run.finished" || last.Configuration != a.Run.Snapshot {
+		t.Errorf("last entry %+v", last)
+	}
+	if e := es[len(es)-2]; e.Action != "task.finished" || e.Actor.Kind != "agent" || e.Actor.Name != "r1/writer-0" || e.Actor.Epoch != 1 || e.Context.Run != "r1" {
+		t.Errorf("entry %+v", e)
+	}
+	wantCode(t, c.FinishTask(ctx, ref, a.Task.UID, Result{Text: "Again."}), "TaskEnded")
+	if as, _ := c.Assignments(ctx); len(as) != 0 {
+		t.Errorf("assignments %v", as)
+	}
+	if err := c.Delete(ctx, by("del"), runKey("r1")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestResultSchema(t *testing.T) {
+	c, _, a, ref := started(t, ", resultSchema: {type: object, required: [title]}")
+	for _, r := range []Result{{Text: "x"}, {Data: json.RawMessage(`{"other": 1}`)}} {
+		wantCode(t, c.FinishTask(ctx, ref, a.Task.UID, r), "InvalidResult")
+	}
+	if s := status(t, c, "r1"); s.Task.Phase != "Running" {
+		t.Errorf("phase %s", s.Task.Phase)
+	}
+	if err := c.FinishTask(ctx, ref, a.Task.UID, Result{Data: json.RawMessage(`{"title": "t"}`)}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestStaleEpoch(t *testing.T) {
+	c, pool, a, old := started(t, "")
+	if b, err := c.StartAgent(ctx, a.AgentUID); err != nil || b.Epoch != 2 {
+		t.Fatalf("%+v %v", b, err)
+	}
+	wantCode(t, c.FinishTask(ctx, old, a.Task.UID, Result{Text: "old"}), "StaleEpoch")
+	wantCode(t, c.SetAgentState(ctx, old, "Failed", "x"), "StaleEpoch")
+	if s := status(t, c, "r1"); s.Phase != "Running" || s.Agents[0].Restarts != 1 {
+		t.Errorf("status %+v", s)
+	}
+	es, _ := audit.List(ctx, pool, audit.Filter{Stream: "default", Action: "agent.staleEpoch"})
+	if len(es) != 2 || es[0].Outcome != "denied" || es[0].Details["attempted"] != 1.0 || es[0].Details["current"] != 2.0 {
+		t.Errorf("entries %+v", es)
+	}
+}
+
+func TestDeadline(t *testing.T) {
+	c, _, _, _ := started(t, "")
+	if err := c.ExpireTasks(ctx, time.Now().Add(23*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, c, "r1"); s.Phase != "Running" {
+		t.Errorf("expired early: %+v", s)
+	}
+	if err := c.ExpireTasks(ctx, time.Now().Add(25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, c, "r1"); s.Phase != "Failed" || s.Reason != "DeadlineExceeded" || s.Task.Reason != "DeadlineExceeded" || s.Agents[0].State != "Stopped" {
+		t.Errorf("status %+v", s)
+	}
+}
+
+func TestPauseCancel(t *testing.T) {
+	c, pool, a, _ := started(t, "")
+	if err := c.PauseRun(ctx, by("p"), runKey("r1")); err != nil {
+		t.Fatal(err)
+	}
+	if as, _ := c.Assignments(ctx); len(as) != 0 {
+		t.Errorf("a paused run has assignments: %v", as)
+	}
+	if s := status(t, c, "r1"); !s.Paused || s.Agents[0].State != "Paused" {
+		t.Errorf("status %+v", s)
+	}
+	_, err := c.StartAgent(ctx, a.AgentUID)
+	wantCode(t, err, "NotRunnable")
+	if err := c.ResumeRun(ctx, by("r"), runKey("r1")); err != nil {
+		t.Fatal(err)
+	}
+	only(t, c)
+	if err := c.CancelRun(ctx, by("c"), runKey("r1")); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, c, "r1"); s.Phase != "Cancelled" || s.Task.Phase != "Cancelled" || s.Agents[0].State != "Stopped" {
+		t.Errorf("status %+v", s)
+	}
+	wantCode(t, c.ResumeRun(ctx, by("r2"), runKey("r1")), "InvalidRequest")
+	got := strings.Join(actions(t, pool), " ")
+	for _, a := range []string{"run.paused", "run.resumed", "run.cancelled", "task.finished"} {
+		if strings.Count(got, a) != 1 {
+			t.Errorf("%s: %s", a, got)
+		}
+	}
+}
+
+func TestResumeRestartsStoppedAgents(t *testing.T) {
+	c, pool, _, ref := started(t, "")
+	for i, state := range []string{"Paused", "Failed"} {
+		if err := c.SetAgentState(ctx, ref, state, "SomeReason"); err != nil {
+			t.Fatal(err)
+		}
+		if as, _ := c.Assignments(ctx); len(as) != 0 {
+			t.Errorf("%s agent has assignments", state)
+		}
+		if err := c.ResumeRun(ctx, by(state), runKey("r1")); err != nil {
+			t.Fatal(err)
+		}
+		a := only(t, c)
+		b, err := c.StartAgent(ctx, a.AgentUID)
+		if err != nil || b.Epoch != int64(i+2) {
+			t.Fatalf("%+v %v", b, err)
+		}
+		ref.Epoch = b.Epoch
+	}
+	if got := strings.Join(actions(t, pool), " "); strings.Count(got, "agent.failed") != 1 {
+		t.Error(got)
+	}
+}
+
+func TestSetRunBudget(t *testing.T) {
+	c, pool, _, ref := started(t, "")
+	c.SetAgentState(ctx, ref, "Paused", "BudgetExceeded")
+	if err := c.SetRunBudget(ctx, by("b"), runKey("r1"), spec.Budget{Tokens: 20000}); err != nil {
+		t.Fatal(err)
+	}
+	if a := only(t, c); a.Run.Budget.Tokens != 20000 {
+		t.Errorf("budget %+v", a.Run.Budget)
+	}
+	es, _ := audit.List(ctx, pool, audit.Filter{Stream: "default", Action: "run.budgetChanged"})
+	if len(es) != 1 {
+		t.Errorf("entries %v", es)
+	}
+}
+
+func TestBlockTask(t *testing.T) {
+	c, _, a, ref := started(t, "")
+	if err := c.BlockTask(ctx, ref, a.Task.UID, "No subject given"); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, c, "r1"); s.Phase != "Running" || s.Task.Phase != "Blocked" || s.Task.Reason != "No subject given" || s.Agents[0].State != "Idle" {
+		t.Errorf("status %+v", s)
+	}
+	if as, _ := c.Assignments(ctx); len(as) != 0 {
+		t.Error("a blocked task was assigned")
+	}
+	wantCode(t, c.ResumeRun(ctx, by("r"), runKey("r1")), "InvalidRequest")
+}

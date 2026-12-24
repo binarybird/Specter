@@ -27,12 +27,12 @@ type Change struct {
 }
 
 type Stored struct {
-	UID       string         `json:"uid"`
-	Revision  int64          `json:"revision"`
-	CreatedAt time.Time      `json:"createdAt"`
-	UpdatedAt time.Time      `json:"updatedAt"`
-	Object    spec.Object    `json:"object"`
-	Status    map[string]any `json:"status,omitempty"`
+	UID       string      `json:"uid"`
+	Revision  int64       `json:"revision"`
+	CreatedAt time.Time   `json:"createdAt"`
+	UpdatedAt time.Time   `json:"updatedAt"`
+	Object    spec.Object `json:"object"`
+	Status    *RunStatus  `json:"status,omitempty"`
 }
 
 // Apply stores all of the objects, or none.
