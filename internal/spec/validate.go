@@ -38,17 +38,33 @@ func (v *validator) add(field, code, format string, args ...any) {
 		Message: fmt.Sprintf(format, args...), Pos: position(v.o.file, v.o.lines, field)})
 }
 
-// Validate checks objects against each other and against those stored.
-func Validate(objs []*Object, stored Resolver) []Problem {
-	batch := map[Key]*Object{}
+// Duplicates finds objects with the same kind and name.
+func Duplicates(objs []*Object) []Problem {
+	first := map[Key]*Object{}
 	v := &validator{}
 	for _, o := range objs {
 		v.o = o
-		if first, dup := batch[o.Key()]; dup {
-			v.add("metadata.name", "DuplicateObject", "%s is defined twice: at %s and %s", o.Key(), first.Pos, o.Pos)
-			continue
+		f, dup := first[o.Key()]
+		switch {
+		case !dup:
+			first[o.Key()] = o
+		case o.Pos == "":
+			v.add("metadata.name", "DuplicateObject", "%s is defined twice", o.Key())
+		default:
+			v.add("metadata.name", "DuplicateObject", "%s is defined twice: at %s and %s", o.Key(), f.Pos, o.Pos)
 		}
-		batch[o.Key()] = o
+	}
+	return v.problems
+}
+
+// Validate checks objects against each other and against those stored.
+func Validate(objs []*Object, stored Resolver) []Problem {
+	batch := map[Key]*Object{}
+	v := &validator{problems: Duplicates(objs)}
+	for _, o := range objs {
+		if _, dup := batch[o.Key()]; !dup {
+			batch[o.Key()] = o
+		}
 	}
 	v.find = func(k Key) (*Object, bool) {
 		if o, ok := batch[k]; ok {

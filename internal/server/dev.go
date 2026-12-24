@@ -89,8 +89,9 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	agents := host.New(host.Options{Control: c, Provider: provider, System: system, Log: slog.New(slog.NewTextHandler(o.Log, nil))})
-	api := &http.Server{Handler: New(c, token, agents.Wake), ReadHeaderTimeout: 10 * time.Second}
+	log := slog.New(slog.NewTextHandler(o.Log, nil))
+	agents := host.New(host.Options{Control: c, Provider: provider, System: system, Log: log})
+	api := &http.Server{Handler: New(c, token, agents.Wake, log), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

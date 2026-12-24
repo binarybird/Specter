@@ -63,6 +63,12 @@ var run1 = spec.Key{Project: "default", Kind: "TeamRun", Name: "r1"}
 // start applies the one-agent team and a run, with a host that uses the script.
 func start(t *testing.T, script string, newEngine func() engine.Engine) *rig {
 	t.Helper()
+	return startWith(t, script, "", func(o *Options) { o.NewEngine = newEngine })
+}
+
+// startWith also takes the role's budget, and changes to the host's options.
+func startWith(t *testing.T, script, roleBudget string, edit func(*Options)) *rig {
+	t.Helper()
 	t.Parallel() // each test has its own database and actor system
 	p, err := model.LoadScript(strings.NewReader("replies:\n" + script))
 	if err != nil {
@@ -74,13 +80,19 @@ func start(t *testing.T, script string, newEngine func() engine.Engine) *rig {
 		t.Fatal(err)
 	}
 	r := &rig{T: t, Control: control.New(pool), pool: pool, model: &recorder{Provider: p}}
-	r.host = New(Options{Control: r.Control, Provider: r.model, System: system, NewEngine: newEngine,
-		Backoff: func(int) time.Duration { return 5 * time.Millisecond }, Interval: 20 * time.Millisecond})
+	o := Options{Control: r.Control, Provider: r.model, System: system,
+		Backoff: func(int) time.Duration { return 5 * time.Millisecond }, Interval: 20 * time.Millisecond}
+	edit(&o)
+	r.host = New(o)
 	b, err := os.ReadFile("../spec/testdata/one-agent.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.apply(string(b) + "---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: solo, task: {input: {text: Say hello}}, budget: {tokens: 1000000}}\n")
+	defs := string(b)
+	if roleBudget != "" {
+		defs = strings.Replace(defs, "budget: {turns: 10}", "budget: "+roleBudget, 1)
+	}
+	r.apply(defs + "---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: solo, task: {input: {text: Say hello}}, budget: {tokens: 1000000}}\n")
 	c, cancel := context.WithCancel(ctx)
 	ended := make(chan error, 1)
 	go func() { ended <- r.host.Run(c) }()
@@ -374,4 +386,31 @@ func TestTooManyRefusals(t *testing.T) {
 	if n := r.count("tool.denied"); n != 30 {
 		t.Errorf("%d entries", n)
 	}
+}
+
+func TestRoleLimitIsNamed(t *testing.T) {
+	r := startWith(t, "  - {text: a}\n"+done, "{turns: 1}", func(*Options) {})
+	s := r.agentIs("Paused", "BudgetExceeded")
+	if l := s.Agents[0].Limit; l == nil || l.Level != "role" || l.Field != "turns" || l.Max != 1 {
+		t.Errorf("limit %+v", l)
+	}
+}
+
+func TestPauseAndResumeWhileWaitingToRetry(t *testing.T) {
+	r := startWith(t, "  - {error: temporary}\n"+done, "", func(o *Options) {
+		o.Backoff = func(int) time.Duration { return time.Hour }
+	})
+	r.calls(1)
+	r.until("waiting", func(*control.RunStatus) bool {
+		var open int
+		r.pool.QueryRow(ctx, `SELECT count(*) FROM ledger WHERE state = 'reserved'`).Scan(&open)
+		return open == 0
+	})
+	if err := r.PauseRun(ctx, by("p"), run1); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ResumeRun(ctx, by("r"), run1); err != nil {
+		t.Fatal(err)
+	}
+	r.succeeds()
 }

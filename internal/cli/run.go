@@ -163,6 +163,19 @@ func (c *cli) printResult(s *control.RunStatus) {
 	}
 }
 
+// stuck says why an agent will not go on by itself, and what to do.
+func stuck(run string, a control.AgentStatus) error {
+	switch {
+	case a.Limit != nil && a.Limit.Level == "role":
+		return fmt.Errorf("%s has reached its role's limit of %s, which is fixed for this run. "+
+			"Cancel it with `specter run cancel %s`, raise the limit in the role, and start another", a.Address, a.Limit, run)
+	case a.Limit != nil:
+		return fmt.Errorf("%s has reached the run's limit of %s. Raise it with `specter run budget %s`", a.Address, a.Limit, run)
+	}
+	return fmt.Errorf("%s will not go on by itself (%s). After dealing with the cause, use `specter run resume %s`",
+		a.Address, withReason(a.State, a.Reason), run)
+}
+
 // follow prints each change until the run ends, or cannot go on by itself.
 func (c *cli) follow(run string) error {
 	var last string
@@ -194,8 +207,7 @@ func (c *cli) follow(run string) error {
 		}
 		for _, a := range s.Agents {
 			if a.State == "Paused" || a.State == "Failed" {
-				return fmt.Errorf("%s is %s and will not go on by itself. After dealing with the cause, use `specter run resume %s`",
-					a.Address, strings.ToLower(withReason(a.State, a.Reason)), s.Name)
+				return stuck(s.Name, a)
 			}
 		}
 		time.Sleep(300 * time.Millisecond)

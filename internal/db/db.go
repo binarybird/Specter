@@ -52,12 +52,21 @@ func Migrate(ctx context.Context, ownerURL string) error {
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
 	// Hex digits need no quoting. The role belongs to the whole server, so it may exist already.
-	_, err = conn.Exec(ctx, fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD '%s'`, appRole, password))
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) && (pg.Code == "42710" || pg.Code == "23505") {
+	// Look first, because PostgreSQL logs a failing statement, and this one holds the password.
+	var exists bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)`, appRole).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		_, err = conn.Exec(ctx, fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD '%s'`, appRole, password))
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && (pg.Code == "42710" || pg.Code == "23505") {
+			exists, err = true, nil // created by another process just now
+		}
+	}
+	if exists {
 		if app, loginErr := Open(ctx, ownerURL); loginErr == nil {
 			app.Close()
-			err = nil
 		} else {
 			_, err = conn.Exec(ctx, fmt.Sprintf(`ALTER ROLE %s LOGIN PASSWORD '%s'`, appRole, password))
 		}

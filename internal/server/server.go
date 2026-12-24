@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ type server struct {
 	control *control.Control
 	token   [32]byte
 	wake    func()
+	log     *slog.Logger
 
 	mu         sync.Mutex
 	lastFailed time.Time
@@ -33,8 +35,8 @@ type server struct {
 
 // New returns the API. Calls need the token. wake is called after each change,
 // so that new work starts at once.
-func New(c *control.Control, token string, wake func()) http.Handler {
-	s := &server{control: c, token: sha256.Sum256([]byte(token)), wake: wake}
+func New(c *control.Control, token string, wake func(), log *slog.Logger) http.Handler {
+	s := &server{control: c, token: sha256.Sum256([]byte(token)), wake: wake, log: log}
 	mux := http.NewServeMux()
 	for _, r := range routes {
 		mux.HandleFunc(r.pattern, func(w http.ResponseWriter, req *http.Request) { s.serve(w, req, r) })
@@ -88,6 +90,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	c := &call{r, s.control, control.Caller{Actor: admin, OperationKey: r.Header.Get("Idempotency-Key"), RequestID: id}}
 	out, err := rt.run(r.Context(), c)
 	if err != nil {
+		var known *control.Error
+		if !errors.As(err, &known) && r.Context().Err() == nil {
+			s.log.Error("request failed", "request", id, "method", r.Method, "path", r.URL.Path, "error", err)
+		}
 		fail(w, id, err)
 		return
 	}

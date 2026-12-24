@@ -21,7 +21,7 @@ type Control interface {
 	Assignments(ctx context.Context) ([]control.Assignment, error)
 	Agent(ctx context.Context, agentUID string) (control.AgentStatus, error)
 	StartAgent(ctx context.Context, agentUID string) (control.Assignment, error)
-	SetAgentState(ctx context.Context, ref control.AgentRef, state, reason string) error
+	SetAgentState(ctx context.Context, ref control.AgentRef, state, reason string, over ...control.Limit) error
 	RecoverReservations(ctx context.Context, agentUID string) error
 	ExpireTasks(ctx context.Context, now time.Time) error
 

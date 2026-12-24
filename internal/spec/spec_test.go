@@ -215,3 +215,20 @@ func TestDuration(t *testing.T) {
 		}
 	}
 }
+
+// PostgreSQL cannot store NUL in JSON, so it must be refused with a reason.
+func TestNULRefused(t *testing.T) {
+	for old, field := range map[string]string{
+		"text: Write in plain English.": "spec.text",
+		"metadata: {name: house-rules}": "metadata.labels.a",
+	} {
+		text := map[string]string{"spec.text": `text: "a\0b"`, "metadata.labels.a": `metadata: {name: house-rules, labels: {a: "\0"}}`}[field]
+		_, problems := Decode("x", strings.NewReader(strings.Replace(example(t), old, text, 1)))
+		if len(problems) != 1 || problems[0].Field != field || !strings.Contains(problems[0].Message, "NUL") {
+			t.Errorf("%s: %v", field, problems)
+		}
+	}
+	if _, problems := DecodeJSON([]byte(`{"apiVersion":"specter/v1alpha1","kind":"RuleSet","metadata":{"name":"a"},"spec":{"text":"\u0000"}}`)); len(problems) != 1 {
+		t.Errorf("%v", problems)
+	}
+}

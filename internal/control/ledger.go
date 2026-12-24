@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -136,4 +137,13 @@ func (w *write) settle(ctx context.Context, ref AgentRef, reservation string, u 
 func (c *Control) RecoverReservations(ctx context.Context, agentUID string) error {
 	_, err := c.db.Exec(ctx, `UPDATE ledger SET state = 'estimated' WHERE agent_uid = $1 AND state = 'reserved'`, agentUID)
 	return err
+}
+
+var limitNames = map[string]string{"tokens": "tokens", "cachedTokens": "cached tokens", "turns": "turns"}
+
+func (l Limit) String() string {
+	if l.Field == "activeTime" {
+		return (time.Duration(l.Max) * time.Millisecond).String() + " of active time"
+	}
+	return fmt.Sprintf("%d %s", l.Max, limitNames[l.Field])
 }

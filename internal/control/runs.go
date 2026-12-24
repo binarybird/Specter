@@ -40,6 +40,7 @@ type AgentStatus struct {
 	Address  string `json:"address"`
 	State    string `json:"state"` // Pending, Active, Idle, Paused, Stopped or Failed
 	Reason   string `json:"reason,omitempty"`
+	Limit    *Limit `json:"limit,omitempty"` // set when the reason is BudgetExceeded
 	Epoch    int64  `json:"epoch"`
 	Restarts int    `json:"restarts"`
 }
@@ -174,7 +175,8 @@ func (w *write) updateRun(ctx context.Context, k spec.Key, uid string, next *spe
 		if _, err := w.Exec(ctx, `UPDATE runs SET budget = $2 WHERE uid = $1`, uid, b); err != nil {
 			return err
 		}
-		if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE run_uid = $1 AND state = 'Paused' AND reason = 'BudgetExceeded'`, uid); err != nil {
+		if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE run_uid = $1 AND state = 'Paused' AND reason = 'BudgetExceeded'
+			AND coalesce(limit_reached->>'level', 'run') = 'run'`, uid); err != nil {
 			return err
 		}
 		e := run.entry("run.budgetChanged", "succeeded")
@@ -254,6 +256,16 @@ func (c *Control) ResumeRun(ctx context.Context, by Caller, k spec.Key) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		agents, err := getAgents(ctx, w, `a.run_uid = $1`, run.UID)
+		if err != nil {
+			return err
+		}
+		for _, a := range agents {
+			if a.Limit != nil && a.Limit.Level == "role" {
+				return refuse("InvalidRequest", "%s has reached its role's limit of %s, which is fixed for this run. "+
+					"Cancel the run, raise the limit in the role, and start another.", a.Address, a.Limit)
+			}
+		}
 		if err := w.editRun(ctx, s, func(r *spec.TeamRun) { r.Paused = false }); err != nil {
 			return err
 		}
@@ -267,8 +279,9 @@ func (c *Control) ResumeRun(ctx context.Context, by Caller, k spec.Key) error {
 
 // SetRunBudget changes the limits that b names, and keeps the others.
 func (c *Control) SetRunBudget(ctx context.Context, by Caller, k spec.Key, b spec.Budget) error {
-	return c.onRun(ctx, by, k, "budget", b, func(w *write, s Stored, _ Run) error {
+	return c.onRun(ctx, by, k, "budget", b, func(w *write, s Stored, run Run) error {
 		return w.editRun(ctx, s, func(r *spec.TeamRun) {
+			r.Budget = run.Budget // which may come from the team
 			set := func(to *int64, n int64) {
 				if n != 0 {
 					*to = n

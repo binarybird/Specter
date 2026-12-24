@@ -89,7 +89,8 @@ func getTask(ctx context.Context, q queryer, where, uid string) (Task, error) {
 }
 
 func getAgents(ctx context.Context, q queryer, where, uid string) ([]AgentStatus, error) {
-	rows, err := q.Query(ctx, `SELECT a.uid, o.name, a.member, a.idx, a.state, a.reason, a.epoch, a.restarts
+	rows, err := q.Query(ctx, `SELECT a.uid, o.name, a.member, a.idx, a.state, a.reason, a.epoch, a.restarts,
+			CASE WHEN a.reason = 'BudgetExceeded' THEN a.limit_reached END
 		FROM agents a JOIN objects o ON o.uid = a.run_uid WHERE `+where, uid)
 	if err != nil {
 		return nil, err
@@ -98,7 +99,7 @@ func getAgents(ctx context.Context, q queryer, where, uid string) ([]AgentStatus
 		var a AgentStatus
 		var run, member string
 		var idx int
-		err := row.Scan(&a.UID, &run, &member, &idx, &a.State, &a.Reason, &a.Epoch, &a.Restarts)
+		err := row.Scan(&a.UID, &run, &member, &idx, &a.State, &a.Reason, &a.Epoch, &a.Restarts, &a.Limit)
 		a.Address = address(run, member, idx)
 		return a, err
 	})
@@ -206,14 +207,15 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 func (c *Control) StartAgent(ctx context.Context, agent string) (Assignment, error) {
 	var a Assignment
 	err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
-		w := &write{Tx: tx}
+		w := &write{Tx: tx, actor: systemActor, operation: uuid.NewString()}
 		var runUID string
 		if err := tx.QueryRow(ctx, `SELECT run_uid FROM agents WHERE uid = $1`, agent).Scan(&runUID); errors.Is(err, pgx.ErrNoRows) {
 			return refuse("NotFound", "there is no such agent")
 		} else if err != nil {
 			return err
 		}
-		if _, err := w.lockRun(ctx, runUID); err != nil {
+		run, err := w.lockRun(ctx, runUID)
+		if err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE agents a SET epoch = epoch + 1, state = 'Active', reason = '',
@@ -228,10 +230,15 @@ func (c *Control) StartAgent(ctx context.Context, agent string) (Assignment, err
 		if _, err := tx.Exec(ctx, `UPDATE tasks SET phase = 'Running' WHERE agent_uid = $1 AND phase = 'Queued'`, agent); err != nil {
 			return err
 		}
-		a, err = assignment(ctx, tx, agent)
-		return err
+		if a, err = assignment(ctx, tx, agent); err != nil {
+			return err
+		}
+		e := run.entry("agent.started", "succeeded")
+		e.Target = audit.Target{Kind: "Agent", ID: agent, Name: a.Address}
+		e.Details = map[string]any{"epoch": a.Epoch}
+		return w.audit(ctx, e)
 	})
-	return a, err
+	return a, wrap(err)
 }
 
 // asAgent makes a change on behalf of one start of an agent.
@@ -270,12 +277,16 @@ func (c *Control) asAgent(ctx context.Context, ref AgentRef, fn func(*write, Run
 	return stale
 }
 
-// SetAgentState records that an agent paused or failed.
-func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason string) error {
+// SetAgentState records that an agent paused or failed, and the limit it reached if that is why.
+func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason string, over ...Limit) error {
 	return c.asAgent(ctx, ref, func(w *write, run Run) error {
+		var limit *Limit
+		if len(over) > 0 {
+			limit = &over[0]
+		}
 		var restarts int
-		err := w.QueryRow(ctx, `UPDATE agents SET state = $2, reason = $3 WHERE uid = $1 AND state NOT IN ('Stopped', 'Failed')
-			AND NOT (state = 'Paused' AND $2 = 'Paused') RETURNING restarts`, ref.UID, state, reason).Scan(&restarts)
+		err := w.QueryRow(ctx, `UPDATE agents SET state = $2, reason = $3, limit_reached = $4 WHERE uid = $1 AND state NOT IN ('Stopped', 'Failed')
+			AND NOT (state = 'Paused' AND $2 = 'Paused') RETURNING restarts`, ref.UID, state, reason, limit).Scan(&restarts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // it stopped for another reason first
 		}
@@ -283,6 +294,9 @@ func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason
 			return err
 		}
 		e := run.entry("agent.paused", "succeeded")
+		if limit != nil {
+			e.Details = map[string]any{"limit": limit}
+		}
 		if state == "Failed" {
 			e = run.entry("agent.failed", "failed")
 			e.Details = map[string]any{"restarts": restarts}
@@ -357,7 +371,7 @@ func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Re
 		return err
 	}
 	outcome := "succeeded"
-	if phase == "Failed" {
+	if phase != "Succeeded" { // the phase tells a failure from a cancellation
 		outcome = "failed"
 	}
 	for _, e := range []audit.Entry{run.taskEntry("task.finished", outcome, t.UID), run.entry("run.finished", outcome)} {

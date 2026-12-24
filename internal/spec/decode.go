@@ -180,6 +180,9 @@ func (d *decoder) object(value any) *Object {
 		delete(meta, k)
 	}
 	before := len(d.problems)
+	for _, part := range []string{"metadata", "spec"} {
+		d.noNUL(top[part], part)
+	}
 	d.check(top["metadata"], reflect.TypeFor[Meta](), "metadata")
 	o.Spec = create()
 	d.check(top["spec"], reflect.TypeOf(o.Spec).Elem(), "spec")
@@ -193,6 +196,25 @@ func (d *decoder) object(value any) *Object {
 	o.Metadata.Name, o.Metadata.Project = d.key.Name, d.key.Project
 	defaults(o.Spec)
 	return o
+}
+
+// noNUL refuses the one character that PostgreSQL cannot store in JSON.
+func (d *decoder) noNUL(value any, path string) {
+	switch v := value.(type) {
+	case string:
+		if strings.Contains(v, "\x00") {
+			d.add(path, "InvalidValue", "must not contain the NUL character")
+		}
+	case []any:
+		for i, item := range v {
+			d.noNUL(item, fmt.Sprintf("%s[%d]", path, i))
+		}
+	case map[string]any:
+		for _, name := range sortedKeys(v) {
+			d.noNUL(name, path)
+			d.noNUL(v[name], join(path, name))
+		}
+	}
 }
 
 func defaults(s any) {

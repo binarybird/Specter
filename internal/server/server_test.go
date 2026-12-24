@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/db/dbtest"
@@ -23,13 +25,16 @@ type rig struct {
 	*testing.T
 	url     string
 	control *control.Control
+	pool    *pgxpool.Pool
+	log     bytes.Buffer
 	woken   int
 }
 
 func start(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{T: t, control: control.New(dbtest.New(t))}
-	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken++ }))
+	pool := dbtest.New(t)
+	r := &rig{T: t, control: control.New(pool), pool: pool}
+	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken++ }, slog.New(slog.NewTextHandler(&r.log, nil))))
 	t.Cleanup(s.Close)
 	r.url = s.URL
 	return r
@@ -216,5 +221,21 @@ func TestForeignHostRefused(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 403 {
 		t.Errorf("status %d", res.StatusCode)
+	}
+}
+
+// The caller is not told the cause of an unexpected error, so the log must hold it.
+func TestUnexpectedErrorsLogged(t *testing.T) {
+	r := start(t)
+	r.pool.Close()
+	got := r.do("GET", "/v1/projects/default/roles", "", "")
+	r.want(got, 503, `"Unavailable"`)
+	if strings.Contains(got.body, "closed pool") {
+		t.Error("the cause was sent")
+	}
+	var e struct{ Request string }
+	json.Unmarshal([]byte(got.body), &e)
+	if log := r.log.String(); !strings.Contains(log, "closed pool") || !strings.Contains(log, e.Request) {
+		t.Errorf("log %q", log)
 	}
 }

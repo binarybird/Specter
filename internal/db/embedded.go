@@ -31,6 +31,10 @@ func Embedded(ctx context.Context, dir string) (string, func() error, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
 	}
+	// Links are resolved, because stopLeftover compares this with a process's own folder.
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return "", nil, err
+	}
 	unlock, err := lock(filepath.Join(dir, "lock"))
 	if err != nil {
 		return "", nil, fmt.Errorf("the data directory %s is in use by another process", dir)

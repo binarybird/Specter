@@ -116,7 +116,10 @@ func (d *daemon) until(path, text string) string {
 }
 
 func TestKillDuringModelCall(t *testing.T) {
-	data := t.TempDir()
+	data := filepath.Join(t.TempDir(), "link") // a symbolic link must not hide the leftover PostgreSQL
+	if err := os.Symlink(t.TempDir(), data); err != nil {
+		t.Fatal(err)
+	}
 	script := filepath.Join(data, "script.yaml")
 	os.WriteFile(script, []byte(`replies:
   - {text: First., usage: {tokens: 10}}

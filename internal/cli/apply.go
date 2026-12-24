@@ -121,6 +121,9 @@ func (c *cli) apply(args []string) error {
 
 // send applies objects, and adds file positions to the problems found.
 func (c *cli) send(objs []*spec.Object, dry bool, revision int64) ([]control.Change, error) {
+	if p := spec.Duplicates(objs); len(p) > 0 {
+		return nil, &control.Error{Code: "ValidationFailed", Message: p[0].Message, Fields: p}
+	}
 	var out struct{ Changes []control.Change }
 	err := c.call("POST", "/v1/apply", map[string]any{"objects": objs, "dryRun": dry, "ifRevision": revision}, &out)
 	if e, ok := err.(*control.Error); ok {

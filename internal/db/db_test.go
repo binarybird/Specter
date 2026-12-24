@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"specter.dev/specter/internal/db"
@@ -102,5 +103,29 @@ func TestEmbeddedGuards(t *testing.T) {
 	}
 	if _, err := os.Stat(version); err != nil {
 		t.Error("the data was removed")
+	}
+}
+
+// PostgreSQL logs failing statements, and creating the role holds a password.
+func TestMigrateCausesNoErrors(t *testing.T) {
+	pool := dbtest.New(t)
+	u := dbtest.OwnerURL(pool)
+	ctx := context.Background()
+	stats := func() (commits, rollbacks int) {
+		if err := pool.QueryRow(ctx, `SELECT xact_commit, xact_rollback FROM pg_stat_database WHERE datname = current_database()`).Scan(&commits, &rollbacks); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	time.Sleep(200 * time.Millisecond) // counts arrive when a connection closes
+	_, before := stats()
+	for range 3 {
+		if err := db.Migrate(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, after := stats(); after != before {
+		t.Errorf("%d statements failed", after-before)
 	}
 }

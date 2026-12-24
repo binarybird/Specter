@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -23,7 +24,7 @@ const example = "../spec/testdata/one-agent.yaml"
 
 func start(t *testing.T) (url string) {
 	t.Helper()
-	s := httptest.NewServer(server.New(control.New(dbtest.New(t)), "tok", func() {}))
+	s := httptest.NewServer(server.New(control.New(dbtest.New(t)), "tok", func() {}, slog.New(slog.DiscardHandler)))
 	t.Cleanup(s.Close)
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
@@ -170,5 +171,29 @@ func TestUnreachable(t *testing.T) {
 func TestControlCharactersRemoved(t *testing.T) {
 	if got := clean("a\x1b[31mred\x07\n\tb\u009b"); got != "a[31mred\n\tb" {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestApplyDuplicate(t *testing.T) {
+	start(t)
+	rule := "text: Write in plain English.\n"
+	path := file(t, rule, rule+"---\napiVersion: specter/v1alpha1\nkind: RuleSet\nmetadata: {name: house-rules}\nspec: {text: Other.}\n")
+	r := specter("apply", "-f", path)
+	want(t, r, 1, "defined twice", "team.yaml:9 and ", "team.yaml:15")
+}
+
+func TestStuckSaysWhatToDo(t *testing.T) {
+	agent := control.AgentStatus{Address: "r1/writer-0", State: "Paused", Reason: "BudgetExceeded",
+		Limit: &control.Limit{Level: "role", Field: "turns", Used: 10, Max: 10}}
+	if got := stuck("r1", agent).Error(); !strings.Contains(got, "role's limit of 10 turns") || !strings.Contains(got, "run cancel r1") || strings.Contains(got, "resume") {
+		t.Error(got)
+	}
+	agent.Limit = &control.Limit{Level: "run", Field: "tokens", Max: 500}
+	if got := stuck("r1", agent).Error(); !strings.Contains(got, "run's limit of 500 tokens") || !strings.Contains(got, "run budget r1") {
+		t.Error(got)
+	}
+	agent = control.AgentStatus{Address: "r1/writer-0", State: "Failed", Reason: "CrashLimit"}
+	if got := stuck("r1", agent).Error(); !strings.Contains(got, "CrashLimit") || !strings.Contains(got, "run resume r1") {
+		t.Error(got)
 	}
 }

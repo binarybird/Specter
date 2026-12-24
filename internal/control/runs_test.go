@@ -265,3 +265,61 @@ func TestBlockTask(t *testing.T) {
 	}
 	wantCode(t, c.ResumeRun(ctx, by("r"), runKey("r1")), "InvalidRequest")
 }
+
+func TestBudgetKeepsTeamLimits(t *testing.T) {
+	c, _ := setup(t)
+	apply(t, c, "defs", example(t, "runBudget: {tokens: 10000}", "runBudget: {tokens: 10000, turns: 7}"))
+	apply(t, c, "run", decode(t, runYAML("r1", "")))
+	if err := c.SetRunBudget(ctx, by("b"), runKey("r1"), spec.Budget{Tokens: 20000}); err != nil {
+		t.Fatal(err)
+	}
+	if b := status(t, c, "r1").Budget; b != (spec.Budget{Tokens: 20000, Turns: 7}) {
+		t.Errorf("budget %+v", b)
+	}
+}
+
+func TestRoleLimitCannotBeResumed(t *testing.T) {
+	c, _, _, ref := started(t, "")
+	limit := Limit{Level: "role", Field: "turns", Used: 10, Max: 10}
+	if err := c.SetAgentState(ctx, ref, "Paused", "BudgetExceeded", limit); err != nil {
+		t.Fatal(err)
+	}
+	if a := status(t, c, "r1").Agents[0]; a.Limit == nil || *a.Limit != limit {
+		t.Errorf("agent %+v", a)
+	}
+	e := wantCode(t, c.ResumeRun(ctx, by("r"), runKey("r1")), "InvalidRequest")
+	if !strings.Contains(e.Message, "limit of 10 turns") {
+		t.Error(e.Message)
+	}
+	// A larger run budget does not help either.
+	if err := c.SetRunBudget(ctx, by("b"), runKey("r1"), spec.Budget{Tokens: 20000}); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, c, "r1").Agents[0].State; s != "Paused" {
+		t.Errorf("state %s", s)
+	}
+}
+
+func TestRunOutcomesAudited(t *testing.T) {
+	c, pool, _, _ := started(t, "")
+	if err := c.CancelRun(ctx, by("c"), runKey("r1")); err != nil {
+		t.Fatal(err)
+	}
+	started := 0
+	for _, e := range entries(t, pool) {
+		switch e.Action {
+		case "agent.started":
+			started++
+			if e.Target.Name != "r1/writer-0" || e.Details["epoch"] != 1.0 {
+				t.Errorf("entry %+v", e)
+			}
+		case "task.finished", "run.finished":
+			if e.Outcome != "failed" || e.Details["phase"] != "Cancelled" {
+				t.Errorf("%s of a cancelled run: %s %v", e.Action, e.Outcome, e.Details)
+			}
+		}
+	}
+	if started != 1 {
+		t.Errorf("%d agent.started entries", started)
+	}
+}

@@ -57,6 +57,7 @@ type (
 		reply  model.Message
 		cached bool
 		pause  string // the reason to pause, or empty
+		over   []control.Limit
 	}
 	acted struct { // a tool call ended
 		result model.ToolResult
@@ -134,7 +135,7 @@ func (a *agent) Handle(msg any) error {
 			return nil, errors.New("the engine ended by itself")
 		})
 	case crashed:
-		if a.ctx.Err() != nil || control.Code(m.err) == "StaleEpoch" || control.Code(m.err) == "NotFound" {
+		if a.ctx.Err() != nil || errors.Is(m.err, errStopped) || control.Code(m.err) == "StaleEpoch" || control.Code(m.err) == "NotFound" {
 			return errStopped // replaced, or its run is gone
 		}
 		return m.err
@@ -151,7 +152,7 @@ func (a *agent) Handle(msg any) error {
 		a.calling = false
 		a.history = append(a.history, m.added...)
 		if m.pause != "" {
-			return a.pause(m.pause)
+			return a.pause(m.pause, m.over...)
 		}
 		a.history = append(a.history, m.reply)
 		a.caching = m.cached
@@ -182,10 +183,10 @@ func (a *agent) Handle(msg any) error {
 type paused struct{}
 
 // pause records why the agent stops, then ends it.
-func (a *agent) pause(reason string) error {
+func (a *agent) pause(reason string, over ...control.Limit) error {
 	a.stopping, a.acting = true, true // nothing else may start
 	a.do(func() (any, error) {
-		err := a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", reason)
+		err := a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", reason, over...)
 		if p := pauseReason(err); p != "" {
 			err = a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", p)
 		}
@@ -284,7 +285,7 @@ func (a *agent) callModel(add []model.Message) (any, error) {
 		}
 		if r.Over != nil {
 			a.h.Log.Warn("budget reached", "agent", a.Address, "limit", *r.Over)
-			return give("BudgetExceeded")
+			return called{pause: "BudgetExceeded", over: []control.Limit{*r.Over}}, nil
 		}
 		add := append([]model.Message{}, add...)
 		for _, l := range r.Near {
@@ -316,7 +317,7 @@ func (a *agent) callModel(add []model.Message) (any, error) {
 		select {
 		case <-time.After(max(temporary.After, a.h.Backoff(n))):
 		case <-a.halt:
-			return give("RunPaused")
+			return nil, errStopped // the run is paused, or was for a moment
 		case <-a.ctx.Done():
 			return nil, a.ctx.Err()
 		}
