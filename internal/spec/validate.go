@@ -209,3 +209,23 @@ func ResolveSchema(b json.RawMessage) (*jsonschema.Resolved, error) {
 	}
 	return s.Resolve(nil)
 }
+
+// Refs lists the objects this one names.
+func (o *Object) Refs() []Key {
+	var refs []Key
+	add := func(kind, name string) { refs = append(refs, Key{o.Metadata.Project, kind, name}) }
+	switch s := o.Spec.(type) {
+	case *Role:
+		add("ModelEndpoint", s.Model.EndpointRef)
+		for _, r := range s.RuleSets {
+			add("RuleSet", r)
+		}
+	case *Team:
+		for _, m := range s.Members {
+			add("Role", m.RoleRef)
+		}
+	case *TeamRun:
+		add("Team", s.TeamRef)
+	}
+	return refs
+}

@@ -1,0 +1,241 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/db/dbtest"
+	"specter.dev/specter/internal/spec"
+)
+
+func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
+
+var ctx = context.Background()
+
+func setup(t *testing.T) (*Control, *pgxpool.Pool) {
+	pool := dbtest.New(t)
+	return New(pool), pool
+}
+
+func by(key string) Caller {
+	return Caller{Actor: audit.Actor{Kind: "user", ID: "u1", Name: "admin"}, OperationKey: key, RequestID: "req-" + key}
+}
+
+// example decodes the one-agent team, with text replaced.
+func example(t *testing.T, replace ...string) []*spec.Object {
+	t.Helper()
+	b, err := os.ReadFile("../spec/testdata/one-agent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decode(t, strings.NewReplacer(replace...).Replace(string(b)))
+}
+
+func decode(t *testing.T, text string) []*spec.Object {
+	t.Helper()
+	objs, problems := spec.Decode("x.yaml", strings.NewReader(text))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	return objs
+}
+
+func apply(t *testing.T, c *Control, key string, objs []*spec.Object) []Change {
+	t.Helper()
+	changes, err := c.Apply(ctx, by(key), objs, ApplyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return changes
+}
+
+func wantCode(t *testing.T, err error, code string) *Error {
+	t.Helper()
+	var e *Error
+	if !errors.As(err, &e) || e.Code != code {
+		t.Fatalf("want %s, got %v", code, err)
+	}
+	return e
+}
+
+func actions(t *testing.T, pool *pgxpool.Pool) []string {
+	t.Helper()
+	var names []string
+	for _, e := range entries(t, pool) {
+		names = append(names, e.Action)
+	}
+	return names
+}
+
+func entries(t *testing.T, pool *pgxpool.Pool) []audit.Entry {
+	t.Helper()
+	es, err := audit.List(ctx, pool, audit.Filter{Stream: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return es
+}
+
+func count(changes []Change, action string) (n int) {
+	for _, c := range changes {
+		if c.Action == action {
+			n++
+		}
+	}
+	return n
+}
+
+var writer = spec.Key{Project: "default", Kind: "Role", Name: "writer"}
+
+func TestApplyAll(t *testing.T) {
+	c, pool := setup(t)
+	if ch := apply(t, c, "1", example(t)); count(ch, "created") != 4 {
+		t.Errorf("changes %+v", ch)
+	}
+	es := entries(t, pool)
+	if len(es) != 4 {
+		t.Fatalf("%d entries", len(es))
+	}
+	for _, e := range es {
+		if e.Action != "object.applied" || e.Details["transaction"] != es[0].Details["transaction"] || e.Actor.Name != "admin" || e.Context.Request != "req-1" {
+			t.Errorf("entry %+v", e)
+		}
+	}
+	s, err := c.Get(ctx, writer)
+	if err != nil || s.Revision != 1 || s.UID == "" || s.Object.Spec.(*spec.Role).Budget.Turns != 10 {
+		t.Errorf("stored %+v, %v", s, err)
+	}
+	if l, err := c.List(ctx, "default", "Role"); err != nil || len(l) != 1 {
+		t.Errorf("list %v, %v", l, err)
+	}
+}
+
+func TestApplyOneBadChangesNothing(t *testing.T) {
+	c, pool := setup(t)
+	objs := example(t, "roleRef: writer", "roleRef: nobody")
+	_, err := c.Apply(ctx, by("1"), objs, ApplyOptions{})
+	if e := wantCode(t, err, "ValidationFailed"); len(e.Fields) != 1 || e.Fields[0].Field != "spec.members[0].roleRef" {
+		t.Errorf("fields %+v", e.Fields)
+	}
+	if _, err := c.Get(ctx, writer); err == nil {
+		t.Error("an object was stored")
+	}
+	if a := actions(t, pool); len(a) != 0 {
+		t.Errorf("entries %v", a)
+	}
+}
+
+func TestApplyUnchangedThenUpdated(t *testing.T) {
+	c, pool := setup(t)
+	apply(t, c, "1", example(t))
+	if ch := apply(t, c, "2", example(t)); count(ch, "unchanged") != 4 || ch[0].Revision != 1 {
+		t.Errorf("changes %+v", ch)
+	}
+	if n := len(entries(t, pool)); n != 4 {
+		t.Errorf("%d entries", n)
+	}
+	ch := apply(t, c, "3", example(t, "turns: 10", "turns: 11"))
+	if count(ch, "updated") != 1 || count(ch, "unchanged") != 3 {
+		t.Errorf("changes %+v", ch)
+	}
+	if s, _ := c.Get(ctx, writer); s.Revision != 2 || s.Object.Spec.(*spec.Role).Budget.Turns != 11 {
+		t.Errorf("stored %+v", s)
+	}
+}
+
+func TestOperationKey(t *testing.T) {
+	c, pool := setup(t)
+	first := apply(t, c, "1", example(t))
+	if again := apply(t, c, "1", example(t)); !slices.Equal(first, again) {
+		t.Errorf("first %+v, again %+v", first, again)
+	}
+	if n := len(entries(t, pool)); n != 4 {
+		t.Errorf("%d entries", n)
+	}
+	_, err := c.Apply(ctx, by("1"), example(t, "turns: 10", "turns: 11"), ApplyOptions{})
+	wantCode(t, err, "IdempotencyConflict")
+	_, err = c.Apply(ctx, by(""), example(t), ApplyOptions{})
+	wantCode(t, err, "InvalidRequest")
+}
+
+func TestSameKeyAtOnce(t *testing.T) {
+	c, pool := setup(t)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if ch, err := c.Apply(ctx, by("1"), example(t), ApplyOptions{}); err != nil || count(ch, "created") != 4 {
+				t.Errorf("%v, %v", ch, err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := len(entries(t, pool)); n != 4 {
+		t.Errorf("%d entries", n)
+	}
+}
+
+func TestIfRevision(t *testing.T) {
+	c, _ := setup(t)
+	apply(t, c, "1", example(t))
+	role := func(turns string) []*spec.Object { return example(t, "turns: 10", "turns: "+turns)[2:3] }
+	if _, err := c.Apply(ctx, by("2"), role("11"), ApplyOptions{IfRevision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.Apply(ctx, by("3"), role("12"), ApplyOptions{IfRevision: 1})
+	wantCode(t, err, "RevisionConflict")
+	_, err = c.Apply(ctx, by("4"), example(t), ApplyOptions{IfRevision: 1})
+	wantCode(t, err, "InvalidRequest")
+}
+
+func TestDelete(t *testing.T) {
+	c, pool := setup(t)
+	apply(t, c, "1", example(t))
+	if e := wantCode(t, c.Delete(ctx, by("2"), writer), "StillReferenced"); !strings.Contains(e.Message, "Team solo") {
+		t.Errorf("message %q", e.Message)
+	}
+	solo := spec.Key{Project: "default", Kind: "Team", Name: "solo"}
+	for i, k := range []spec.Key{solo, writer} {
+		if err := c.Delete(ctx, by(string(rune('a'+i))), k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := c.Get(ctx, writer)
+	wantCode(t, err, "NotFound")
+	wantCode(t, c.Delete(ctx, by("9"), writer), "NotFound")
+	if a := actions(t, pool); a[len(a)-1] != "object.deleted" || len(a) != 6 {
+		t.Errorf("entries %v", a)
+	}
+}
+
+func TestDryRun(t *testing.T) {
+	c, pool := setup(t)
+	ch, err := c.Apply(ctx, by("1"), example(t), ApplyOptions{DryRun: true})
+	if err != nil || count(ch, "created") != 4 {
+		t.Fatalf("%v, %v", ch, err)
+	}
+	if _, err := c.Get(ctx, writer); err == nil || len(entries(t, pool)) != 0 {
+		t.Error("a dry run stored something")
+	}
+	apply(t, c, "1", example(t)) // the key was not used up
+}
+
+func TestAuditOutage(t *testing.T) {
+	c, pool := setup(t)
+	apply(t, c, "1", example(t))
+	repair := dbtest.BreakAudit(t, pool)
+	changed := example(t, "turns: 10", "turns: 11")
+	_, err := c.Apply(ctx, by("2"), changed, ApplyOptions{})
+	wantCode(t, err, "AuditUnavailable")
+	if s, err := c.Get(ctx, writer); err != nil || s.Revision != 1 {
+		t.Errorf("stored %+v, %v", s, err)
+	}
+	repair()
+	apply(t, c, "2", changed)
+}
