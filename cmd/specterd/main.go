@@ -1,0 +1,45 @@
+// Command specterd runs Specter.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"specter.dev/specter/internal/server"
+)
+
+func main() {
+	if len(os.Args) < 2 || os.Args[1] != "dev" {
+		fmt.Fprintln(os.Stderr, "usage: specterd dev --script FILE [--data DIR] [--listen ADDRESS] [--database URL]")
+		os.Exit(2)
+	}
+	f := flag.NewFlagSet("specterd dev", flag.ExitOnError)
+	data := f.String("data", ".specter", "folder for the token and database")
+	listen := f.String("listen", "127.0.0.1:7070", "address to listen on; this machine only")
+	database := f.String("database", os.Getenv("SPECTER_DATABASE"), "PostgreSQL URL; empty to run one in the data folder. Prefer SPECTER_DATABASE, because other users can see arguments")
+	script := f.String("script", "", "file of replies to use instead of calling models")
+	f.Parse(os.Args[2:])
+	if err := run(*data, *listen, *database, *script); err != nil {
+		fmt.Fprintln(os.Stderr, "specterd:", err)
+		os.Exit(1)
+	}
+}
+
+func run(data, listen, database, script string) error {
+	if script == "" {
+		return errors.New("--script is needed, because model providers are not built yet")
+	}
+	replies, err := os.Open(script)
+	if err != nil {
+		return err
+	}
+	defer replies.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return server.Dev(ctx, server.DevOptions{Data: data, Listen: listen, Database: database, Script: replies, Log: os.Stdout})
+}

@@ -368,6 +368,9 @@ func TestAuditOutage(t *testing.T) {
 func TestTooManyRefusals(t *testing.T) {
 	r := start(t, "  - {toolCalls: ["+strings.Repeat("{name: fly}, ", 40)+"]}\n", nil)
 	r.agentIs("Paused", "TooManyRefusals")
+	if n := r.count("agent.paused"); n != 1 {
+		t.Errorf("%d agent.paused entries", n)
+	}
 	if n := r.count("tool.denied"); n != 30 {
 		t.Errorf("%d entries", n)
 	}

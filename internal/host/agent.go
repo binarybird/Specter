@@ -184,7 +184,13 @@ type paused struct{}
 // pause records why the agent stops, then ends it.
 func (a *agent) pause(reason string) error {
 	a.stopping, a.acting = true, true // nothing else may start
-	a.do(func() (any, error) { return paused{}, a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", reason) })
+	a.do(func() (any, error) {
+		err := a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", reason)
+		if p := pauseReason(err); p != "" {
+			err = a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", p)
+		}
+		return paused{}, err
+	})
 	return nil
 }
 

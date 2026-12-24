@@ -18,10 +18,14 @@ var Actions = map[string]ActionSpec{
 	"task.created":      {[]string{"assignee"}},
 	"task.finished":     {[]string{"phase"}},
 	"task.blocked":      {},
+	"agent.paused":      {},
 	"agent.failed":      {[]string{"restarts"}},
 	"agent.staleEpoch":  {[]string{"attempted", "current"}},
 	"tool.denied":       {[]string{"arguments", "argumentsSize", "argumentsHash"}},
+	"transcript.read":   {},
 	"audit.queried":     {[]string{"filter"}},
+	"token.created":     {},
+	"auth.failed":       {},
 }
 
 var outcomes = map[string]bool{"allowed": true, "denied": true, "succeeded": true, "failed": true, "unknown": true}

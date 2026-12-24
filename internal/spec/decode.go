@@ -287,3 +287,20 @@ func kindName(t reflect.Type) string {
 	}
 	return "a whole number"
 }
+
+// DecodeBudget reads a budget sent by itself.
+func DecodeBudget(b []byte) (Budget, []Problem) {
+	var value any
+	var out Budget
+	d := &decoder{}
+	if err := json.Unmarshal(b, &value); err != nil {
+		return out, []Problem{{Code: "InvalidJSON", Field: "spec.budget", Message: err.Error()}}
+	}
+	d.check(value, reflect.TypeFor[Budget](), "spec.budget")
+	if len(d.problems) == 0 {
+		if err := convert(value, &out); err != nil {
+			d.add("spec.budget", "InvalidValue", "%v", err)
+		}
+	}
+	return out, d.problems
+}

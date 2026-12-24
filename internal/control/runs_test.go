@@ -232,7 +232,7 @@ func TestResumeRestartsStoppedAgents(t *testing.T) {
 		}
 		ref.Epoch = b.Epoch
 	}
-	if got := strings.Join(actions(t, pool), " "); strings.Count(got, "agent.failed") != 1 {
+	if got := strings.Join(actions(t, pool), " "); strings.Count(got, "agent.failed") != 1 || strings.Count(got, "agent.paused") != 1 {
 		t.Error(got)
 	}
 }

@@ -76,6 +76,7 @@ type Filter struct {
 	Since   time.Time `json:"since,omitzero"`
 	Until   time.Time `json:"until,omitzero"` // exclusive
 	After   int64     `json:"after,omitempty"`
+	Before  int64     `json:"-"`               // sequence numbers below this one
 	Limit   int       `json:"limit,omitempty"` // default and maximum: 500
 }
 
@@ -100,8 +101,8 @@ func List(ctx context.Context, db querier, f Filter) ([]Entry, error) {
 		AND ($2 = '' OR id::text = $2) AND ($3 = '' OR run = $3) AND ($4 = '' OR task = $4)
 		AND ($5 = '' OR action = $5) AND ($6 = '' OR actor = $6) AND ($7 = '' OR outcome = $7)
 		AND ($8::timestamptz IS NULL OR time >= $8) AND ($9::timestamptz IS NULL OR time < $9)
-		AND sequence > $10 ORDER BY sequence LIMIT $11`,
-		f.Stream, f.ID, f.Run, f.Task, f.Action, f.Actor, f.Outcome, null(f.Since), null(f.Until), f.After, f.Limit)
+		AND sequence > $10 AND ($12 = 0 OR sequence < $12) ORDER BY sequence LIMIT $11`,
+		f.Stream, f.ID, f.Run, f.Task, f.Action, f.Actor, f.Outcome, null(f.Since), null(f.Until), f.After, f.Limit, f.Before)
 	if err != nil {
 		return nil, err
 	}

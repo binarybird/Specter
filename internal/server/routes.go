@@ -1,0 +1,262 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/spec"
+)
+
+type call struct {
+	*http.Request
+	control *control.Control
+	by      control.Caller
+}
+
+type route struct {
+	pattern string
+	audit   []string // what it records; required for every route that changes something
+	run     func(context.Context, *call) (any, error)
+}
+
+var kindOf = func() map[string]string {
+	m := map[string]string{}
+	for _, k := range spec.Kinds() {
+		m[strings.ToLower(k)+"s"] = k
+	}
+	return m
+}()
+
+const project = "/v1/projects/{project}"
+
+var routes = []route{
+	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged"}, apply},
+	{"GET " + project + "/{kind}", nil, list},
+	{"GET " + project + "/{kind}/{name}", nil, get},
+	{"DELETE " + project + "/{kind}/{name}", []string{"object.deleted"}, remove},
+	{"POST " + project + "/teamruns/{name}/pause", []string{"object.applied", "run.paused"}, action((*control.Control).PauseRun)},
+	{"POST " + project + "/teamruns/{name}/resume", []string{"object.applied", "run.resumed"}, action((*control.Control).ResumeRun)},
+	{"POST " + project + "/teamruns/{name}/cancel", []string{"run.cancelled", "task.finished", "run.finished"}, action((*control.Control).CancelRun)},
+	{"POST " + project + "/teamruns/{name}/budget", []string{"object.applied", "run.budgetChanged"}, setBudget},
+	{"GET " + project + "/teamruns/{name}/transcript", []string{"transcript.read"}, transcript},
+	{"GET " + project + "/audit", []string{"audit.queried"}, auditList},
+	{"GET " + project + "/audit/{id}", []string{"audit.queried"}, auditGet},
+}
+
+func (c *call) key() (spec.Key, error) {
+	kind := "TeamRun" // the action routes have no {kind}
+	if k := c.PathValue("kind"); k != "" {
+		kind = kindOf[k]
+	}
+	name := c.PathValue("name")
+	if kind == "" || !spec.ValidName(c.PathValue("project")) || name != "" && !spec.ValidName(name) {
+		return spec.Key{}, notFound()
+	}
+	return spec.Key{Project: c.PathValue("project"), Kind: kind, Name: name}, nil
+}
+
+func notFound() error {
+	return &control.Error{Code: "NotFound", Message: "there is nothing at this address", Retry: "no"}
+}
+
+func invalid(message string) error {
+	return &control.Error{Code: "InvalidRequest", Message: message, Retry: "no"}
+}
+
+// Object is the public form of a stored object.
+type Object struct {
+	APIVersion string             `json:"apiVersion"`
+	Kind       string             `json:"kind"`
+	Metadata   Metadata           `json:"metadata"`
+	Spec       any                `json:"spec"`
+	Status     *control.RunStatus `json:"status,omitempty"`
+}
+
+type Metadata struct {
+	spec.Meta
+	UID       string    `json:"uid"`
+	Revision  int64     `json:"revision"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+func public(s control.Stored) Object {
+	return Object{s.Object.APIVersion, s.Object.Kind, Metadata{s.Object.Metadata, s.UID, s.Revision, s.CreatedAt, s.UpdatedAt}, s.Object.Spec, s.Status}
+}
+
+type items[T any] struct {
+	Items []T `json:"items"`
+}
+
+func listOf[T any](all []T) items[T] {
+	if all == nil {
+		all = []T{}
+	}
+	return items[T]{all}
+}
+
+const maxBody = 10 << 20
+
+func (c *call) body(into any) error {
+	b, err := io.ReadAll(http.MaxBytesReader(nil, c.Body, maxBody))
+	if err != nil {
+		return invalid("the request body could not be read, or is over 10 MiB")
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(into); err != nil {
+		return invalid("the request body is not valid: " + err.Error())
+	}
+	return nil
+}
+
+func apply(ctx context.Context, c *call) (any, error) {
+	var in struct {
+		Objects    []json.RawMessage `json:"objects"`
+		DryRun     bool              `json:"dryRun"`
+		IfRevision int64             `json:"ifRevision"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	if len(in.Objects) == 0 {
+		return nil, invalid("there are no objects to apply")
+	}
+	var objs []*spec.Object
+	var problems []spec.Problem
+	for _, raw := range in.Objects {
+		o, p := spec.DecodeJSON(raw)
+		problems = append(problems, p...)
+		if o != nil {
+			objs = append(objs, o)
+		}
+	}
+	if len(problems) != 0 {
+		return nil, &control.Error{Code: "ValidationFailed", Message: problems[0].String(), Retry: "no", Fields: problems}
+	}
+	changes, err := c.control.Apply(ctx, c.by, objs, control.ApplyOptions{DryRun: in.DryRun, IfRevision: in.IfRevision})
+	return map[string]any{"changes": changes}, err
+}
+
+func list(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	stored, err := c.control.List(ctx, k.Project, k.Kind)
+	var all []Object
+	for _, s := range stored {
+		all = append(all, public(s))
+	}
+	return listOf(all), err
+}
+
+func get(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	s, err := c.control.Get(ctx, k)
+	return public(s), err
+}
+
+func remove(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	return struct{}{}, c.control.Delete(ctx, c.by, k)
+}
+
+func action(do func(*control.Control, context.Context, control.Caller, spec.Key) error) func(context.Context, *call) (any, error) {
+	return func(ctx context.Context, c *call) (any, error) {
+		k, err := c.key()
+		if err != nil {
+			return nil, err
+		}
+		return struct{}{}, do(c.control, ctx, c.by, k)
+	}
+}
+
+func setBudget(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	if err := c.body(&raw); err != nil {
+		return nil, err
+	}
+	b, problems := spec.DecodeBudget(raw)
+	if len(problems) != 0 {
+		return nil, &control.Error{Code: "ValidationFailed", Message: problems[0].String(), Retry: "no", Fields: problems}
+	}
+	if b == (spec.Budget{}) {
+		return nil, invalid("name at least one limit")
+	}
+	return struct{}{}, c.control.SetRunBudget(ctx, c.by, k, b)
+}
+
+func transcript(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	ms, err := c.control.Transcript(ctx, c.by, k)
+	return listOf(ms), err
+}
+
+func auditFilter(q url.Values) (audit.Filter, error) {
+	var f audit.Filter
+	text := map[string]*string{"run": &f.Run, "task": &f.Task, "action": &f.Action, "actor": &f.Actor, "outcome": &f.Outcome}
+	times := map[string]*time.Time{"since": &f.Since, "until": &f.Until}
+	for name, values := range q {
+		if p, ok := text[name]; ok {
+			*p = values[0]
+		} else if p, ok := times[name]; ok {
+			if ago, err := spec.ParseDuration(values[0]); err == nil {
+				*p = time.Now().Add(-time.Duration(ago))
+			} else if *p, err = time.Parse(time.RFC3339, values[0]); err != nil {
+				return f, invalid(name + " must be a time such as 2026-01-31T09:00:00Z, or an age such as 2h")
+			}
+		} else {
+			return f, invalid("there is no filter named " + name)
+		}
+	}
+	return f, nil
+}
+
+func auditList(ctx context.Context, c *call) (any, error) {
+	f, err := auditFilter(c.URL.Query())
+	if err != nil {
+		return nil, err
+	}
+	if f.Stream = c.PathValue("project"); !spec.ValidName(f.Stream) {
+		return nil, notFound()
+	}
+	es, err := c.control.QueryAudit(ctx, c.by, f)
+	return listOf(es), err
+}
+
+func auditGet(ctx context.Context, c *call) (any, error) {
+	f := audit.Filter{Stream: c.PathValue("project"), ID: c.PathValue("id")}
+	if !spec.ValidName(f.Stream) {
+		return nil, notFound()
+	}
+	es, err := c.control.QueryAudit(ctx, c.by, f)
+	if err != nil {
+		return nil, err
+	}
+	if len(es) == 0 {
+		return nil, notFound()
+	}
+	return es[0], nil
+}

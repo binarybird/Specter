@@ -1,0 +1,130 @@
+// Package server is the HTTP API, and the development server that runs
+// everything in one process.
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/spec"
+)
+
+var admin = audit.Actor{Kind: "user", ID: "admin", Name: "admin"}
+
+type server struct {
+	control *control.Control
+	token   [32]byte
+	wake    func()
+
+	mu         sync.Mutex
+	lastFailed time.Time
+}
+
+// New returns the API. Calls need the token. wake is called after each change,
+// so that new work starts at once.
+func New(c *control.Control, token string, wake func()) http.Handler {
+	s := &server{control: c, token: sha256.Sum256([]byte(token)), wake: wake}
+	mux := http.NewServeMux()
+	for _, r := range routes {
+		mux.HandleFunc(r.pattern, func(w http.ResponseWriter, req *http.Request) { s.serve(w, req, r) })
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) { fail(w, requestID(req), notFound()) })
+	return s.guard(mux)
+}
+
+type idKey struct{}
+
+func requestID(r *http.Request) string { return r.Context().Value(idKey{}).(string) }
+
+// guard authenticates before anything else looks at the request.
+func (s *server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, 6)
+		rand.Read(b)
+		id := "req-" + hex.EncodeToString(b)
+		// There is no web page that uses this API, so a browser's request comes from elsewhere.
+		if r.Header.Get("Origin") != "" {
+			fail(w, id, &control.Error{Code: "Forbidden", Message: "requests from web pages are not accepted", Retry: "no"})
+			return
+		}
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		sum := sha256.Sum256([]byte(token))
+		if !ok || subtle.ConstantTimeCompare(sum[:], s.token[:]) != 1 {
+			s.failedLogin(r.Context(), id)
+			fail(w, id, &control.Error{Code: "Unauthenticated", Message: "a valid token is needed", Retry: "no"})
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), idKey{}, id)))
+	})
+}
+
+// failedLogin records at most one failure a minute, so that nobody can fill the
+// audit log without a token.
+func (s *server) failedLogin(ctx context.Context, id string) {
+	s.mu.Lock()
+	due := time.Since(s.lastFailed) > time.Minute
+	if due {
+		s.lastFailed = time.Now()
+	}
+	s.mu.Unlock()
+	if due {
+		s.control.RecordAccess(ctx, control.Caller{Actor: audit.Actor{Kind: "user", Name: "unknown"}, RequestID: id}, "auth.failed")
+	}
+}
+
+func (s *server) serve(w http.ResponseWriter, r *http.Request, rt route) {
+	id := requestID(r)
+	c := &call{r, s.control, control.Caller{Actor: admin, OperationKey: r.Header.Get("Idempotency-Key"), RequestID: id}}
+	out, err := rt.run(r.Context(), c)
+	if err != nil {
+		fail(w, id, err)
+		return
+	}
+	if r.Method != http.MethodGet {
+		s.wake()
+	}
+	write(w, http.StatusOK, out)
+}
+
+var statuses = map[string]int{
+	"InvalidRequest": 400, "Unauthenticated": 401, "Forbidden": 403, "NotFound": 404,
+	"StillReferenced": 409, "IdempotencyConflict": 409, "RevisionConflict": 412,
+	"ValidationFailed": 422, "AuditUnavailable": 503, "Unavailable": 503,
+}
+
+func fail(w http.ResponseWriter, id string, err error) {
+	var e *control.Error
+	if !errors.As(err, &e) {
+		// The cause may name internal details, so it is not sent.
+		e = &control.Error{Code: "Unavailable", Message: "the request could not be completed; its outcome is unknown", Retry: "sameKey"}
+	}
+	if e.Fields == nil {
+		e.Fields = []spec.Problem{}
+	}
+	status := statuses[e.Code]
+	if status == 0 {
+		status = http.StatusInternalServerError
+	}
+	write(w, status, struct {
+		*control.Error
+		Request string `json:"request"`
+	}{e, id})
+}
+
+func write(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}

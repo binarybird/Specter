@@ -1,0 +1,218 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/db/dbtest"
+	"specter.dev/specter/internal/spec"
+)
+
+func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
+
+type rig struct {
+	*testing.T
+	url     string
+	control *control.Control
+	woken   int
+}
+
+func start(t *testing.T) *rig {
+	t.Helper()
+	r := &rig{T: t, control: control.New(dbtest.New(t))}
+	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken++ }))
+	t.Cleanup(s.Close)
+	r.url = s.URL
+	return r
+}
+
+type reply struct {
+	code int
+	body string
+}
+
+func (r *rig) do(method, path, key, body string, headers ...string) reply {
+	r.Helper()
+	req, _ := http.NewRequest(method, r.url+path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		r.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return reply{res.StatusCode, string(b)}
+}
+
+func (r *rig) want(got reply, code int, parts ...string) {
+	r.Helper()
+	if got.code != code {
+		r.Fatalf("status %d, want %d: %s", got.code, code, got.body)
+	}
+	for _, p := range parts {
+		if !strings.Contains(got.body, p) {
+			r.Errorf("%s lacks %s", got.body, p)
+		}
+	}
+}
+
+func applyBody(t *testing.T, replace ...string) string {
+	t.Helper()
+	b, err := os.ReadFile("../spec/testdata/one-agent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b) + "---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: solo, task: {input: {text: Say hello}}}\n"
+	objs, problems := spec.Decode("x", strings.NewReader(text))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	out, _ := json.Marshal(map[string]any{"objects": objs})
+	return strings.NewReplacer(replace...).Replace(string(out))
+}
+
+func TestAuth(t *testing.T) {
+	r := start(t)
+	r.want(r.do("POST", "/v1/apply", "1", applyBody(t)), 200)
+	var bodies []string
+	for _, path := range []string{"/v1/projects/default/roles/writer", "/v1/projects/default/roles/nobody", "/v1/nonsense"} {
+		for _, token := range []string{"", "Bearer wrong", "Bearer ", "secret-token"} {
+			got := r.do("GET", path, "", "", "Authorization", token)
+			r.want(got, 401, `"Unauthenticated"`)
+			var e map[string]any
+			json.Unmarshal([]byte(got.body), &e)
+			delete(e, "request")
+			b, _ := json.Marshal(e)
+			bodies = append(bodies, string(b))
+		}
+	}
+	for _, b := range bodies {
+		if b != bodies[0] {
+			t.Errorf("replies differ: %s, %s", b, bodies[0])
+		}
+	}
+}
+
+func TestErrorShape(t *testing.T) {
+	r := start(t)
+	got := r.do("POST", "/v1/apply", "1", applyBody(t, `"prompt"`, `"promt"`))
+	r.want(got, 422)
+	var e struct {
+		Code, Message, Request, Retry string
+		Fields                        []spec.Problem
+	}
+	json.Unmarshal([]byte(got.body), &e)
+	if e.Code != "ValidationFailed" || e.Retry != "no" || !strings.HasPrefix(e.Request, "req-") || len(e.Fields) == 0 || e.Fields[0].Field != "spec.promt" {
+		t.Errorf("error %+v", e)
+	}
+	r.want(r.do("GET", "/v1/projects/default/roles/nobody", "", ""), 404, `"NotFound"`)
+	r.want(r.do("GET", "/v1/projects/default/potatoes", "", ""), 404, `"NotFound"`)
+	r.want(r.do("POST", "/v1/apply", "2", "{"), 400, `"InvalidRequest"`)
+	r.want(r.do("POST", "/v1/apply", "3", `{"objects": [], "dryrun": true}`), 400, `"InvalidRequest"`)
+	r.want(r.do("POST", "/v1/apply", "4", `{"objects": []}`), 400, `"InvalidRequest"`)
+	r.want(r.do("POST", "/v1/apply", "5", strings.Repeat(" ", 11<<20)), 400, `"InvalidRequest"`)
+}
+
+func TestMissingKey(t *testing.T) {
+	r := start(t)
+	r.want(r.do("POST", "/v1/apply", "", applyBody(t)), 400, `"InvalidRequest"`, "Idempotency-Key")
+}
+
+func TestRunLifecycle(t *testing.T) {
+	r := start(t)
+	r.want(r.do("POST", "/v1/apply", "1", applyBody(t)), 200, `"created"`)
+	if r.woken != 1 {
+		t.Errorf("woken %d times", r.woken)
+	}
+	run := "/v1/projects/default/teamruns/r1"
+	r.want(r.do("GET", run, "", ""), 200, `"phase":"Running"`, `"address":"r1/writer-0"`, `"tokens":10000`)
+	r.want(r.do("GET", "/v1/projects/default/teamruns", "", ""), 200, `"items":[`, `"r1"`)
+	r.want(r.do("POST", run+"/pause", "2", ""), 200)
+	r.want(r.do("GET", run, "", ""), 200, `"RunPaused"`)
+	r.want(r.do("POST", run+"/resume", "3", ""), 200)
+	r.want(r.do("POST", run+"/budget", "4", `{"tokens": 5}`), 200)
+	r.want(r.do("GET", run, "", ""), 200, `"tokens":5`)
+	r.want(r.do("POST", run+"/budget", "5", `{"tokens": -5}`), 422, "spec.budget.tokens")
+	r.want(r.do("POST", run+"/budget", "5b", `{}`), 400, "InvalidRequest")
+	r.want(r.do("GET", run+"/transcript", "", ""), 200, `"items":[]`)
+	r.want(r.do("DELETE", run, "6", ""), 400, "still running")
+	r.want(r.do("POST", run+"/cancel", "7", ""), 200)
+	r.want(r.do("DELETE", run, "8", ""), 200)
+	r.want(r.do("DELETE", "/v1/projects/default/roles/writer", "9", ""), 409, `"StillReferenced"`)
+}
+
+func TestRoutesDeclareAudit(t *testing.T) {
+	for _, rt := range routes {
+		changes := !strings.HasPrefix(rt.pattern, "GET ")
+		if changes && len(rt.audit) == 0 {
+			t.Errorf("%s changes something and declares no audit actions", rt.pattern)
+		}
+		for _, a := range rt.audit {
+			if _, ok := audit.Actions[a]; !ok {
+				t.Errorf("%s declares unknown action %s", rt.pattern, a)
+			}
+		}
+	}
+}
+
+func TestAuditRead(t *testing.T) {
+	r := start(t)
+	r.want(r.do("POST", "/v1/apply", "1", applyBody(t)), 200)
+	path := "/v1/projects/default/audit"
+	first := r.do("GET", path, "", "")
+	r.want(first, 200, "object.applied")
+	if strings.Contains(first.body, "audit.queried") {
+		t.Error("the read is in its own result")
+	}
+	r.want(r.do("GET", path+"?action=audit.queried", "", ""), 200, `"audit.queried"`)
+	var list struct{ Items []audit.Entry }
+	json.Unmarshal([]byte(r.do("GET", path+"?run=r1&action=run.created", "", "").body), &list)
+	if len(list.Items) != 1 {
+		t.Fatalf("items %+v", list.Items)
+	}
+	r.want(r.do("GET", path+"/"+list.Items[0].ID, "", ""), 200, "run.created")
+	r.want(r.do("GET", path+"/none", "", ""), 404)
+	r.want(r.do("GET", path+"?since=yesterday", "", ""), 400, "InvalidRequest")
+	r.want(r.do("GET", path+"?acton=x", "", ""), 400, "InvalidRequest")
+}
+
+func TestLoopbackOnly(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:7070", ":7070", "192.0.2.1:7070", "example.com:80"} {
+		err := Dev(context.Background(), DevOptions{Data: t.TempDir(), Listen: addr, Script: strings.NewReader("replies: [{text: a}]"), Log: &bytes.Buffer{}})
+		if err == nil || !strings.Contains(err.Error(), "127.0.0.1") {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+}
+
+// A page open in the user's browser must not reach the API through a name that
+// resolves to this machine.
+func TestForeignHostRefused(t *testing.T) {
+	r := start(t)
+	req, _ := http.NewRequest("GET", r.url+"/v1/projects/default/roles", nil)
+	req.Header.Set("Authorization", "Bearer secret-token")
+	req.Header.Set("Origin", "https://evil.example")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 403 {
+		t.Errorf("status %d", res.StatusCode)
+	}
+}

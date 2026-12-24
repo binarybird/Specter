@@ -279,13 +279,16 @@ func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // it stopped for another reason first
 		}
-		if err != nil || state != "Failed" {
+		if err != nil || reason == "AuditUnavailable" { // which cannot be recorded, by its nature
 			return err
 		}
-		e := run.entry("agent.failed", "failed")
+		e := run.entry("agent.paused", "succeeded")
+		if state == "Failed" {
+			e = run.entry("agent.failed", "failed")
+			e.Details = map[string]any{"restarts": restarts}
+		}
 		e.Target = audit.Target{Kind: "Agent", ID: ref.UID, Name: w.actor.Name}
 		e.Reason = &audit.Reason{Code: reason}
-		e.Details = map[string]any{"restarts": restarts}
 		return w.audit(ctx, e)
 	})
 }

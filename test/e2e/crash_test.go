@@ -1,0 +1,161 @@
+// Package e2e tests the built programs as a user runs them.
+package e2e
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"specter.dev/specter/internal/spec"
+)
+
+var bin string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "specter-e2e-")
+	if err != nil {
+		panic(err)
+	}
+	bin = dir
+	out, err := exec.Command("go", "build", "-o", dir, "specter.dev/specter/cmd/...").CombinedOutput()
+	if err != nil {
+		fmt.Printf("%s", out)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+type daemon struct {
+	*testing.T
+	cmd   *exec.Cmd
+	url   string
+	token string
+}
+
+// specterd starts the daemon and waits until it is ready.
+func specterd(t *testing.T, data, script string) *daemon {
+	t.Helper()
+	d := &daemon{T: t, cmd: exec.Command(filepath.Join(bin, "specterd"), "dev", "--data", data, "--listen", "127.0.0.1:0", "--script", script)}
+	out, _ := d.cmd.StdoutPipe()
+	d.cmd.Stderr = os.Stderr
+	if err := d.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan string, 1)
+	go func() {
+		for s := bufio.NewScanner(out); s.Scan(); {
+			if _, url, ok := strings.Cut(s.Text(), "listening on "); ok {
+				ready <- url
+			}
+		}
+	}()
+	select {
+	case d.url = <-ready:
+	case <-time.After(60 * time.Second):
+		d.cmd.Process.Kill()
+		t.Fatal("specterd did not start")
+	}
+	b, err := os.ReadFile(filepath.Join(data, "token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.token = strings.TrimSpace(string(b))
+	return d
+}
+
+func (d *daemon) stop() {
+	d.Helper()
+	d.cmd.Process.Signal(syscall.SIGTERM)
+	if err := d.cmd.Wait(); err != nil {
+		d.Errorf("specterd did not stop cleanly: %v", err)
+	}
+}
+
+func (d *daemon) request(method, path, body string) string {
+	d.Helper()
+	req, _ := http.NewRequest(method, d.url+path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+d.token)
+	req.Header.Set("Idempotency-Key", d.Name()+path)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		d.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 {
+		d.Fatalf("%s %s: %d %s", method, path, res.StatusCode, b)
+	}
+	return string(b)
+}
+
+func (d *daemon) until(path, text string) string {
+	d.Helper()
+	var last string
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if last = d.request("GET", path, ""); strings.Contains(last, text) {
+			return last
+		}
+		if strings.Contains(last, `"phase":"Blocked"`) || strings.Contains(last, `"state":"Paused"`) {
+			break // it will not get further by itself
+		}
+	}
+	d.Fatalf("%s never held %s: %s", path, text, last)
+	return ""
+}
+
+func TestKillDuringModelCall(t *testing.T) {
+	data := t.TempDir()
+	script := filepath.Join(data, "script.yaml")
+	os.WriteFile(script, []byte(`replies:
+  - {text: First., usage: {tokens: 10}}
+  - {toolCalls: [{name: no_such_tool}], delay: 3s, usage: {tokens: 10}}
+  - {toolCalls: [{name: task_complete, args: {text: Survived.}}], usage: {tokens: 10}}
+`), 0o600)
+	b, _ := os.ReadFile("../../internal/spec/testdata/one-agent.yaml")
+	objs, problems := spec.Decode("x", strings.NewReader(string(b)+
+		"---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: solo, task: {input: {text: Say hello}}}\n"))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	body, _ := json.Marshal(map[string]any{"objects": objs})
+
+	const run = "/v1/projects/default/teamruns/r1"
+	d := specterd(t, data, script)
+	d.request("POST", "/v1/apply", string(body))
+	d.until(run, `"turns":2`) // the second call is reserved, so it is in progress
+	d.cmd.Process.Kill()
+	d.cmd.Wait()
+
+	d = specterd(t, data, script)
+	defer d.stop()
+	var s struct {
+		Status struct {
+			Used   spec.Budget
+			Agents []struct{ Epoch int64 }
+			Task   struct{ Result struct{ Text string } }
+		}
+	}
+	json.Unmarshal([]byte(d.until(run, `"phase":"Succeeded"`)), &s)
+	if s.Status.Task.Result.Text != "Survived." || s.Status.Agents[0].Epoch != 2 {
+		t.Errorf("status %+v", s)
+	}
+	// Three replies, and the lost call as an estimate.
+	if s.Status.Used.Turns != 4 || s.Status.Used.Tokens <= 30 {
+		t.Errorf("used %+v", s.Status.Used)
+	}
+	if n := strings.Count(d.request("GET", "/v1/projects/default/audit?action=task.finished", ""), `"task.finished"`); n != 1 {
+		t.Errorf("%d task.finished entries", n)
+	}
+}
