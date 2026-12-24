@@ -138,7 +138,9 @@ Because nothing is sampled, a faulty agent could flood the log. Limits therefore
 
 The application's database role can insert and read audit entries, but cannot update, delete or truncate them. Hosts have no database access. There is no update or delete audit API.
 
-Each entry has a cryptographic hash. ### Closing a range
+Each entry has a cryptographic hash.
+
+### Closing a range
 
 Concurrent transactions can commit out of order, so entry 11 may appear before entry 10. A checkpoint must not cover 11 and then have 10 arrive late:
 

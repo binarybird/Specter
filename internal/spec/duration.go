@@ -41,17 +41,24 @@ func (d Duration) String() string {
 	case t%time.Second == 0:
 		return fmt.Sprintf("%ds", t/time.Second)
 	}
-	return t.String() // measured times only; never read back from a spec
+	return t.String() // measured times only
 }
 
 func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
 
+// UnmarshalJSON also reads measured times such as 3.2s, which appear in
+// statuses. The decoder refuses them in a spec.
 func (d *Duration) UnmarshalJSON(b []byte) error {
 	var s string
 	if err := json.Unmarshal(b, &s); err != nil {
 		return fmt.Errorf("%s is not a duration such as 30s, 10m, 4h or 90d", b)
 	}
 	v, err := ParseDuration(s)
+	if err != nil {
+		if measured, measuredErr := time.ParseDuration(s); measuredErr == nil {
+			v, err = Duration(measured), nil
+		}
+	}
 	if err == nil {
 		*d = v
 	}

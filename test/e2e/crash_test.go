@@ -150,7 +150,9 @@ func TestKillDuringModelCall(t *testing.T) {
 			Task   struct{ Result struct{ Text string } }
 		}
 	}
-	json.Unmarshal([]byte(d.until(run, `"phase":"Succeeded"`)), &s)
+	if err := json.Unmarshal([]byte(d.until(run, `"phase":"Succeeded"`)), &s); err != nil {
+		t.Fatal(err)
+	}
 	if s.Status.Task.Result.Text != "Survived." || s.Status.Agents[0].Epoch != 2 {
 		t.Errorf("status %+v", s)
 	}

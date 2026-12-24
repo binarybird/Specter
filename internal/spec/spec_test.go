@@ -232,3 +232,20 @@ func TestNULRefused(t *testing.T) {
 		t.Errorf("%v", problems)
 	}
 }
+
+// Measured times are sent in statuses, so clients must be able to read them.
+// In a spec they are still refused.
+func TestMeasuredTimeRoundTrip(t *testing.T) {
+	for _, d := range []time.Duration{0, 3 * time.Millisecond, 3001 * time.Millisecond, 90500 * time.Millisecond, 48 * time.Hour} {
+		b, _ := json.Marshal(Duration(d))
+		var got Duration
+		if err := json.Unmarshal(b, &got); err != nil || time.Duration(got) != d {
+			t.Errorf("%s read as %v, %v", b, time.Duration(got), err)
+		}
+	}
+	for _, v := range []string{`"3ms"`, `"1.5h"`, `"0s"`, `30`} {
+		if _, problems := DecodeBudget([]byte(`{"activeTime": ` + v + `}`)); len(problems) != 1 || problems[0].Field != "spec.budget.activeTime" {
+			t.Errorf("%s: %v", v, problems)
+		}
+	}
+}

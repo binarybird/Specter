@@ -253,6 +253,16 @@ func (d *decoder) check(value any, t reflect.Type, path string) {
 	if value == nil || t == reflect.TypeFor[json.RawMessage]() {
 		return
 	}
+	if t == reflect.TypeFor[Duration]() {
+		text, ok := value.(string)
+		if !ok {
+			text = fmt.Sprint(value)
+		}
+		if _, err := ParseDuration(text); err != nil || !ok {
+			d.add(path, "InvalidValue", "%q is not a duration such as 30s, 10m, 4h or 90d", text)
+		}
+		return
+	}
 	custom := reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]())
 	switch {
 	case t.Kind() == reflect.Struct && !custom:
