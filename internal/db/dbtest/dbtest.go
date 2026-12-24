@@ -1,0 +1,84 @@
+// Package dbtest gives each test its own database on one server per test binary.
+package dbtest
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"os"
+	"sync/atomic"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"specter.dev/specter/internal/db"
+)
+
+var (
+	serverURL string
+	number    atomic.Int64
+)
+
+// Main runs a package's tests with a server. Call it from TestMain.
+func Main(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "specter-db-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	u, stop, err := db.Embedded(context.Background(), dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer stop()
+	serverURL = u
+	return m.Run()
+}
+
+// New returns a migrated, empty database, connected as the application.
+func New(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	name := fmt.Sprintf("test%d", number.Add(1))
+	Exec(t, serverURL, "CREATE DATABASE "+name)
+	u := withDatabase(name)
+	if err := db.Migrate(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func withDatabase(name string) string {
+	u, _ := url.Parse(serverURL)
+	u.Path = "/" + name
+	return u.String()
+}
+
+// OwnerURL connects to a test's database as its owner.
+func OwnerURL(pool *pgxpool.Pool) string { return withDatabase(pool.Config().ConnConfig.Database) }
+
+func Exec(t *testing.T, url, sql string) {
+	t.Helper()
+	conn, err := pgx.Connect(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(context.Background(), sql); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// BreakAudit makes every audit insert fail until the returned function is called.
+func BreakAudit(t *testing.T, pool *pgxpool.Pool) (repair func()) {
+	t.Helper()
+	Exec(t, OwnerURL(pool), "REVOKE INSERT ON audit_entries FROM specter_app")
+	return func() { Exec(t, OwnerURL(pool), "GRANT INSERT ON audit_entries TO specter_app") }
+}
