@@ -1,0 +1,104 @@
+# Three equal reviewers share out a set of Go files through the work log, and a
+# lead checks what they report. No browser or other tool server is needed.
+apiVersion: specter/v1alpha1
+kind: Secret
+metadata: {name: kimi-key}
+spec: {keys: [apiKey]}
+---
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: kimi}
+spec:
+  provider: anthropic
+  url: https://api.moonshot.ai/anthropic
+  auth: {secretRef: {name: kimi-key, key: apiKey}}
+  models:
+    - {name: kimi-k3.1-pro}
+---
+apiVersion: specter/v1alpha1
+kind: RuleSet
+metadata: {name: review-rules}
+spec:
+  text: |
+    Look for bugs: code that gives a wrong result, hangs, crashes or leaks when
+    it runs. Ignore style, naming, missing tests and possible improvements.
+    Read the code itself, not just search results. Report a bug only if you can
+    say what goes wrong and when. The files are part of a larger module that
+    compiles, so a name defined elsewhere is not a bug.
+---
+apiVersion: specter/v1alpha1
+kind: Workspace
+metadata: {name: review}
+spec:
+  collections:
+    - name: bugs
+      guarded: [confirmed]
+      schema:
+        type: object
+        required: [file, line, function, problem, consequence]
+        properties:
+          file: {type: string}
+          line: {type: integer}
+          function: {type: string}
+          problem: {type: string}
+          consequence: {type: string}
+          confirmed: {type: boolean}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: reviewer}
+spec:
+  description: Reads source files and reports bugs.
+  prompt:
+    text: |
+      Review the files in the workspace. Two other reviewers work on the same
+      files at the same time, and between you every file must be read in full.
+      Add one record to bugs for each bug, as soon as you find it.
+  model: {endpointRef: kimi, name: kimi-k3.1-pro, effort: high}
+  ruleSets: [review-rules]
+  budget: {tokens: 600000, turns: 120}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: lead}
+spec:
+  description: Checks reported bugs and writes the summary.
+  prompt:
+    text: |
+      Check every record in bugs against the code, and set confirmed to true or
+      false. Set it to false for a bug that another record already covers. Then
+      write /report.md, with the confirmed bugs in order of importance.
+  model: {endpointRef: kimi, name: kimi-k3.1-pro, effort: high}
+  ruleSets: [review-rules]
+  budget: {tokens: 600000, turns: 120}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: code-review}
+spec:
+  entrypoint: lead
+  runBudget: {tokens: 2000000}
+  members:
+    - {name: reviewer-a, roleRef: reviewer}
+    - {name: reviewer-b, roleRef: reviewer}
+    - {name: reviewer-c, roleRef: reviewer}
+    - {name: lead, roleRef: lead}
+  groups:
+    - {name: reviewers, members: [reviewer-a, reviewer-b, reviewer-c]}
+  plan:
+    - {name: review-a, assignee: reviewer-a, input: "{{run.input}}"}
+    - {name: review-b, assignee: reviewer-b, input: "{{run.input}}"}
+    - {name: review-c, assignee: reviewer-c, input: "{{run.input}}"}
+  workspaces:
+    - workspaceRef: review
+      access:
+        - {members: [reviewers], files: read, collections: append, workLog: claim}
+        - {members: [lead], files: write, collections: write, workLog: read}
+---
+apiVersion: specter/v1alpha1
+kind: TeamRun
+metadata: {name: code-review-1}
+spec:
+  teamRef: code-review
+  task:
+    input: {text: "Find the bugs in the Go files in this workspace."}

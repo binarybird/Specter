@@ -1,0 +1,10 @@
+# One entry per comparison. The gate needs at least 10. These suit the trial site;
+# write your own for a real one.
+- name: first-visit
+  parameters: {siteUrl: "http://localhost:8099"}
+  input: |
+    Site: {{param.siteUrl}}
+    Goals:
+    1. Work out what the business offers and who it is for.
+    2. Find what it costs to rent a lawn mower for a day.
+    3. Find out how to get in touch, stopping before you send anything.

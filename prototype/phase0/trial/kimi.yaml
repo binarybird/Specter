@@ -1,0 +1,11 @@
+# Runs any team on Kimi instead of the endpoint in its spec:
+#   phase0 run -endpoint trial/kimi.yaml -key-env KIMI_API_KEY -effort high ...
+# Kimi accepts the Anthropic Messages format. Its efforts are low, high and max.
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: kimi}
+spec:
+  provider: anthropic
+  url: https://api.moonshot.ai/anthropic
+  models:
+    - {name: kimi-k3.1-pro}
