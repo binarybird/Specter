@@ -1,0 +1,32 @@
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: scripted}
+spec:
+  provider: anthropic
+  models:
+    - {name: test-model}
+---
+apiVersion: specter/v1alpha1
+kind: RuleSet
+metadata: {name: house-rules}
+spec:
+  text: Write in plain English.
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: writer}
+spec:
+  description: Writes short texts.
+  prompt: {text: You write what you are asked to write.}
+  model: {endpointRef: scripted, name: test-model}
+  ruleSets: [house-rules]
+  budget: {turns: 10}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: solo}
+spec:
+  entrypoint: writer
+  members:
+    - {name: writer, roleRef: writer}
+  runBudget: {tokens: 10000}
