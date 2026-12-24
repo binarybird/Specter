@@ -1,0 +1,33 @@
+# The smallest useful team: one agent.
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: scripted}
+spec:
+  provider: anthropic # not called: specterd dev takes its replies from script.yaml
+  models:
+    - {name: scripted-model}
+---
+apiVersion: specter/v1alpha1
+kind: RuleSet
+metadata: {name: plain-english}
+spec:
+  text: Write in short, plain sentences.
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: greeter}
+spec:
+  description: Writes short welcome messages.
+  prompt: {text: "Write the welcome message you are asked for, then hand it in."}
+  model: {endpointRef: scripted, name: scripted-model}
+  ruleSets: [plain-english]
+  budget: {turns: 10}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: hello}
+spec:
+  entrypoint: greeter
+  members:
+    - {name: greeter, roleRef: greeter}
+  runBudget: {tokens: 20000}

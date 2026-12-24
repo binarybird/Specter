@@ -1,0 +1,174 @@
+package cli
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/db/dbtest"
+	"specter.dev/specter/internal/server"
+)
+
+func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
+
+const example = "../spec/testdata/one-agent.yaml"
+
+func start(t *testing.T) (url string) {
+	t.Helper()
+	s := httptest.NewServer(server.New(control.New(dbtest.New(t)), "tok", func() {}))
+	t.Cleanup(s.Close)
+	t.Setenv("SPECTER_SERVER", s.URL)
+	t.Setenv("SPECTER_TOKEN", "tok")
+	return s.URL
+}
+
+type result struct {
+	code     int
+	out, err string
+}
+
+func specter(args ...string) result {
+	var out, errs bytes.Buffer
+	code := Main(args, strings.NewReader(""), &out, &errs)
+	return result{code, out.String(), errs.String()}
+}
+
+func want(t *testing.T, r result, code int, parts ...string) {
+	t.Helper()
+	if r.code != code {
+		t.Fatalf("returned %d, want %d: %s%s", r.code, code, r.out, r.err)
+	}
+	for _, p := range parts {
+		if !strings.Contains(r.out+r.err, p) {
+			t.Errorf("no %q in:\n%s%s", p, r.out, r.err)
+		}
+	}
+}
+
+func file(t *testing.T, replace ...string) string {
+	t.Helper()
+	b, err := os.ReadFile(example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "team.yaml")
+	if err := os.WriteFile(path, []byte(strings.NewReplacer(replace...).Replace(string(b))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestApplyOutput(t *testing.T) {
+	start(t)
+	want(t, specter("apply", "-f", example, "--dry-run"), 0, "4 objects created", "nothing was changed")
+	want(t, specter("apply", "-f", example), 0, "4 objects created")
+	want(t, specter("apply", "-f", example), 0, "4 objects unchanged")
+	want(t, specter("apply", "-f", file(t, "turns: 10", "turns: 11")), 0, "1 object updated, 3 objects unchanged")
+	want(t, specter("apply", "-f", filepath.Dir(example)), 0, "1 object updated") // a folder
+	want(t, specter("apply", "-f", "missing.yaml"), 1, "missing.yaml")
+}
+
+func TestServerProblemsHavePositions(t *testing.T) {
+	start(t)
+	want(t, specter("apply", "-f", file(t, "roleRef: writer", "roleRef: nobody")), 1, "team.yaml:31: spec.members[0].roleRef: there is no Role named nobody")
+}
+
+func TestLintOffline(t *testing.T) {
+	t.Setenv("SPECTER_SERVER", "http://127.0.0.1:1")
+	want(t, specter("lint", "-f", example), 0, "4 objects are valid")
+	want(t, specter("lint", "-f", file(t, "  prompt: {text", "  promt: {text")), 1, "team.yaml:20: spec.promt: unknown field")
+	// Something missing here may exist on the server.
+	want(t, specter("lint", "-f", file(t, "roleRef: writer", "roleRef: elsewhere")), 0, "warning: ", "elsewhere")
+}
+
+func TestGetRoundTrip(t *testing.T) {
+	start(t)
+	want(t, specter("apply", "-f", example), 0)
+	r := specter("get", "role", "writer", "-o", "yaml")
+	want(t, r, 0, "kind: Role", "revision: 1", "turns: 10")
+	path := filepath.Join(t.TempDir(), "role.yaml")
+	os.WriteFile(path, []byte(r.out), 0o600)
+	want(t, specter("apply", "-f", path), 0, "1 object unchanged")
+	want(t, specter("get", "roles"), 0, "NAME", "writer")
+	want(t, specter("get", "role", "nobody"), 1, "there is no Role nobody")
+	want(t, specter("get", "potato"), 2, "potato")
+	want(t, specter("delete", "role", "writer"), 1, "still used by Team solo")
+	want(t, specter("delete", "team", "solo"), 0, "deleted")
+}
+
+func TestRunCommands(t *testing.T) {
+	start(t)
+	want(t, specter("apply", "-f", example), 0)
+	r := specter("run", "solo", "Say hello")
+	want(t, r, 0, "solo-")
+	name := strings.Fields(r.out)[0]
+	want(t, specter("run", "list"), 0, name, "Running")
+	want(t, specter("run", "pause", name), 0)
+	want(t, specter("run", "show", name), 0, "RunPaused", name+"/writer-0")
+	want(t, specter("run", "show", name, "--follow"), 1, "paused") // it will not finish by itself
+	want(t, specter("run", "resume", name), 0)
+	want(t, specter("run", "budget", name, "--tokens", "1234"), 0)
+	want(t, specter("usage", name), 0, "1234")
+	want(t, specter("run", "cancel", name), 0)
+	want(t, specter("run", "show", name), 0, "Cancelled")
+	want(t, specter("run", "show", name, "--follow"), 1, "Cancelled")
+	r = specter("audit", "list", "--run", name)
+	want(t, r, 0, "run.created", "run.paused", "run.cancelled")
+	want(t, specter("run", "nobody", "x"), 1, "there is no Team named nobody")
+}
+
+func TestUsageErrors(t *testing.T) {
+	for _, args := range [][]string{{}, {"fly"}, {"apply"}, {"run"}, {"run", "solo"}, {"run", "pause"}, {"get"}, {"apply", "-f", example, "--nope"}, {"run", "budget", "r"}, {"audit"}} {
+		if r := specter(args...); r.code != 2 || r.err == "" {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	want(t, specter("help"), 0, "specter apply")
+}
+
+func TestRetrySameKey(t *testing.T) {
+	target, _ := url.Parse(start(t))
+	want(t, specter("apply", "-f", example), 0)
+	var calls atomic.Int32
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		proxy.ServeHTTP(httptest.NewRecorder(), r) // it happens, and the answer is lost
+		c, _, _ := w.(http.Hijacker).Hijack()
+		c.Close()
+	}))
+	defer s.Close()
+	t.Setenv("SPECTER_SERVER", s.URL)
+	r := specter("run", "solo", "Say hello")
+	want(t, r, 0, "solo-")
+	if out := specter("run", "list").out; strings.Count(out, "solo-") != 1 || calls.Load() < 3 {
+		t.Errorf("%d calls, runs:\n%s", calls.Load(), out)
+	}
+}
+
+func TestUnreachable(t *testing.T) {
+	t.Setenv("SPECTER_SERVER", "http://127.0.0.1:1")
+	t.Setenv("SPECTER_TOKEN", "x")
+	want(t, specter("get", "roles"), 1, "Cannot reach Specter at http://127.0.0.1:1. Is `specterd dev` running?")
+	t.Setenv("SPECTER_SERVER", "")
+	t.Setenv("SPECTER_TOKEN", "")
+	t.Chdir(t.TempDir())
+	want(t, specter("get", "roles"), 1, "SPECTER_TOKEN", ".specter")
+}
+
+func TestControlCharactersRemoved(t *testing.T) {
+	if got := clean("a\x1b[31mred\x07\n\tb\u009b"); got != "a[31mred\n\tb" {
+		t.Errorf("%q", got)
+	}
+}

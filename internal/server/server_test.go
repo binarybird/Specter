@@ -147,6 +147,8 @@ func TestRunLifecycle(t *testing.T) {
 	r.want(r.do("POST", run+"/resume", "3", ""), 200)
 	r.want(r.do("POST", run+"/budget", "4", `{"tokens": 5}`), 200)
 	r.want(r.do("GET", run, "", ""), 200, `"tokens":5`)
+	r.want(r.do("POST", run+"/budget", "4b", `{"turns": 7}`), 200)
+	r.want(r.do("GET", run, "", ""), 200, `"budget":{"tokens":5,"turns":7}`) // the other limit stays
 	r.want(r.do("POST", run+"/budget", "5", `{"tokens": -5}`), 422, "spec.budget.tokens")
 	r.want(r.do("POST", run+"/budget", "5b", `{}`), 400, "InvalidRequest")
 	r.want(r.do("GET", run+"/transcript", "", ""), 200, `"items":[]`)

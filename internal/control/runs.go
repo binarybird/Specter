@@ -265,9 +265,20 @@ func (c *Control) ResumeRun(ctx context.Context, by Caller, k spec.Key) error {
 	})
 }
 
+// SetRunBudget changes the limits that b names, and keeps the others.
 func (c *Control) SetRunBudget(ctx context.Context, by Caller, k spec.Key, b spec.Budget) error {
 	return c.onRun(ctx, by, k, "budget", b, func(w *write, s Stored, _ Run) error {
-		return w.editRun(ctx, s, func(r *spec.TeamRun) { r.Budget = b })
+		return w.editRun(ctx, s, func(r *spec.TeamRun) {
+			set := func(to *int64, n int64) {
+				if n != 0 {
+					*to = n
+				}
+			}
+			set(&r.Budget.Tokens, b.Tokens)
+			set(&r.Budget.CachedTokens, b.CachedTokens)
+			set(&r.Budget.Turns, b.Turns)
+			set((*int64)(&r.Budget.ActiveTime), int64(b.ActiveTime))
+		})
 	})
 }
 

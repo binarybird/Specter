@@ -1,0 +1,8 @@
+# Replies that stand in for a model, in order. Every run starts from the first.
+replies:
+  - text: I will write a short welcome and check that it is plain.
+    usage: {tokens: 250}
+  - toolCalls:
+      - name: task_complete
+        args: {text: "Welcome! We are glad you are here."}
+    usage: {tokens: 350}

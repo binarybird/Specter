@@ -83,6 +83,9 @@ func position(file string, lines map[string]int, field string) string {
 	}
 }
 
+// At gives the "file:line" of a field, for an object read from a file.
+func (o *Object) At(field string) string { return position(o.file, o.lines, field) }
+
 func join(path, name string) string {
 	if path == "" {
 		return name

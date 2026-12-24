@@ -33,6 +33,34 @@ A team is not automatically better than a single agent. Start with a one-member 
 
 An early, limited prototype comparison found that the tested team did **not** find more problems than a single agent and used more uncached tokens. Specter's development therefore prioritizes making one agent work well before expanding coordination. See the [phase 0 result](docs/spec/10-roadmap.md#phase-0-result) for the evidence and its limitations.
 
+## Quick start
+
+This runs a one-agent team on your machine. You need Go 1.25 or later; PostgreSQL is downloaded and run for you. Calling real models is not built yet, so the agent's replies come from a script, and nothing is spent.
+
+Build Specter and start it:
+
+```console
+$ go build -o bin/ ./cmd/...
+$ ./bin/specterd dev --script examples/one-agent/script.yaml
+```
+
+Leave it running. In a second terminal, in the same folder, create the team and give it a request:
+
+```console
+$ ./bin/specter apply -f examples/one-agent/team.yaml
+$ ./bin/specter run hello "Welcome a new member" --follow
+```
+
+The first line printed is the run's name, such as `hello-k3x9qa`. Use it in place of `RUN` to see what happened:
+
+```console
+$ ./bin/specter agent transcript RUN/greeter-0
+$ ./bin/specter usage RUN
+$ ./bin/specter audit list --run RUN
+```
+
+Everything is kept in `.specter/`. If `specterd` is stopped, or killed, during a run, start it again and the run continues.
+
 ## Examples
 
 Specter is task-agnostic; these examples exercise the framework rather than define its only uses:
