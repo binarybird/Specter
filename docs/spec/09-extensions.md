@@ -1,0 +1,114 @@
+# Extensions
+
+## What can be extended, and how
+
+| To add | Do this | Needs a Specter rebuild? |
+|---|---|---|
+| A role, team, rule set or message type | Write YAML | No |
+| A tool | Supply an MCP server; see [Tools](04-tools.md) | No |
+| A custom check on actions | `PolicyHook` | No |
+| Reactions to events: chat, dashboards, follow-on systems | `EventSink` or the watch API | No |
+| Something that starts runs, such as a schedule or ticket queue | Call the API to create a `TeamRun` | No |
+| A model with an OpenAI-compatible API | `ModelEndpoint` | No |
+| Another model provider | Go `ModelProvider` interface | Yes |
+| Another kind of sandbox | Go `SandboxDriver` interface | Yes |
+| Agents in other languages | External engine, after v1 | No |
+
+Deliberately fixed: resource kinds, powers, message kinds and failure actions. Their meanings interact, and security depends on them. New ones are changes to this spec.
+
+## Policy hooks
+
+An HTTPS service that is asked about an action before it happens.
+
+```yaml
+apiVersion: specter/v1alpha1
+kind: PolicyHook
+metadata: {name: change-control}
+spec:
+  url: https://policy.example.com/specter
+  auth: {secretRef: {name: policy-token, key: token}}
+  on: [toolCall]             # toolCall, message, taskCreate, runCreate, publish
+  match: 'tool.effect == "write"'
+  timeout: 3s
+  onError: deny              # or allow
+```
+
+- The request holds the action, its arguments, and the project, run, agent and task. The response is `allow`, `deny` with a reason, or `approve` to send it to the operator.
+- A hook can only **restrict**. It cannot permit what the spec forbids, or change the action.
+- All matching hooks are asked at once, and the strictest answer wins.
+- `onError` covers timeouts and bad responses.
+- Hooks apply to the whole project and take effect at once, including for existing runs.
+- They see message and tool content. Treat the service as trusted.
+- They add delay, so use `match` to narrow them. `publish` means merging into `main`.
+
+## Event sinks
+
+Sends events to an HTTPS address.
+
+```yaml
+apiVersion: specter/v1alpha1
+kind: EventSink
+metadata: {name: notify-chat}
+spec:
+  url: https://hooks.example.com/specter
+  signingSecretRef: {name: hook-signing, key: key}
+  events: [run.finished, approval.requested, question.asked, budget.warning]
+```
+
+| Group | Events |
+|---|---|
+| Runs | `run.started`, `run.finished`, `run.paused` |
+| Tasks | `task.created`, `task.finished`, `task.blocked`, `task.rejected` |
+| Agents | `agent.started`, `agent.failed`, `agent.moved` |
+| People | `approval.requested`, `question.asked`, `escalation.raised` |
+| Workspaces | `workspace.merged`, `workspace.published`, `workspace.checkFailed` |
+| Limits | `budget.warning`, `budget.exceeded`, `message.denied`, `message.deadLettered` |
+
+- Each event has an ID, type, time, project, object references and a schema version. It has no prompt, message or file content; fetch that through the API.
+- Requests are signed with HMAC-SHA256 over the time and body.
+- Delivery is at least once, retried for 24 hours, and not strictly ordered. Receivers should discard repeated IDs.
+- The same events are available from the watch API for programs that prefer to connect to Specter.
+
+## Go interfaces
+
+`ModelProvider` and `SandboxDriver` are internal in v1. They become public once a second implementation of each exists and has shown that the interface fits.
+
+## External agents
+
+Not in v1. This outline guides the internal engine interface, which the built-in engine uses from the first phase.
+
+An external agent is a normal team member with a different engine. Its actor still runs on a host, so addressing, hierarchy, message rules, tasks, workspaces, tools and audit are unchanged.
+
+```text
+teammates ◀──▶ agent actor (host) ◀── engine interface ──▶ built-in model loop
+               policy, inbox, epoch                    └─▶ gRPC over TLS ──▶ external agent
+```
+
+```yaml
+spec:
+  runtime: external
+  external:
+    mode: connect        # the agent connects in; "launch" would run it in a sandbox
+    heartbeat: 15s
+```
+
+### Engine interface
+
+| From the engine | To the engine |
+|---|---|
+| `Hello` (token, protocol version) | `Welcome` (address, epoch, configuration, permitted contacts) |
+| `Send`, `Ask`, `Reply` | `Deliver`, `Result`, `Error` |
+| `TaskUpdate`, `TaskComplete` | `TaskAssigned`, `TaskCancelled` |
+| `ToolCall`, including workspace tools | `ToolResult` |
+| `Ack`, `Heartbeat`, `UsageReport` | `Pause`, `Resume`, `Stop` |
+
+`Hello`, `Heartbeat` and tokens matter only for remote engines. Everything else is the same for both.
+
+- Tokens are short-lived and valid for one agent. A new connection raises the epoch and closes the old one.
+- Messages are resent until `Ack`. Engines discard duplicates by `id`.
+- Errors use the names in [Coordination](05-coordination.md#failure-handling) and [Tools](04-tools.md#tool-errors).
+- The interface MUST NOT expose Go or Ergo types.
+
+### What cannot be guaranteed
+
+Specter enforces everything that passes through the actor, but not an external agent's own model use, network access or files. Its token use is self-reported, so budgets are advisory unless it calls models through Specter. `launch` mode restores sandbox limits.

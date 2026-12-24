@@ -1,0 +1,208 @@
+# Reference example used throughout the spec: a lead, researchers, coders and a
+# reviewer that turn a request into reviewed code.
+apiVersion: specter/v1alpha1
+kind: Secret
+metadata: {name: anthropic-key, project: demo}
+spec:
+  keys: [apiKey]            # values are set with `specter secret set`, never in YAML
+---
+apiVersion: specter/v1alpha1
+kind: Secret
+metadata: {name: search-token, project: demo}
+spec:
+  keys: [token]
+---
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: anthropic, project: demo}
+spec:
+  provider: anthropic
+  url: https://api.anthropic.com
+  auth: {secretRef: {name: anthropic-key, key: apiKey}}
+  models:
+    - {name: claude-opus-5-6}
+    - {name: claude-haiku-5-5}
+  limits: {concurrentRequests: 40, requestsPerMinute: 1000}
+---
+apiVersion: specter/v1alpha1
+kind: ToolServer
+metadata: {name: web-search, project: demo}
+spec:
+  remote:
+    url: https://mcp.example.com/search
+    auth: {secretRef: {name: search-token, key: token}}
+  tools:
+    - {name: search, effect: read}
+---
+apiVersion: specter/v1alpha1
+kind: SandboxProfile
+metadata: {name: browser, project: demo}
+spec:
+  image: mcr.microsoft.com/playwright/mcp:latest   # resolved to a digest on apply
+  resources: {cpu: "2", memory: 2Gi, disk: 2Gi, pids: 512, shm: 1Gi}
+  network: {default: allow}                        # public internet only
+---
+# A local tool: Specter runs this MCP server in its own sandbox.
+apiVersion: specter/v1alpha1
+kind: ToolServer
+metadata: {name: browser, project: demo}
+spec:
+  local:
+    profileRef: browser
+    args: [--headless, --isolated, --no-sandbox, --output-dir, /artifacts]
+    protocol: stdio
+    scope: task
+    artifacts: /artifacts
+  tools:
+    - {name: browser_navigate, effect: write, timeout: 1m}
+    - {name: browser_snapshot, effect: read}
+    - {name: browser_take_screenshot, effect: read}
+    - {name: browser_click, effect: write}
+---
+apiVersion: specter/v1alpha1
+kind: SandboxProfile
+metadata: {name: go-build, project: demo}
+spec:
+  image: docker.io/library/golang:1.25
+  resources: {cpu: "2", memory: 4Gi, disk: 10Gi, pids: 512}
+  network:
+    default: deny
+    allow: [{host: proxy.golang.org, port: 443}, {host: sum.golang.org, port: 443}]
+  limits: {commandTimeout: 10m, idleStop: 15m}
+---
+apiVersion: specter/v1alpha1
+kind: RuleSet
+metadata: {name: house-rules, project: demo}
+spec:
+  order: 10
+  text: |
+    Cite the source of every factual claim.
+    Never claim that a test passed unless you ran it.
+---
+apiVersion: specter/v1alpha1
+kind: Workspace
+metadata: {name: feature-space, project: demo}
+spec:
+  files:
+    maxSize: 5Gi
+    maxFileSize: 50Mi
+    mergeOn: taskSuccess
+    checks:
+      - {name: test, profileRef: go-build, command: [go, test, ./...], timeout: 15m}
+  collections:
+    - name: findings
+      schema:
+        type: object
+        required: [claim, source]
+        properties:
+          claim: {type: string}
+          source: {type: string}
+  retention: {runs: 30d, artifacts: 90d}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: lead, project: demo}
+spec:
+  description: Plans the work and assigns it.
+  prompt: {text: "You lead a small team. Split the task, delegate it, and check the results."}
+  model: {endpointRef: anthropic, name: claude-opus-5-6, effort: high}
+  ruleSets: [house-rules]
+  budget: {tokens: 1500000, turns: 100}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: researcher, project: demo}
+spec:
+  description: Finds and records facts.
+  prompt: {text: "You research questions and record findings with sources."}
+  model: {endpointRef: anthropic, name: claude-haiku-5-5}
+  ruleSets: [house-rules]
+  tools:
+    - {serverRef: web-search, allow: [search]}
+    - {serverRef: browser, allow: [browser_navigate, browser_snapshot, browser_take_screenshot, browser_click]}
+  toolRules:
+    - {tool: browser/browser_click, action: approve}
+  budget: {tokens: 600000, turns: 40}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: coder, project: demo}
+spec:
+  description: Writes and tests code.
+  prompt: {text: "You implement changes and run the tests."}
+  model: {endpointRef: anthropic, name: claude-opus-5-6, effort: medium}
+  ruleSets: [house-rules]
+  sandbox: {profileRef: go-build, mode: agent}
+  toolRules:
+    - {tool: shell, when: 'args.command.contains("git push")', action: deny, reason: "Commit to the workspace instead."}
+  budget: {tokens: 3000000, turns: 200}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: reviewer, project: demo}
+spec:
+  description: Reviews code and never edits it.
+  prompt: {text: "You review changes for correctness. Approve or reject with reasons."}
+  model: {endpointRef: anthropic, name: claude-opus-5-6, effort: high}
+  ruleSets: [house-rules]
+  budget: {tokens: 600000, turns: 40}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: feature-team, project: demo}
+spec:
+  entrypoint: lead
+  maxConcurrentRuns: 20
+  runBudget: {tokens: 20000000}
+  members:
+    - {name: lead, roleRef: lead, count: 1}
+    - {name: researcher, roleRef: researcher, count: {initial: 2, max: 6}}
+    - {name: coder, roleRef: coder, count: {initial: 1, max: 3}}
+    - {name: reviewer, roleRef: reviewer, count: 1}
+  groups:
+    - {name: builders, members: [coder, reviewer]}
+  hierarchy:
+    - supervisor: lead
+      over: [researcher, coder, reviewer]
+      powers: [assign, pause, resume, cancel, spawn, stop]
+    - supervisor: reviewer
+      over: [coder]
+      powers: [review]
+  messageTypes:
+    - name: question
+      schema: {type: object, required: [text], properties: {text: {type: string}}}
+    - name: status
+      schema: {type: object, required: [summary], properties: {summary: {type: string}}}
+  topics:
+    - {name: progress, messageType: status}
+  communication:
+    allow:
+      - {from: [lead], to: [researcher, builders], kinds: [tell, ask, multicast, gather], types: [text, question]}
+      - {from: [researcher, builders], to: [lead], kinds: [tell, ask], types: [text, question, status]}
+      - {from: [coder], to: [reviewer], kinds: [ask], types: [question]}
+      - {from: [researcher, coder], to: ["topic:progress"], kinds: [publish], types: [status]}
+      - {from: [lead], to: ["topic:progress"], kinds: [subscribe], types: [status]}
+    onFailure:
+      denied: {action: return, escalateAfter: 3}
+      timeout: {action: return}
+      undeliverable: {action: escalate}
+  noDirectPath:
+    - {from: [researcher], to: [reviewer], except: [collections, artifacts]}
+  workspaces:
+    - workspaceRef: feature-space
+      isolation: run
+      access:
+        - {members: [lead, reviewer], files: read, collections: read, artifacts: read}
+        - {members: [researcher], collections: write, artifacts: write}
+        - {members: [coder], files: write, collections: read, mount: /workspace}
+---
+# One running instance of the team. Start as many as you need.
+apiVersion: specter/v1alpha1
+kind: TeamRun
+metadata: {name: add-rate-limiter, project: demo}
+spec:
+  teamRef: feature-team
+  task:
+    input: {text: "Research rate-limiting approaches, then add one to the API server with tests."}
+    deadline: 4h
+  budget: {tokens: 8000000}

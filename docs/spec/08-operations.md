@@ -1,0 +1,142 @@
+# Operations
+
+## API
+
+JSON over HTTPS at `/v1/projects/{project}/{kind}/{name}`. It supports get, list, apply, delete and watch (server-sent events, resumable by revision). Actions such as pause and approve are sub-paths. The CLI uses only this public API.
+
+### Requests and retries
+
+- **Operation ID.** Every request that changes something carries an `Idempotency-Key`, chosen by the caller. The CLI creates one and reuses it on retries. Without one, the request is refused.
+- The key, a hash of the request and the outcome are committed with the change and kept for 7 days. The same key and request returns the original outcome. The same key with a different request fails with `IdempotencyConflict`. Keys are separate for each user and host.
+- **Request ID.** The server gives every request, including reads, an ID for logs and support.
+- **Revisions.** `If-Match` with a revision refuses the change if the object has moved on. Pause, resume and cancel do not need it.
+- **Lists** return up to 500 items and an opaque `next` cursor. A cursor lasts 1 hour and shows the data as of the first page.
+- **Watches** start from a revision and send `added`, `modified`, `deleted` and periodic `bookmark` events. History is kept for 1 hour. An older revision fails with `RevisionExpired`, and the caller lists again.
+- **Rate limits** default to 20 requests a second per user and 1,000 per host. Over the limit gives `RateLimited` and a time to retry.
+
+Each request is checked in this order: TLS, authentication, rate limit, permission, request format, idempotency, validation, then revision. A caller without permission learns nothing about whether an object exists.
+
+### Errors
+
+```json
+{"code": "RevisionConflict", "message": "Role coder is at revision 8, not 7.",
+ "request": "req-91b2", "retry": "no", "fields": []}
+```
+
+`code` is stable. `retry` is `no`, `sameKey` (the outcome is unknown, so repeat with the same key) or `after` with a delay.
+
+| HTTP | Codes |
+|---|---|
+| 400, 422 | `InvalidRequest`, `ValidationFailed` with `fields` |
+| 401, 403 | `Unauthenticated`, `Forbidden` |
+| 404 | `NotFound` |
+| 409, 412 | `StillReferenced`, `IdempotencyConflict`, `RevisionConflict` |
+| 410 | `RevisionExpired` |
+| 429 | `RateLimited`, `QuotaExceeded` |
+| 503 | `Unavailable`, `AuditUnavailable` |
+
+## CLI
+
+```text
+specter apply -f DIR [--dry-run] [--if-revision N]   show or make changes
+specter diff -f DIR                                  compare files with the cluster
+specter lint -f DIR                                  check offline, including risky designs
+specter apply -f DIR --revoke                        also withdraw removed access from live runs
+specter get KIND [NAME] [-o yaml] [--watch]
+specter describe KIND NAME                           status, conditions, recent events
+specter delete KIND NAME
+
+specter run TEAM "request" [--param K=V] [--follow]  start a run and stream progress
+specter run list | show [--follow] | pause | resume | cancel
+specter run update RUN [--now] [--to-revision N]     move a run to other revisions
+specter run budget RUN --tokens N                    raise a limit
+specter task list | show | cancel
+specter agent list | pause | resume | stop
+specter agent transcript AGENT [--follow]
+specter graph TEAM [--indirect]                      show hierarchy and every information path
+specter can-send FROM TO KIND TYPE                   explain which rule decides
+
+specter inbox                                        questions, approvals, escalations
+specter approve | reject ID
+specter dead-letters list | show | resend | discard
+specter workspace ls | cat | log | diff | clone | push | publish   [--run RUN]
+specter tools list | test | accept SERVER            inspect a tool server, accept changes
+specter secret set NAME KEY                          reads standard input, dropping one final line break;
+                                                     creates the secret if needed
+specter secret show NAME                             keys, which are unset, templates and users; never values
+specter secret check NAME                            confirm that derived keys can be built, without showing them
+specter usage [--by team|run|agent|task|model]
+specter audit list | show | export | verify                  query and verify the audit log
+specter host list | drain | remove
+specter access list | grant | revoke
+specter token create | list | revoke
+specter keys list | rotate | revoke
+```
+
+A first run should look like this:
+
+```text
+$ specter secret set anthropic-key apiKey < key.txt
+$ specter apply -f examples/ux-review-team.yaml
+14 objects created
+$ specter run show ux-review-1 --follow
+ux-review-1  Running
+  first-time-0  added 6 records to ux-reviews/observations
+  mobile-0      added 9 records to ux-reviews/observations
+  checker-0     confirmed 8 of 11 problems
+  lead-0        committed /report.md
+$ specter workspace cat ux-reviews /report.md --run ux-review-1
+```
+
+## Logs, traces and metrics
+
+- **Logs** are structured and carry project, run, agent, epoch and task. Prompt and message content is left out unless enabled.
+- **Traces** follow a task through turns, model calls, tool calls and messages, across agents and hosts. Export uses OpenTelemetry.
+- **Metrics** use the Prometheus format. Task and message IDs are never labels, and agent-level labels are off by default because there may be thousands.
+
+Required metrics: agents by state; turns; model latency, errors, tokens and queue time; messages by kind and result; delivery delay; budget used; task queue time; merges, conflicts and failed checks; tool calls by server and result; sandbox count and start time; host load; dead letters.
+
+Suggested alerts: dead letters rising, agents `Failed`, hosts `Lost`, a budget above 80%, model queue time above 1 minute, and approvals waiting over 1 hour.
+
+## Usage and quotas
+
+Token use is recorded for each model call by agent, task, run, team and model. `Project.spec.quota` limits runs, agents, sandboxes, reserved CPU and memory, workspace storage, and budget by period.
+
+## Hosts
+
+- **Add:** create a single-use join token, then run `specterd host --join`.
+- **Drain:** no new agents. Idle agents move now; busy ones move after their current step. Workspace checkouts are autosaved first. Commands still running after 10 minutes are stopped.
+- **Remove:** after draining, or by force if lost. Its certificate is revoked.
+
+## Upgrades
+
+Order: database, control plane, then hosts one at a time by draining. Hosts depend only on the API, not the database schema. A control plane MUST support hosts one minor version older. Database changes MUST work with the previous control plane version, so a failed upgrade can be reversed. Object versions are converted on read, and `v1alpha1` may change between releases with a documented conversion.
+
+## Backup
+
+Back up PostgreSQL with point-in-time recovery, the workspace repositories, the blob store, and, **separately**, the master key and audit checkpoint signing key. Without the master key, secrets cannot be recovered. Audit verification and restore requirements are in [Audit](07a-audit.md#retention-and-backup).
+
+Restore the repositories and blob store to the same time as the database or later. Newer content there does no harm: PostgreSQL decides [what exists](01-architecture.md#changes-that-span-stores), so anything it does not know about is ignored and later removed. Missing content is the real danger, so back up the database **first**, then the others.
+
+`specterd restore` then:
+
+1. raises every epoch and pauses every run;
+2. sets Git branches from PostgreSQL, and lists any referenced commit or blob that is missing;
+3. marks unfinished tool calls as unknown;
+4. writes a report of what may have happened outside Specter after the restored time: tool calls in progress, publishing, and the period lost;
+5. waits for an operator to resume runs.
+
+Nothing resumes by itself, because work done after the restored time may already have had effects.
+
+## When dependencies fail
+
+| Failure | Effect |
+|---|---|
+| Controllers down | Agents continue; no new runs, placement or host recovery |
+| All API servers or PostgreSQL down | Agents finish the current step, then pause; sandboxes freeze after 45 seconds; both resume by themselves |
+| Workspace service down | File operations are retried, then fail with an error the agent can see |
+| Blob store down | Artifacts and large outputs are unavailable |
+| A tool server down | Its tools report `ToolUnavailable`; other work continues |
+| A policy hook down | Its `onError` setting applies |
+| Model API down | Calls retry for up to 10 minutes, then agents pause |
+| One host down | Its agents move after about 60 seconds |

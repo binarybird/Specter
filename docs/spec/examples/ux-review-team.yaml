@@ -1,0 +1,246 @@
+# Main example: a team that uses your website the way visitors do, then reports
+# on the user experience.
+#
+# Before use, set your site's address in two places: network.allow below, which
+# decides what the browser may reach, and siteUrl in the TeamRun at the end. Edit
+# the goals there too.
+apiVersion: specter/v1alpha1
+kind: Secret
+metadata: {name: anthropic-key, project: ux}
+spec:
+  keys: [apiKey]            # set with `specter secret set`, never in YAML
+---
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: anthropic, project: ux}
+spec:
+  provider: anthropic
+  auth: {secretRef: {name: anthropic-key, key: apiKey}}
+  models:
+    - {name: claude-opus-5-6}
+  limits: {concurrentRequests: 10}
+---
+# The browser can reach your site only. Add the hosts that serve its fonts,
+# images or scripts, or pages will look broken to the agents.
+apiVersion: specter/v1alpha1
+kind: SandboxProfile
+metadata: {name: browser, project: ux}
+spec:
+  image: mcr.microsoft.com/playwright/mcp:latest   # resolved to a digest on apply
+  resources: {cpu: "2", memory: 2Gi, disk: 2Gi, pids: 512, shm: 1Gi}
+  network:
+    default: deny
+    allow:
+      - {host: www.example.com, port: 443}
+---
+apiVersion: specter/v1alpha1
+kind: ToolServer
+metadata: {name: desktop-browser, project: ux}
+spec:
+  local:
+    profileRef: browser
+    args: [--headless, --isolated, --no-sandbox, --viewport-size, "1280x720", --output-dir, /artifacts]
+    protocol: stdio
+    scope: task                # every task starts with a clean browser
+    artifacts: /artifacts      # screenshots are saved to the workspace
+  tools:
+    - {name: browser_navigate, effect: write, timeout: 1m}
+    - {name: browser_navigate_back, effect: write}
+    - {name: browser_snapshot, effect: read}
+    - {name: browser_take_screenshot, effect: read}
+    - {name: browser_wait_for, effect: read}
+    - {name: browser_click, effect: write}
+    - {name: browser_type, effect: write}
+    - {name: browser_press_key, effect: write}
+---
+apiVersion: specter/v1alpha1
+kind: ToolServer
+metadata: {name: mobile-browser, project: ux}
+spec:
+  local:
+    profileRef: browser
+    args: [--headless, --isolated, --no-sandbox, --mobile, --output-dir, /artifacts]
+    protocol: stdio
+    scope: task                # every task starts with a clean browser
+    artifacts: /artifacts      # screenshots are saved to the workspace
+  tools:
+    - {name: browser_navigate, effect: write, timeout: 1m}
+    - {name: browser_navigate_back, effect: write}
+    - {name: browser_snapshot, effect: read}
+    - {name: browser_take_screenshot, effect: read}
+    - {name: browser_wait_for, effect: read}
+    - {name: browser_click, effect: write}
+    - {name: browser_type, effect: write}
+    - {name: browser_press_key, effect: write}
+---
+apiVersion: specter/v1alpha1
+kind: RuleSet
+metadata: {name: ux-rules, project: ux}
+spec:
+  text: |
+    Use the site as a visitor would. Judge only what you saw yourself.
+    Record each problem with the page, what you tried, what happened, why it
+    matters to a visitor, and a screenshot.
+    Record what works well too.
+    Severity: high stops a visitor reaching their goal, medium slows or confuses
+    them, low is a matter of polish.
+    Do not place orders, create accounts or send forms. Stop at the last step
+    and note where you stopped.
+---
+apiVersion: specter/v1alpha1
+kind: Workspace
+metadata: {name: ux-reviews, project: ux}
+spec:
+  collections:
+    - name: observations
+      guarded: [confirmed]                # visitors cannot confirm their own findings
+      schema:
+        type: object
+        required: [page, goal, observed, impact, severity, screenshot]
+        properties:
+          page: {type: string}
+          goal: {type: string}
+          observed: {type: string}
+          impact: {type: string}
+          severity: {enum: [good, low, medium, high]}
+          screenshot: {type: string, format: specter-artifact}
+          confirmed: {type: boolean}
+  retention: {runs: 180d, artifacts: 180d}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: first-time-visitor, project: ux}
+spec:
+  description: Visits on a desktop, knowing nothing about the site.
+  prompt:
+    text: |
+      You have never seen this site. Say what you think it offers within the
+      first page, then try each goal you are given. Note every point where you
+      hesitate, backtrack or guess.
+  model: {endpointRef: anthropic, name: claude-opus-5-6, effort: medium}
+  ruleSets: [ux-rules]
+  tools:
+    - serverRef: desktop-browser
+      allow: [browser_navigate, browser_navigate_back, browser_snapshot, browser_take_screenshot, browser_wait_for, browser_click, browser_type, browser_press_key]
+  budget: {tokens: 800000, turns: 60}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: mobile-visitor, project: ux}
+spec:
+  description: Visits on a phone, in a hurry.
+  prompt:
+    text: |
+      You are on a phone and short of time. Try each goal. Watch for small or
+      crowded buttons, sideways scrolling, covered content and long pages.
+  model: {endpointRef: anthropic, name: claude-opus-5-6, effort: medium}
+  ruleSets: [ux-rules]
+  tools:
+    - serverRef: mobile-browser
+      allow: [browser_navigate, browser_navigate_back, browser_snapshot, browser_take_screenshot, browser_wait_for, browser_click, browser_type, browser_press_key]
+  budget: {tokens: 800000, turns: 60}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: keyboard-visitor, project: ux}
+spec:
+  description: Visits without a mouse.
+  prompt:
+    text: |
+      Use only the keyboard to move and act: Tab, Shift+Tab, Enter, Space and
+      the arrow keys. Never click. Note lost focus, unreachable controls, and
+      controls or images whose purpose is not described in the page snapshot.
+  model: {endpointRef: anthropic, name: claude-opus-5-6, effort: medium}
+  ruleSets: [ux-rules]
+  tools:
+    - serverRef: desktop-browser
+      allow: [browser_navigate, browser_navigate_back, browser_snapshot, browser_take_screenshot, browser_wait_for, browser_click, browser_type, browser_press_key]
+  budget: {tokens: 800000, turns: 60}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: checker, project: ux}
+spec:
+  description: Repeats reported problems to confirm them.
+  prompt:
+    text: |
+      Read the observations. Repeat the steps for every high or medium one,
+      using the desktop or mobile browser to match how it was found, and set
+      confirmed to true or false. If you cannot repeat it the same way, set
+      false. Do not add your own observations.
+  model: {endpointRef: anthropic, name: claude-opus-5-6, effort: high}
+  ruleSets: [ux-rules]
+  tools:
+    - serverRef: desktop-browser
+      allow: [browser_navigate, browser_navigate_back, browser_snapshot, browser_take_screenshot, browser_wait_for, browser_click, browser_type, browser_press_key]
+    - serverRef: mobile-browser
+      allow: [browser_navigate, browser_navigate_back, browser_snapshot, browser_take_screenshot, browser_wait_for, browser_click, browser_type, browser_press_key]
+  budget: {tokens: 800000, turns: 60}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: lead, project: ux}
+spec:
+  description: Turns confirmed observations into a report.
+  prompt:
+    text: |
+      Write /report.md for the site owner. Start with the three changes that
+      would help visitors most. Combine duplicates, count how many visitors hit
+      each problem, and link its screenshot. List unconfirmed ones separately.
+      Ask a visitor if an observation is unclear.
+  model: {endpointRef: anthropic, name: claude-opus-5-6, effort: high}
+  ruleSets: [ux-rules]
+  budget: {tokens: 600000, turns: 40}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: ux-review, project: ux}
+spec:
+  entrypoint: lead
+  parameters:
+    - {name: siteUrl, description: Address of the site to review}
+  runBudget: {tokens: 6000000}
+  members:
+    - {name: lead, roleRef: lead}
+    - {name: first-time, roleRef: first-time-visitor}
+    - {name: mobile, roleRef: mobile-visitor}
+    - {name: keyboard, roleRef: keyboard-visitor}
+    - {name: checker, roleRef: checker}
+  groups:
+    - {name: visitors, members: [first-time, mobile, keyboard]}
+  # The three visits run in parallel. The lead starts when the plan is done.
+  plan:
+    - {name: visit-first-time, assignee: first-time, input: "{{run.input}}"}
+    - {name: visit-mobile, assignee: mobile, input: "{{run.input}}"}
+    - {name: visit-keyboard, assignee: keyboard, input: "{{run.input}}"}
+    - name: check
+      assignee: checker
+      input: "Confirm the high and medium observations. Context: {{run.input}}"
+      dependsOn: [visit-first-time, visit-mobile, visit-keyboard]
+  # Visitors cannot message each other, so one opinion does not steer the rest.
+  communication:
+    allow:
+      - {from: [lead, checker], to: [visitors], kinds: [ask], types: [text]}
+  workspaces:
+    - workspaceRef: ux-reviews
+      isolation: run
+      access:
+        - {members: [visitors], collections: append, artifacts: write}
+        - {members: [checker], collections: write, artifacts: write}
+        - {members: [lead], files: write, collections: read, artifacts: read}
+---
+apiVersion: specter/v1alpha1
+kind: TeamRun
+metadata: {name: ux-review-1, project: ux}
+spec:
+  teamRef: ux-review
+  parameters: {siteUrl: https://www.example.com}
+  task:
+    input:
+      text: |
+        Site: {{param.siteUrl}}
+        Goals:
+        1. Work out what the site offers and who it is for.
+        2. Find the price of something you might want.
+        3. Find out how to get in touch.
+    deadline: 2h
