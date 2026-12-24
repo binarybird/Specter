@@ -1,0 +1,45 @@
+# Specter
+
+Specter is a **spec-driven runtime for one or many specialized AI agents**. You describe agents, authority, communication, tools, secrets, budgets, and shared workspaces in YAML. Specter runs the resulting system, enforces its rules, and recovers its work after failures.
+
+The central rule is: **prompts guide agents; the runtime enforces limits.** A model cannot grant itself a tool, impersonate another agent, bypass a message rule, or exceed its authority.
+
+## What Specter provides
+
+- **Declarative roles and teams.** Reuse a role across teams and run the same team many times with pinned configuration revisions.
+- **Explicit authority.** Control who may assign, review, pause, resume, spawn, stop, or cancel work.
+- **Governed communication.** Messages are denied by default, with typed content, deadlines, delivery rules, and predictable failures.
+- **Tools and isolation.** Agents use MCP tools; commands and local tool servers run in resource-limited, network-controlled sandboxes.
+- **Shared work.** Workspaces combine Git-backed files, structured collections, and content-addressed artifacts.
+- **Durable execution.** Tasks, conversations, messages, and tool-call state survive crashes and host loss.
+- **Budgets and accountability.** Model use is limited and measured, while audited actions are tied to an actor, task, and configuration revision.
+
+## Core concepts
+
+| Concept | Purpose |
+|---|---|
+| **Role** | An agent's prompt, model, tools, secrets, sandbox, and limits |
+| **Team** | Reusable members, hierarchy, message rules, and workspace access |
+| **TeamRun** | One isolated running instance of a team |
+| **Task** | A tracked unit of work with an assignee, dependencies, review, deadline, and result |
+| **Workspace** | Durable shared files, records, and artifacts |
+| **ToolServer** | A remote or locally hosted MCP server that provides tools |
+
+Specter is written in Go. Agents are lightweight actors running on [Ergo](https://github.com/ergo-services/ergo), not one process or container per agent. A control plane reconciles desired state and stores durable state in PostgreSQL. Host daemons run agents, model clients, tool gateways, and sandboxes. Git repositories and a blob store hold workspace content.
+
+## Start with one agent
+
+A team is not automatically better than a single agent. Start with a one-member team, which receives the same limits, permissions, workspaces, and audit as a larger one. Add members when you need parallelism, separate permissions, independent checking, or more context than one agent provides.
+
+An early, limited prototype comparison found that the tested team did **not** find more problems than a single agent and used more uncached tokens. Specter's development therefore prioritizes making one agent work well before expanding coordination. See the [phase 0 result](docs/spec/10-roadmap.md#phase-0-result) for the evidence and its limitations.
+
+## Examples
+
+Specter is task-agnostic; these examples exercise the framework rather than define its only uses:
+
+- [UX review team](docs/spec/examples/ux-review-team.yaml) — several browser-using visitors, an independent checker, and a lead producing a report.
+- [Feature team](docs/spec/examples/feature-team.yaml) — research, coding, review, sandboxes, and merging parallel changes.
+
+## Project status and documentation
+
+The v1 specification (`specter/v1alpha1`) is under active development. The [specification overview](docs/spec/00-overview.md) explains the goals, non-goals, and reading order. The [roadmap and acceptance scenarios](docs/spec/10-roadmap.md) record what has been tested and what remains to be built.

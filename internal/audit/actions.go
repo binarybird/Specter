@@ -1,0 +1,27 @@
+package audit
+
+// ActionSpec says what an entry's details may hold.
+type ActionSpec struct{ Details []string }
+
+// Actions lists every action. Names are part of the public API: do not rename
+// them without a schema version change.
+var Actions = map[string]ActionSpec{
+	"object.applied":    {[]string{"change", "revision", "previousRevision", "transaction"}},
+	"object.deleted":    {[]string{"revision"}},
+	"object.denied":     {[]string{"code"}},
+	"run.created":       {[]string{"team"}},
+	"run.paused":        {},
+	"run.resumed":       {},
+	"run.cancelled":     {},
+	"run.finished":      {[]string{"phase"}},
+	"run.budgetChanged": {[]string{"before", "after"}},
+	"task.created":      {[]string{"assignee"}},
+	"task.finished":     {[]string{"phase"}},
+	"task.blocked":      {},
+	"agent.failed":      {[]string{"restarts"}},
+	"agent.staleEpoch":  {[]string{"attempted", "current"}},
+	"tool.denied":       {[]string{"arguments", "argumentsSize", "argumentsHash"}},
+	"audit.queried":     {[]string{"filter"}},
+}
+
+var outcomes = map[string]bool{"allowed": true, "denied": true, "succeeded": true, "failed": true, "unknown": true}
