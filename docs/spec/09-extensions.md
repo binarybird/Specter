@@ -100,7 +100,10 @@ spec:
 | `Send`, `Ask`, `Reply` | `Deliver`, `Result`, `Error` |
 | `TaskUpdate`, `TaskComplete` | `TaskAssigned`, `TaskCancelled` |
 | `ToolCall`, including workspace tools | `ToolResult` |
+| `ModelCall` (messages to add to the conversation) | `ModelResult` |
 | `Ack`, `Heartbeat`, `UsageReport` | `Pause`, `Resume`, `Stop` |
+
+With `ModelCall`, Specter adds the opening instructions, calls the model with its own keys, and stores the reply. The engine never sees a key, and the call counts against budgets and the usage ledger. The built-in engine always works this way. An external engine may, or may call models itself.
 
 `Hello`, `Heartbeat` and tokens matter only for remote engines. Everything else is the same for both.
 
@@ -111,4 +114,4 @@ spec:
 
 ### What cannot be guaranteed
 
-Specter enforces everything that passes through the actor, but not an external agent's own model use, network access or files. Its token use is self-reported, so budgets are advisory unless it calls models through Specter. `launch` mode restores sandbox limits.
+Specter enforces everything that passes through the actor, but not an external agent's own model use, network access or files. If it calls models itself, its token use is self-reported and budgets are advisory. With `ModelCall`, they are enforced. `launch` mode restores sandbox limits.
