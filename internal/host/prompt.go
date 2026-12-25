@@ -22,8 +22,11 @@ func opening(a control.Assignment, kind string, tools []builtinTool) string {
 	if l := limits(a.Role.Budget); l != "" && kind != "general" {
 		fmt.Fprintf(&b, "Your limit for this task: %s.\n", l)
 	}
-	if kind == "task" {
+	switch kind {
+	case "task":
 		b.WriteString("Finish by calling task_complete. ")
+	case "review":
+		b.WriteString("Finish by calling task_review. ")
 	}
 	b.WriteString("Text outside a tool call is not delivered to anyone.\n")
 	if kind == "task" {
@@ -116,11 +119,41 @@ func firstMessage(c control.Conversation) model.Message {
 	if c.Kind == "general" {
 		return model.Message{Role: "user", Text: "This is your general conversation. Messages that concern none of your tasks arrive here. When you have dealt with them, stop."}
 	}
+	if c.Kind == "review" {
+		return reviewMessage(c)
+	}
 	return taskMessage(*c.Task)
 }
 
+func reviewMessage(c control.Conversation) model.Message {
+	t := c.Task
+	text := fmt.Sprintf("Review the result of task %s by %s (round %d). Approve it only if it does what the task asks.\n\nThe task:\n%s", t.Name, t.Agent, c.Review.Round, inputText(*t))
+	if t.ResultSchema != nil {
+		text += "\n\nThe data of the result was checked against this JSON Schema:\n" + string(t.ResultSchema)
+	}
+	text += "\n\nThe result:\n" + c.Review.Result.String()
+	if len(c.Review.Earlier) > 0 {
+		text += "\n\nEarlier results were rejected for these reasons:"
+		for _, r := range c.Review.Earlier {
+			text += "\n- " + r
+		}
+	}
+	return model.Message{Role: "user", Text: text}
+}
+
 func taskMessage(t control.Task) model.Message {
-	text := "Your task:\n" + t.Input.Text
+	text := "Your task:\n" + inputText(t)
+	if l := limits(t.Budget); l != "" {
+		text += "\n\nThe limit for this task and its subtasks: " + l + "."
+	}
+	if t.ResultSchema != nil {
+		text += "\n\nPass the result in the data argument of task_complete. It must match this JSON Schema:\n" + string(t.ResultSchema)
+	}
+	return model.Message{Role: "user", Text: text}
+}
+
+func inputText(t control.Task) string {
+	text := t.Input.Text
 	if t.Input.Data != nil {
 		text += "\n\nInput data:\n" + string(t.Input.Data)
 	}
@@ -130,13 +163,7 @@ func taskMessage(t control.Task) model.Message {
 			text += "\n\n" + outcomeText(r)
 		}
 	}
-	if l := limits(t.Budget); l != "" {
-		text += "\n\nThe limit for this task and its subtasks: " + l + "."
-	}
-	if t.ResultSchema != nil {
-		text += "\n\nPass the result in the data argument of task_complete. It must match this JSON Schema:\n" + string(t.ResultSchema)
-	}
-	return model.Message{Role: "user", Text: text}
+	return text
 }
 
 func outcomeText(o control.Outcome) string {

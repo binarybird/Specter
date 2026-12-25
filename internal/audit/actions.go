@@ -18,6 +18,8 @@ var Actions = map[string]ActionSpec{
 	"task.created":         {[]string{"assignee"}},
 	"task.finished":        {[]string{"phase"}},
 	"task.blocked":         {[]string{"limit"}},
+	"review.requested":     {[]string{"round", "reviewer"}},
+	"review.decided":       {[]string{"round", "decision"}},
 	"agent.started":        {[]string{"epoch"}},
 	"agent.paused":         {[]string{"limit"}},
 	"agent.failed":         {[]string{"restarts"}},

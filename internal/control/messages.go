@@ -306,7 +306,8 @@ func (w *write) recipient(ctx context.Context, run Run, ref AgentRef, to target,
 // its general conversation, which may not exist yet.
 func (w *write) conversationFor(ctx context.Context, agent string, from talk) (uid string, exists bool, err error) {
 	err = w.QueryRow(ctx, `SELECT v.uid FROM conversations v LEFT JOIN tasks t ON t.uid = v.task_uid
-		WHERE v.agent_uid = $1 AND v.open AND (v.kind = 'general' OR v.kind = 'task' AND (t.uid = $2 OR t.uid = $3 OR t.parent_uid = $2))
+		WHERE v.agent_uid = $1 AND v.open AND (v.kind = 'general' OR v.kind = 'task' AND NOT (t.phase = 'InReview' OR t.phase = 'Blocked' AND t.reason = 'BudgetExceeded')
+			AND (t.uid = $2 OR t.uid = $3 OR t.parent_uid = $2))
 		ORDER BY v.kind = 'general', v.created_at DESC LIMIT 1`, agent, null(from.task.UID), null(from.task.parentUID)).Scan(&uid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil

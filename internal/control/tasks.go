@@ -30,7 +30,7 @@ type Task struct {
 	Input        Input           `json:"input"`
 	DependsOn    []string        `json:"dependsOn,omitempty"`
 	ResultSchema json.RawMessage `json:"resultSchema,omitempty"`
-	Result       *Result         `json:"result,omitempty"`
+	Result       *Result         `json:"result,omitempty"` // under review or rejected, until the task has succeeded
 	Review       *spec.Review    `json:"review,omitempty"`
 	Round        int             `json:"round,omitempty"` // reviews asked for so far
 	Budget       spec.Budget     `json:"budget,omitzero"`
@@ -362,12 +362,23 @@ func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason
 	})
 }
 
-// FinishTask records a successful result. The record of the call joins the
+// handedIn refuses changes to a task that is under review.
+func (t talk) handedIn() error {
+	if t.kind == "task" && t.task.Phase == "InReview" {
+		return refuse("InvalidRequest", "your result is under review. Wait for the decision")
+	}
+	return nil
+}
+
+// FinishTask records a result, which ends the task unless it needs a review. The record of the call joins the
 // conversation in the same transaction.
 func (c *Control) FinishTask(ctx context.Context, ref AgentRef, conversation string, r Result, record ...model.Message) error {
 	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
 		if t.kind != "task" {
 			return refuse("InvalidRequest", "this conversation has no task to finish")
+		}
+		if err := t.handedIn(); err != nil {
+			return err
 		}
 		subtasks, err := getTasks(ctx, w, `t.parent_uid = $1 AND`+unfinished+`ORDER BY t.position`, t.task.UID)
 		if err != nil {
@@ -387,6 +398,9 @@ func (c *Control) FinishTask(ctx context.Context, ref AgentRef, conversation str
 		}
 		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
+		}
+		if t.task.Review != nil {
+			return w.handIn(ctx, run, conversation, t.task, r)
 		}
 		return w.endTask(ctx, run, t.task, "Succeeded", "", &r)
 	})
@@ -488,8 +502,27 @@ func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Re
 // reached if that is why.
 func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, reason string, over *Limit, record ...model.Message) error {
 	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
+		if err := t.handedIn(); err != nil {
+			return err
+		}
 		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
+		}
+		if t.kind == "review" {
+			if err := w.closeConversation(ctx, run, conversation); err != nil {
+				return err
+			}
+			return w.stallReview(ctx, run, t.task)
+		}
+		if t.kind == "task" && over == nil {
+			// Something that came just now is a reason to go on.
+			var news bool
+			if err := w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted')`, conversation).Scan(&news); err != nil {
+				return err
+			}
+			if news {
+				return w.wake(ctx, ref.UID)
+			}
 		}
 		if t.kind == "task" && t.task.Phase == "Blocked" && t.task.Reason == reason {
 			return w.rest(ctx, conversation) // it is known already

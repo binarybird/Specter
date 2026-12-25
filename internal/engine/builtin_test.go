@@ -191,7 +191,7 @@ func TestRestAllowed(t *testing.T) {
 
 func TestDeliverWakes(t *testing.T) {
 	r := start(t)
-	r.in <- Opened{Conversation: "t", Resting: true, History: []model.Message{use("1")}, Reminder: nudge}
+	r.in <- Opened{Conversation: "t", Resting: true, History: []model.Message{use("1"), results("1")}, Reminder: nudge}
 	r.quiet()
 	r.in <- deliver("a")
 	r.want(readCall("a"))
@@ -251,6 +251,17 @@ func TestFailedCallKeepsMessages(t *testing.T) {
 func TestGeneralWaitsForMessage(t *testing.T) {
 	r := start(t)
 	r.in <- Opened{Conversation: "t", Kind: "general"}
+	r.quiet()
+	r.in <- deliver("a")
+	r.want(readCall("a"))
+}
+
+// After a crash between two calls of one reply, the second still needs a result.
+func TestRestingWithOpenCall(t *testing.T) {
+	r := start(t)
+	r.in <- Opened{Conversation: "t", Resting: true, History: []model.Message{use("1", "2"), results("1")}}
+	r.want(ToolCall{Conversation: "t", Call: call("2")})
+	r.in <- result("2")
 	r.quiet()
 	r.in <- deliver("a")
 	r.want(readCall("a"))

@@ -81,6 +81,7 @@ type (
 		pending  bool // there is no result yet; try again after the next change
 		denied   bool
 		consumed []string // messages that the result contains
+		handedIn bool     // the result is under review
 		silent   bool     // it was not a tool call, so the engine expects no result
 		pause    string
 	}
@@ -227,9 +228,9 @@ func (a *agent) look() {
 
 func (a *agent) looked(m looked) error {
 	a.looking = false
-	open := map[string]bool{}
+	open := map[string]control.Conversation{}
 	for _, c := range m.work.Conversations {
-		open[c.UID] = true
+		open[c.UID] = c
 		if turns, isNew := m.new[c.UID]; isNew && a.talks[c.UID] == nil && !a.over[c.UID] {
 			a.talks[c.UID] = newTalk(a, c, turns)
 			if err := a.tell(engine.Opened{Conversation: c.UID, Kind: c.Kind, History: slices.Clone(turns), Resting: c.Resting, Reminder: c.Reminder}); err != nil {
@@ -238,12 +239,13 @@ func (a *agent) looked(m looked) error {
 		}
 	}
 	for uid, t := range a.talks {
-		if !open[uid] {
+		if _, ok := open[uid]; !ok {
 			if err := a.end(t); err != nil {
 				return err
 			}
 			continue
 		}
+		t.see(open[uid])
 		t.missed = t.acting
 		if t.pending != nil { // what it waits for may have come
 			t.tools, t.pending = append([]model.ToolCall{*t.pending}, t.tools...), nil
@@ -318,6 +320,10 @@ func (a *agent) acted(m acted) error {
 		return a.end(t)
 	case m.silent:
 		return nil
+	}
+	if m.handedIn && t.round == t.began { // otherwise a look has seen it already
+		t.round++
+		t.inReview = true
 	}
 	t.history = append(t.history, resultMessage(m.result))
 	for _, id := range m.consumed {
@@ -437,7 +443,7 @@ func (a *agent) next() error {
 	for _, t := range a.talks {
 		switch {
 		case t.calling || t.acting:
-		case t.next != nil:
+		case t.next != nil && !t.inReview:
 			m := *t.next
 			t.calling, t.next = true, nil
 			tasks := a.taskSummary()
@@ -445,7 +451,7 @@ func (a *agent) next() error {
 		case len(t.tools) > 0 && t.pending == nil:
 			c := t.tools[0]
 			t.tools = t.tools[1:]
-			t.acting, t.missed = true, false
+			t.acting, t.missed, t.began = true, false, t.round
 			a.do(t, func() (any, error) { return t.callTool(c) })
 		}
 	}

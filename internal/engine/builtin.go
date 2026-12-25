@@ -138,14 +138,14 @@ func (b *builtin) replied(ctx context.Context, t *talk, calls []model.ToolCall, 
 func (b *builtin) resume(ctx context.Context, m Opened) error {
 	t := &talk{id: m.Conversation, resting: m.Resting}
 	b.talks[m.Conversation] = t
-	if m.Resting {
-		return nil
-	}
 	last := len(m.History) - 1
 	for last >= 0 && m.History[last].Role != "assistant" {
 		last--
 	}
 	if last < 0 {
+		if m.Resting {
+			return nil
+		}
 		if m.Kind == "general" { // it begins with a message, which is on its way
 			t.resting = true
 			return nil
@@ -154,6 +154,9 @@ func (b *builtin) resume(ctx context.Context, m Opened) error {
 	}
 	reply := m.History[last]
 	if len(reply.ToolCalls) == 0 {
+		if m.Resting {
+			return nil
+		}
 		if last > 0 && m.History[last-1].Role == "user" {
 			t.nudge = m.History[last-1].Text
 		}
@@ -170,6 +173,12 @@ func (b *builtin) resume(ctx context.Context, m Opened) error {
 		if !answered[c.ID] {
 			open = append(open, c)
 		}
+	}
+	if m.Resting {
+		if len(open) == 0 {
+			return nil
+		}
+		t.resting, t.rest = false, true // once the calls that a crash cut off are done
 	}
 	if len(open) == 0 {
 		return b.callModel(ctx, t, "")

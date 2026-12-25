@@ -14,10 +14,11 @@ import (
 // belongs to neither.
 type Conversation struct {
 	UID      string
-	Kind     string // task, review or general
-	Task     *Task  // for a review, the task under review
-	Resting  bool   // it waits for a message
-	Reminder string // what to tell a model that stops now; empty if it may
+	Kind     string      // task, review or general
+	Task     *Task       // for a review, the task under review
+	Resting  bool        // it waits for a message
+	Reminder string      // what to tell a model that stops now; empty if it may
+	Review   *ReviewWork // only for a review
 }
 
 // Unread is a message that no committed turn has read.
@@ -140,6 +141,11 @@ func (c *Control) Work(ctx context.Context, ref AgentRef) (Work, error) {
 				}
 				v.Task = &t.task
 			}
+			if v.Kind == "review" {
+				if v.Review, err = reviewOfConversation(ctx, tx, v.UID, t.task); err != nil {
+					return err
+				}
+			}
 			if v.Reminder, err = reminder(ctx, tx, t); err != nil {
 				return err
 			}
@@ -191,22 +197,27 @@ func unread(ctx context.Context, q queryer, conversation string, all *[]Unread) 
 // Reminder is sent once when the model stops without ending its task.
 const Reminder = "You stopped without finishing. Call task_complete with your result, or task_block with the reason."
 
+const reviewReminder = "You stopped without deciding. Call task_review to approve the result, or to reject it with your reasons."
+
 // reminder says what a model still has to do, or nothing if it may rest,
 // because something will wake it.
 func reminder(ctx context.Context, q queryer, t talk) (string, error) {
 	switch t.kind {
-	case "task":
-		if t.task.Phase != "Running" {
+	case "task", "review":
+		if t.kind == "task" && t.task.Phase != "Running" {
 			return "", nil
 		}
 		var expects bool
 		err := q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM timers WHERE conversation_uid = $1)
 			OR EXISTS (SELECT FROM inbox WHERE from_conversation = $1 AND kind = 'ask' AND NOT answered)
 			OR EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted')
-			OR EXISTS (SELECT FROM tasks s WHERE s.parent_uid = $2 AND (s.phase IN ('Queued', 'Running', 'InReview') OR s.phase = 'Pending'
-				AND NOT EXISTS (SELECT FROM tasks t WHERE t.uid = ANY(s.depends_on) AND`+unfinished+`)))`, t.uid, t.task.UID).Scan(&expects)
+			OR EXISTS (SELECT FROM tasks s WHERE $3 AND s.parent_uid = $2 AND (s.phase IN ('Queued', 'Running', 'InReview') OR s.phase = 'Pending'
+				AND NOT EXISTS (SELECT FROM tasks t WHERE t.uid = ANY(s.depends_on) AND`+unfinished+`)))`, t.uid, t.task.UID, t.kind == "task").Scan(&expects)
 		if err != nil || expects {
 			return "", err
+		}
+		if t.kind == "review" {
+			return reviewReminder, nil
 		}
 		var blocked string
 		err = q.QueryRow(ctx, `SELECT coalesce(string_agg(name, ', ' ORDER BY position), '') FROM tasks WHERE parent_uid = $1 AND phase = 'Blocked'`, t.task.UID).Scan(&blocked)

@@ -34,13 +34,32 @@ type talk struct {
 	pending *model.ToolCall // waits for something outside the conversation
 	missed  bool            // something changed while the call was looking for it
 	taken   map[string]bool // messages that a tool result contained
+
+	// While its result is under review, a task's conversation makes no model
+	// call. Rounds tell an old view of the task from a new one.
+	inReview     bool
+	round, began int // the round it is in, and was in when the current tool call began
 }
 
 func newTalk(a *agent, c control.Conversation, history []model.Message) *talk {
 	ctx, cancel := context.WithCancel(a.ctx)
 	tools := toolsFor(a.Assignment, c.Kind)
-	return &talk{Conversation: c, a: a, ctx: ctx, cancel: cancel, history: history, taken: map[string]bool{},
+	return &talk{inReview: c.Kind == "task" && c.Task.Phase == "InReview", round: roundOf(c), Conversation: c, a: a, ctx: ctx, cancel: cancel, history: history, taken: map[string]bool{},
 		allowed: tools, opening: opening(a.Assignment, c.Kind, tools)}
+}
+
+func roundOf(c control.Conversation) int {
+	if c.Kind != "task" {
+		return 0
+	}
+	return c.Task.Round
+}
+
+// see updates whether the task is under review.
+func (t *talk) see(c control.Conversation) {
+	if c.Kind == "task" && c.Task.Round >= t.round {
+		t.round, t.inReview = c.Task.Round, c.Task.Phase == "InReview"
+	}
 }
 
 func (t *talk) busy() bool { return t.calling || t.acting || t.next != nil || len(t.tools) > 0 }
@@ -181,7 +200,7 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 	var e *control.Error
 	switch {
 	case err == nil:
-		r.ended, r.rest, r.pending = out.Ends, out.Rest, out.Pending
+		r.ended, r.rest, r.pending, r.handedIn = out.Ends, out.Rest, out.Pending, out.HandedIn
 		if u.kept != nil {
 			r.result = *u.kept
 		}

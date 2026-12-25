@@ -30,6 +30,9 @@ func (c *Control) CreateTask(ctx context.Context, ref AgentRef, conversation str
 		if t.kind != "task" {
 			return refuse("InvalidRequest", "tasks can be created only while working on a task")
 		}
+		if err := t.handedIn(); err != nil {
+			return err
+		}
 		p, err := loadSnapshot(ctx, w, run.Snapshot)
 		if err != nil {
 			return err
@@ -197,6 +200,14 @@ func (w *write) tellCreator(ctx context.Context, run Run, t Task, phase, reason 
 		switch {
 		case over != nil:
 			text += fmt.Sprintf("is blocked: it reached the %s's limit of %s, which is fixed. Cancel it, or do without it.", over.Level, over)
+		case reason == reviewStalled:
+			text += "is blocked: nobody decided about its result. A message to its agent lets it hand in the result again."
+		case reason == reviewRejected:
+			var reasons string
+			if err := w.QueryRow(ctx, `SELECT reasons FROM reviews WHERE task_uid = $1 AND decision = 'rejected' ORDER BY round DESC LIMIT 1`, t.UID).Scan(&reasons); err != nil {
+				return err
+			}
+			text += fmt.Sprintf("is blocked: its result was rejected %d times. It goes on when its agent gets a message about it. The last reasons:\n%s", t.Round, reasons)
 		case reason == agentFailed:
 			text += "is blocked: its agent has failed, and only an operator can restart it. Cancel it, or wait."
 		default:

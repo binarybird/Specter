@@ -40,9 +40,10 @@ func (u *use) result(text string) model.Message { return u.keep(model.ToolResult
 
 // outcome is what follows from a call.
 type outcome struct {
-	Ends    bool // the conversation is over
-	Rest    bool // nothing to do until something is delivered
-	Pending bool // no result yet; run the call again after the next change
+	Ends     bool // the conversation is over
+	Rest     bool // nothing to do until something is delivered
+	HandedIn bool // the result is under review, so nothing may happen until there is a decision
+	Pending  bool // no result yet; run the call again after the next change
 }
 
 func inTask(_ control.Assignment, kind string) bool { return kind == "task" }
@@ -53,12 +54,15 @@ var taskTools = []builtinTool{
 			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["text"],"properties":{` +
 				`"text":{"type":"string","description":"The result, or a summary of it"},` +
 				`"data":{"description":"Structured result, if the task asks for one"}}}`)},
-		AuditActions: []string{"task.finished", "run.finished"},
+		AuditActions: []string{"task.finished", "run.finished", "review.requested"},
 		Offered:      inTask,
 		Run: func(ctx context.Context, u *use) (outcome, error) {
 			var r control.Result
 			if err := u.args(&r); err != nil {
 				return outcome{}, err
+			}
+			if u.conv.Task.Review != nil {
+				return outcome{Rest: true, HandedIn: true}, u.c.FinishTask(ctx, u.ref, u.conv.UID, r, u.result("Your result is under review. You will be told if it is rejected."))
 			}
 			return outcome{Ends: true}, u.c.FinishTask(ctx, u.ref, u.conv.UID, r, u.result("The task is complete."))
 		},
@@ -75,6 +79,21 @@ var taskTools = []builtinTool{
 				return outcome{}, err
 			}
 			return outcome{Rest: true}, u.c.BlockTask(ctx, u.ref, u.conv.UID, in.Reason, nil, u.result("The task is blocked."))
+		},
+	},
+	{
+		Tool: model.Tool{Name: "task_review", Description: "Approve or reject the result you are reviewing. This ends the review.",
+			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["decision"],"properties":{` +
+				`"decision":{"enum":["approve","reject"]},` +
+				`"reasons":{"type":"string","description":"What is wrong and what would be right; needed to reject"}}}`)},
+		AuditActions: []string{"review.decided", "task.finished", "run.finished", "task.blocked"},
+		Offered:      func(_ control.Assignment, kind string) bool { return kind == "review" },
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct{ Decision, Reasons string }
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			return outcome{Ends: true}, u.c.DecideReview(ctx, u.ref, u.conv.UID, in.Decision == "approve", in.Reasons, u.result("Your decision was recorded."))
 		},
 	},
 }
