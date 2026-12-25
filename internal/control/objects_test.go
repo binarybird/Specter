@@ -20,6 +20,7 @@ func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
 var ctx = context.Background()
 
 func setup(t *testing.T) (*Control, *pgxpool.Pool) {
+	t.Parallel() // each test has its own database
 	pool := dbtest.New(t)
 	return New(pool), pool
 }

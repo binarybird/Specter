@@ -48,14 +48,14 @@ func TestMessage(t *testing.T) {
 func TestPermitted(t *testing.T) {
 	team := small(t)
 	want := []Allowed{{"ask", []string{"question", "text"}}, {"tell", []string{"question", "text"}}}
-	if got := Permitted(team, "lead", "writer"); !reflect.DeepEqual(got, want) {
+	if got := Permitted(team, "lead", []string{"writer"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v", got)
 	}
 	team.Communication.Deny = []spec.Rule{{From: []string{"lead"}, Kinds: []string{"ask"}, Types: []string{"question"}}, {Kinds: []string{"tell"}}}
-	if got := Permitted(team, "lead", "writer"); !reflect.DeepEqual(got, []Allowed{{"ask", []string{"text"}}}) {
+	if got := Permitted(team, "lead", []string{"writer"}); !reflect.DeepEqual(got, []Allowed{{"ask", []string{"text"}}}) {
 		t.Errorf("got %+v", got)
 	}
-	if got := Permitted(team, "writer", "lead"); len(got) != 0 {
+	if got := Permitted(team, "writer", []string{"lead"}); len(got) != 0 {
 		t.Errorf("got %+v", got)
 	}
 }

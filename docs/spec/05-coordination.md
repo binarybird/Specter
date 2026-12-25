@@ -255,7 +255,7 @@ onFailure:
 
 - **Depth:** each message caused by another adds 1 to `depth`. The limit is 16.
 - **Length:** a thread, meaning a message and everything sent in response to it, is limited to 200 messages.
-- **Waiting:** before a blocking wait, Specter checks who is waiting on whom. If the wait would close a circle, it fails with `WaitCycle`. Two waits starting at the same instant can escape this check, so the mandatory deadline is the backstop.
+- **Waiting:** before a blocking wait, Specter checks who is waiting on whom. If the wait would close a circle, it fails with `WaitCycle`. Changes to one run happen in turn, so two waits cannot start at the same instant and escape this check. The mandatory deadline remains the backstop.
 
 Set `communication.limits` (`depth`, `threadMessages`, `inbox`) to change these.
 

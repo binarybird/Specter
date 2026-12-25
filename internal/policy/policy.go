@@ -36,14 +36,29 @@ func Message(t *spec.Team, from, to, kind, typ string) Decision {
 	return Decision{false, NoRule}
 }
 
+// All decides about several members at once: each must be permitted.
+func All(t *spec.Team, from string, to []string, kind, typ string) Decision {
+	first := Decision{false, NoRule}
+	for i, m := range to {
+		d := Message(t, from, m, kind, typ)
+		if !d.Allowed {
+			return d
+		}
+		if i == 0 {
+			first = d
+		}
+	}
+	return first
+}
+
 // Allowed is a kind of message and the types it may have.
 type Allowed struct {
 	Kind  string   `json:"kind"`
 	Types []string `json:"types"`
 }
 
-// Permitted lists what one member's agents may send to another's.
-func Permitted(t *spec.Team, from, to string) []Allowed {
+// Permitted lists what a member's agents may send to all of the members in to.
+func Permitted(t *spec.Team, from string, to []string) []Allowed {
 	types := []string{spec.TextType}
 	for _, m := range t.MessageTypes {
 		types = append(types, m.Name)
@@ -53,7 +68,7 @@ func Permitted(t *spec.Team, from, to string) []Allowed {
 	for _, kind := range spec.MessageKinds {
 		a := Allowed{Kind: kind}
 		for _, typ := range types {
-			if Message(t, from, to, kind, typ).Allowed {
+			if All(t, from, to, kind, typ).Allowed {
 				a.Types = append(a.Types, typ)
 			}
 		}

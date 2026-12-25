@@ -416,7 +416,7 @@ func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason stri
 		return err
 	}
 	for _, uid := range open {
-		if err := w.closeConversation(ctx, uid); err != nil {
+		if err := w.closeConversation(ctx, run, uid); err != nil {
 			return err
 		}
 	}
@@ -466,7 +466,7 @@ func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, rea
 			return err
 		}
 		if t.kind == "general" {
-			return nil
+			return w.abandon(ctx, run, conversation)
 		}
 		return w.block(ctx, run, t.task, strings.ReplaceAll(reason, "\x00", ""), over)
 	})

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -158,8 +159,12 @@ const (
 
 // unread adds a conversation's oldest unread messages, up to a size limit.
 func unread(ctx context.Context, q queryer, conversation string, all *[]Unread) error {
-	rows, err := q.Query(ctx, `SELECT id, conversation, number, '', kind, type, body FROM inbox
-		WHERE conversation = $1 AND state = 'accepted' ORDER BY number LIMIT $2`, conversation, unreadMessages)
+	// An answer that a tool call waits for is that call's result, not a message.
+	rows, err := q.Query(ctx, `SELECT i.id, i.conversation, i.number, coalesce(o.name || '/' || a.member || '-' || a.idx, ''), i.kind, i.type, i.body, i.reason,
+			(SELECT number FROM inbox q WHERE q.id = i.reply_to)
+		FROM inbox i JOIN conversations v ON v.uid = i.conversation LEFT JOIN agents a ON a.uid = i.from_agent LEFT JOIN objects o ON o.uid = a.run_uid
+		WHERE i.conversation = $1 AND i.state = 'accepted' AND NOT coalesce(i.reply_to = ANY(v.waiting_for), false)
+		ORDER BY i.number LIMIT $2`, conversation, unreadMessages)
 	if err != nil {
 		return err
 	}
@@ -168,7 +173,7 @@ func unread(ctx context.Context, q queryer, conversation string, all *[]Unread) 
 	for rows.Next() {
 		var u Unread
 		var m incoming
-		if err := rows.Scan(&u.ID, &u.Conversation, &m.number, &m.from, &m.kind, &m.typ, &m.body); err != nil {
+		if err := rows.Scan(&u.ID, &u.Conversation, &m.number, &m.from, &m.kind, &m.typ, &m.body, &m.reason, &m.asked); err != nil {
 			return err
 		}
 		u.Text = m.String()
@@ -180,16 +185,36 @@ func unread(ctx context.Context, q queryer, conversation string, all *[]Unread) 
 	return rows.Err()
 }
 
-// reminder says what a model still has to do, or nothing if it may rest.
+// Reminder is sent once when the model stops without ending its task.
+const Reminder = "You stopped without finishing. Call task_complete with your result, or task_block with the reason."
+
+// reminder says what a model still has to do, or nothing if it may rest,
+// because something will wake it.
 func reminder(ctx context.Context, q queryer, t talk) (string, error) {
-	if t.kind == "task" && t.task.Phase == "Running" {
+	switch t.kind {
+	case "task":
+		if t.task.Phase != "Running" {
+			return "", nil
+		}
+		var expects bool
+		err := q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM timers WHERE conversation_uid = $1)
+			OR EXISTS (SELECT FROM inbox WHERE from_conversation = $1 AND kind = 'ask' AND NOT answered)
+			OR EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted')`, t.uid).Scan(&expects)
+		if err != nil || expects {
+			return "", err
+		}
 		return Reminder, nil
+	case "general":
+		var owed []string
+		err := q.QueryRow(ctx, `SELECT coalesce(array_agg('m' || number ORDER BY number), '{}') FROM inbox
+			WHERE conversation = $1 AND kind = 'ask' AND state = 'consumed' AND NOT answered`, t.uid).Scan(&owed)
+		if err != nil || len(owed) == 0 {
+			return "", err
+		}
+		return "Text outside a tool call is not delivered to anyone. Use reply to answer " + strings.Join(owed, ", ") + ", or to decline.", nil
 	}
 	return "", nil
 }
-
-// Reminder is sent once when the model stops without ending its task.
-const Reminder = "You stopped without finishing. Call task_complete with your result, or task_block with the reason."
 
 // Turns returns a conversation in order.
 func (c *Control) Turns(ctx context.Context, conversation string) ([]model.Message, error) {
@@ -220,17 +245,4 @@ func (c *Control) CommitResult(ctx context.Context, ref AgentRef, conversation s
 func (w *write) rest(ctx context.Context, conversation string) error {
 	_, err := w.Exec(ctx, `UPDATE conversations SET resting = true WHERE uid = $1`, conversation)
 	return err
-}
-
-// closeConversation ends a conversation, and tells its agent's host.
-func (w *write) closeConversation(ctx context.Context, uid string) error {
-	var agent string
-	err := w.QueryRow(ctx, `UPDATE conversations SET open = false, resting = true, waiting_for = '{}' WHERE uid = $1 AND open RETURNING agent_uid`, uid).Scan(&agent)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return w.wake(ctx, agent)
 }
