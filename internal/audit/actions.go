@@ -17,7 +17,7 @@ var Actions = map[string]ActionSpec{
 	"run.budgetChanged": {[]string{"before", "after"}},
 	"task.created":      {[]string{"assignee"}},
 	"task.finished":     {[]string{"phase"}},
-	"task.blocked":      {},
+	"task.blocked":      {[]string{"limit"}},
 	"agent.started":     {[]string{"epoch"}},
 	"agent.paused":      {[]string{"limit"}},
 	"agent.failed":      {[]string{"restarts"}},

@@ -121,21 +121,23 @@ spec:
 
 ### Engine interface
 
+Every message after `Hello` and `Welcome` names its conversation.
+
 | From the engine | To the engine |
 |---|---|
 | `Hello` (token, protocol version) | `Welcome` (address, epoch, configuration, permitted contacts) |
-| `Send`, `Ask`, `Reply` | `Deliver`, `Result`, `Error` |
-| `TaskUpdate`, `TaskComplete` | `TaskAssigned`, `TaskCancelled` |
-| `ToolCall`, including workspace tools | `ToolResult` |
-| `ModelCall` (messages to add to the conversation) | `ModelResult` |
-| `Ack`, `Heartbeat`, `UsageReport` | `Pause`, `Resume`, `Stop` |
+| `ModelCall` (messages to add, and which delivered ones they include) | `ModelResult` (the reply, and what to tell a model that stops there) |
+| `ToolCall`, including the messaging, task and workspace tools | `ToolResult` |
+| `TaskUpdate` | `Opened` (a task, a review or the general conversation, with its history), `Closed` |
+| - | `Deliver` (a message or notice, repeated after a restart until it is read) |
+| `Heartbeat`, `UsageReport` | `Pause`, `Resume`, `Stop` |
 
 With `ModelCall`, Specter adds the opening instructions, calls the model with its own keys, and stores the reply. The engine never sees a key, and the call counts against budgets and the usage ledger. The built-in engine always works this way. An external engine may, or may call models itself.
 
 `Hello`, `Heartbeat` and tokens matter only for remote engines. Everything else is the same for both.
 
 - Tokens are short-lived and valid for one agent. A new connection raises the epoch and closes the old one.
-- Messages are resent until `Ack`. Engines discard duplicates by `id`.
+- An engine that calls models itself reports the messages it has read with `Ack`. Until then they are delivered again. Engines discard duplicates by `id`.
 - Errors use the names in [Coordination](05-coordination.md#failure-handling) and [Tools](04-tools.md#tool-errors).
 - The interface MUST NOT expose Go or Ergo types.
 

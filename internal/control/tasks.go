@@ -19,14 +19,23 @@ import (
 
 type Task struct {
 	UID          string          `json:"uid"`
-	RunUID       string          `json:"-"`
-	AgentUID     string          `json:"-"`
-	Phase        string          `json:"phase"` // Queued, Running, Blocked, Succeeded, Failed or Cancelled
+	Name         string          `json:"name"`
+	Member       string          `json:"member"`
+	Agent        string          `json:"agent,omitempty"`  // its address, once it has one
+	Parent       string          `json:"parent,omitempty"` // the name of the task it belongs to
+	Phase        string          `json:"phase"`            // Pending, Queued, Running, InReview, Blocked, Succeeded, Failed or Cancelled
 	Reason       string          `json:"reason,omitempty"`
+	Limit        *Limit          `json:"limit,omitempty"` // set when the reason is BudgetExceeded
 	Input        Input           `json:"input"`
+	DependsOn    []string        `json:"dependsOn,omitempty"`
 	ResultSchema json.RawMessage `json:"resultSchema,omitempty"`
 	Result       *Result         `json:"result,omitempty"`
+	Review       *spec.Review    `json:"review,omitempty"`
+	Round        int             `json:"round,omitempty"` // reviews asked for so far
+	Budget       spec.Budget     `json:"budget,omitzero"`
 	Deadline     time.Time       `json:"deadline"`
+
+	runUID, agentUID, parentUID, creator string
 }
 
 type Input struct {
@@ -43,13 +52,13 @@ type Result struct {
 type Assignment struct {
 	AgentUID string
 	Address  string
+	Member   string
 	Epoch    int64
-	State    string
 	Role     spec.Role
 	RuleSets []spec.RuleSet // in the order the model sees them
 	Endpoint spec.ModelEndpoint
+	Team     spec.Team
 	Run      Run
-	Task     Task
 }
 
 // AgentRef identifies one start of an agent. Writes from an older start are refused.
@@ -60,36 +69,80 @@ type AgentRef struct {
 
 const hostName = "local"
 
-func (w *write) createTask(ctx context.Context, run Run, agent, assignee string, t *spec.RunTask) error {
-	uid := uuid.NewString()
-	if _, err := w.Exec(ctx, `INSERT INTO tasks (uid, run_uid, agent_uid, phase, input, result_schema, deadline, created_at)
-		VALUES ($1, $2, $3, 'Queued', $4, $5, now() + $6 * interval '1 second', now())`,
-		uid, run.UID, agent, Input{t.Input.Text, t.Input.Data}, t.ResultSchema, int64(time.Duration(t.Deadline)/time.Second)); err != nil {
-		return err
-	}
-	e := run.taskEntry("task.created", "succeeded", uid)
-	e.Details = map[string]any{"assignee": assignee}
-	return w.audit(ctx, e)
+// newTask is a task to store. Its agent is chosen later.
+type newTask struct {
+	name, member string
+	input        Input
+	schema       json.RawMessage
+	deadline     time.Time
 }
 
-func (r Run) taskEntry(action, outcome, task string) audit.Entry {
+func (w *write) createTask(ctx context.Context, run Run, t newTask) (string, error) {
+	uid := uuid.NewString()
+	if _, err := w.Exec(ctx, `INSERT INTO tasks (uid, run_uid, name, position, member, phase, input, result_schema, deadline, created_at)
+		VALUES ($1, $2, $3, (SELECT count(*) FROM tasks WHERE run_uid = $2), $4, 'Queued', $5, $6, $7, now())`,
+		uid, run.UID, t.name, t.member, t.input, t.schema, t.deadline); err != nil {
+		return "", err
+	}
+	w.changed = true
+	e := run.taskEntry("task.created", "succeeded", uid, t.name)
+	e.Details = map[string]any{"assignee": t.member}
+	return uid, w.audit(ctx, e)
+}
+
+// place gives a queued task to an agent.
+func (w *write) place(ctx context.Context, run Run, task, agent string) error {
+	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Running', agent_uid = $2 WHERE uid = $1`, task, agent); err != nil {
+		return err
+	}
+	_, err := w.openConversation(ctx, run, agent, "task", &task)
+	return err
+}
+
+func (r Run) taskEntry(action, outcome, task, name string) audit.Entry {
 	e := r.entry(action, outcome)
-	e.Target, e.Context.Task = audit.Target{Kind: "Task", ID: task}, task
+	e.Target, e.Context.Task = audit.Target{Kind: "Task", ID: task, Name: name}, task
 	return e
 }
 
-func getTask(ctx context.Context, q queryer, where, uid string) (Task, error) {
-	var t Task
-	err := q.QueryRow(ctx, `SELECT uid, run_uid, agent_uid, phase, reason, input, result_schema, result, deadline FROM tasks WHERE `+where, uid).
-		Scan(&t.UID, &t.RunUID, &t.AgentUID, &t.Phase, &t.Reason, &t.Input, &t.ResultSchema, &t.Result, &t.Deadline)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return t, refuse("NotFound", "there is no such task")
+const selectTask = `SELECT t.uid, t.run_uid, coalesce(t.agent_uid::text, ''), coalesce(t.parent_uid::text, ''), coalesce(t.creator::text, ''),
+	t.name, t.member, coalesce(o.name || '/' || a.member || '-' || a.idx, ''), coalesce(p.name, ''), t.phase, t.reason,
+	CASE WHEN t.reason = 'BudgetExceeded' THEN t.limit_reached END, t.input,
+	ARRAY(SELECT d.name FROM tasks d WHERE d.uid = ANY(t.depends_on) ORDER BY d.position),
+	t.result_schema, t.result, t.review, t.round, t.budget, t.deadline
+	FROM tasks t LEFT JOIN agents a ON a.uid = t.agent_uid LEFT JOIN objects o ON o.uid = a.run_uid
+	LEFT JOIN tasks p ON p.uid = t.parent_uid WHERE `
+
+func getTasks(ctx context.Context, q queryer, where string, args ...any) ([]Task, error) {
+	rows, err := q.Query(ctx, selectTask+where, args...)
+	if err != nil {
+		return nil, err
 	}
-	return t, err
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (t Task, err error) {
+		err = row.Scan(&t.UID, &t.runUID, &t.agentUID, &t.parentUID, &t.creator, &t.Name, &t.Member, &t.Agent, &t.Parent, &t.Phase, &t.Reason,
+			&t.Limit, &t.Input, &t.DependsOn, &t.ResultSchema, &t.Result, &t.Review, &t.Round, &t.Budget, &t.Deadline)
+		return t, err
+	})
 }
 
+func getTask(ctx context.Context, q queryer, where string, args ...any) (Task, error) {
+	all, err := getTasks(ctx, q, where, args...)
+	if err == nil && len(all) == 0 {
+		err = refuse("NotFound", "there is no such task")
+	}
+	if err != nil {
+		return Task{}, err
+	}
+	return all[0], nil
+}
+
+// busy is true for an agent with a conversation that is thinking, acting or
+// waiting. One at rest in a general conversation is idle.
+const busy = `EXISTS (SELECT FROM conversations v LEFT JOIN tasks t ON t.uid = v.task_uid WHERE v.agent_uid = a.uid AND v.open
+	AND CASE v.kind WHEN 'general' THEN NOT v.resting WHEN 'task' THEN t.phase = 'Running' ELSE true END)`
+
 func getAgents(ctx context.Context, q queryer, where, uid string) ([]AgentStatus, error) {
-	rows, err := q.Query(ctx, `SELECT a.uid, o.name, a.member, a.idx, a.state, a.reason, a.epoch, a.restarts,
+	rows, err := q.Query(ctx, `SELECT a.uid, o.name, a.member, a.idx, CASE WHEN a.state = 'Active' AND NOT `+busy+` THEN 'Idle' ELSE a.state END, a.reason, a.epoch, a.restarts,
 			CASE WHEN a.reason = 'BudgetExceeded' THEN a.limit_reached END
 		FROM agents a JOIN objects o ON o.uid = a.run_uid WHERE `+where, uid)
 	if err != nil {
@@ -116,39 +169,11 @@ func (c *Control) Agent(ctx context.Context, uid string) (AgentStatus, error) {
 	return all[0], nil
 }
 
-const runnable = ` r.phase = 'Running' AND NOT r.paused AND a.state IN ('Pending', 'Active') AND t.phase IN ('Queued', 'Running') `
-
-// Assignments lists the agents that should be running.
-func (c *Control) Assignments(ctx context.Context) ([]Assignment, error) {
-	rows, err := c.db.Query(ctx, `SELECT a.uid FROM agents a JOIN runs r ON r.uid = a.run_uid JOIN tasks t ON t.agent_uid = a.uid
-		WHERE `+runnable+` ORDER BY r.created_at, a.uid`)
-	if err != nil {
-		return nil, err
-	}
-	uids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	var all []Assignment
-	for _, uid := range uids {
-		a, err := assignment(ctx, c.db, uid)
-		if Code(err) == "NotFound" {
-			continue // ended and deleted a moment ago
-		}
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, a)
-	}
-	return all, nil
-}
-
 func assignment(ctx context.Context, q queryer, agent string) (Assignment, error) {
 	var a Assignment
-	var member string
 	var idx int
 	var runUID string
-	err := q.QueryRow(ctx, `SELECT uid, run_uid, member, idx, epoch, state FROM agents WHERE uid = $1`, agent).Scan(&a.AgentUID, &runUID, &member, &idx, &a.Epoch, &a.State)
+	err := q.QueryRow(ctx, `SELECT uid, run_uid, member, idx, epoch FROM agents WHERE uid = $1`, agent).Scan(&a.AgentUID, &runUID, &a.Member, &idx, &a.Epoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, refuse("NotFound", "there is no such agent")
 	}
@@ -158,24 +183,13 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 	if a.Run, err = getRun(ctx, q, runUID, ""); err != nil {
 		return a, err
 	}
-	a.Address = address(a.Run.Name, member, idx)
-	if a.Task, err = getTask(ctx, q, `agent_uid = $1`, agent); err != nil {
-		return a, err
-	}
+	a.Address = address(a.Run.Name, a.Member, idx)
 	p, err := loadSnapshot(ctx, q, a.Run.Snapshot)
 	if err != nil {
 		return a, err
 	}
-	for _, v := range p {
-		if t, ok := v.(*spec.Team); ok {
-			for _, m := range t.Members {
-				if m.Name == member {
-					a.Role, err = pin[spec.Role](p, "Role", m.RoleRef)
-				}
-			}
-		}
-	}
-	if err != nil {
+	a.Team = p.team()
+	if a.Role, err = p.role(a.Member); err != nil {
 		return a, err
 	}
 	type named struct {
@@ -206,10 +220,10 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 // StartAgent begins a new epoch, which cuts off any earlier start of the agent.
 func (c *Control) StartAgent(ctx context.Context, agent string) (Assignment, error) {
 	var a Assignment
-	err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
-		w := &write{Tx: tx, actor: systemActor, operation: uuid.NewString()}
+	w := &write{actor: systemActor, operation: uuid.NewString()}
+	err := c.transact(ctx, w, func() error {
 		var runUID string
-		if err := tx.QueryRow(ctx, `SELECT run_uid FROM agents WHERE uid = $1`, agent).Scan(&runUID); errors.Is(err, pgx.ErrNoRows) {
+		if err := w.QueryRow(ctx, `SELECT run_uid FROM agents WHERE uid = $1`, agent).Scan(&runUID); errors.Is(err, pgx.ErrNoRows) {
 			return refuse("NotFound", "there is no such agent")
 		} else if err != nil {
 			return err
@@ -218,19 +232,16 @@ func (c *Control) StartAgent(ctx context.Context, agent string) (Assignment, err
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE agents a SET epoch = epoch + 1, state = 'Active', reason = '',
+		tag, err := w.Exec(ctx, `UPDATE agents a SET epoch = epoch + 1, state = 'Active', reason = '',
 			restarts = restarts + CASE WHEN a.state = 'Active' THEN 1 ELSE 0 END
-			FROM runs r, tasks t WHERE a.uid = $1 AND r.uid = a.run_uid AND t.agent_uid = a.uid AND`+runnable, agent)
+			FROM runs r WHERE a.uid = $1 AND r.uid = a.run_uid AND`+runnable, agent)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return refuse("NotRunnable", "the agent has nothing to run")
 		}
-		if _, err := tx.Exec(ctx, `UPDATE tasks SET phase = 'Running' WHERE agent_uid = $1 AND phase = 'Queued'`, agent); err != nil {
-			return err
-		}
-		if a, err = assignment(ctx, tx, agent); err != nil {
+		if a, err = assignment(ctx, w, agent); err != nil {
 			return err
 		}
 		e := run.entry("agent.started", "succeeded")
@@ -244,11 +255,11 @@ func (c *Control) StartAgent(ctx context.Context, agent string) (Assignment, err
 // asAgent makes a change on behalf of one start of an agent.
 func (c *Control) asAgent(ctx context.Context, ref AgentRef, fn func(*write, Run) error) error {
 	var stale error
-	err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
-		w := &write{Tx: tx, operation: uuid.NewString()}
+	w := &write{operation: uuid.NewString()}
+	err := c.transact(ctx, w, func() error {
 		var runUID, member string
 		var idx int
-		if err := tx.QueryRow(ctx, `SELECT run_uid, member, idx FROM agents WHERE uid = $1`, ref.UID).Scan(&runUID, &member, &idx); errors.Is(err, pgx.ErrNoRows) {
+		if err := w.QueryRow(ctx, `SELECT run_uid, member, idx FROM agents WHERE uid = $1`, ref.UID).Scan(&runUID, &member, &idx); errors.Is(err, pgx.ErrNoRows) {
 			return refuse("NotFound", "there is no such agent")
 		} else if err != nil {
 			return err
@@ -258,7 +269,7 @@ func (c *Control) asAgent(ctx context.Context, ref AgentRef, fn func(*write, Run
 			return err
 		}
 		var epoch int64
-		if err := tx.QueryRow(ctx, `SELECT epoch FROM agents WHERE uid = $1`, ref.UID).Scan(&epoch); err != nil {
+		if err := w.QueryRow(ctx, `SELECT epoch FROM agents WHERE uid = $1`, ref.UID).Scan(&epoch); err != nil {
 			return err
 		}
 		w.actor = audit.Actor{Kind: "agent", ID: ref.UID, Name: address(run.Name, member, idx), Host: hostName, Epoch: ref.Epoch}
@@ -280,6 +291,7 @@ func (c *Control) asAgent(ctx context.Context, ref AgentRef, fn func(*write, Run
 // SetAgentState records that an agent paused or failed, and the limit it reached if that is why.
 func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason string, over ...Limit) error {
 	return c.asAgent(ctx, ref, func(w *write, run Run) error {
+		w.changed = true
 		var limit *Limit
 		if len(over) > 0 {
 			limit = &over[0]
@@ -307,36 +319,22 @@ func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason
 	})
 }
 
-func (w *write) openTask(ctx context.Context, ref AgentRef, uid string) (Task, error) {
-	t, err := getTask(ctx, w, `uid = $1`, uid)
-	switch {
-	case err != nil:
-		return t, err
-	case t.AgentUID != ref.UID:
-		return t, refuse("NotFound", "there is no such task")
-	case ended(t.Phase):
-		return t, refuse("TaskEnded", "the task has already ended: %s", t.Phase)
-	}
-	return t, nil
-}
-
-// FinishTask records a successful result. In this version a run has one task,
-// so the run ends with it. The record joins the conversation in the same transaction.
-func (c *Control) FinishTask(ctx context.Context, ref AgentRef, uid string, r Result, record ...model.Message) error {
-	return c.asAgent(ctx, ref, func(w *write, run Run) error {
-		t, err := w.openTask(ctx, ref, uid)
-		if err != nil {
-			return err
+// FinishTask records a successful result. The record of the call joins the
+// conversation in the same transaction.
+func (c *Control) FinishTask(ctx context.Context, ref AgentRef, conversation string, r Result, record ...model.Message) error {
+	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
+		if t.kind != "task" {
+			return refuse("InvalidRequest", "this conversation has no task to finish")
 		}
-		if t.ResultSchema != nil {
-			if err := checkResult(t.ResultSchema, r.Data); err != nil {
+		if t.task.ResultSchema != nil {
+			if err := checkResult(t.task.ResultSchema, r.Data); err != nil {
 				return refuse("InvalidResult", "data does not match the task's schema: %v", err)
 			}
 		}
-		if err := w.addMessages(ctx, ref, uid, record...); err != nil {
+		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
 		}
-		return w.endRun(ctx, run, "Succeeded", "", &r)
+		return w.endTask(ctx, run, t.task, "Succeeded", "", &r)
 	})
 }
 
@@ -355,77 +353,108 @@ func checkResult(schema, data json.RawMessage) error {
 	return s.Validate(v)
 }
 
-// endRun ends a run with its task and agent. The caller holds the run's lock.
-func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Result) error {
-	t, err := getTask(ctx, w, `run_uid = $1`, run.UID)
-	if err != nil {
-		return err
+func outcomeOf(phase string) string {
+	if phase == "Succeeded" {
+		return "succeeded"
 	}
+	return "failed" // the phase tells a failure from a cancellation
+}
+
+// endTask ends a task and its conversations. The run ends with its root task.
+// The caller holds the run's lock.
+func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason string, r *Result) error {
+	w.changed = true
 	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = $2, reason = $3, result = $4 WHERE uid = $1`, t.UID, phase, reason, r); err != nil {
 		return err
 	}
-	if _, err := w.Exec(ctx, `UPDATE runs SET phase = $2, reason = $3 WHERE uid = $1`, run.UID, phase, reason); err != nil {
+	rows, err := w.Query(ctx, `SELECT uid FROM conversations WHERE task_uid = $1 AND open`, t.UID)
+	if err != nil {
+		return err
+	}
+	open, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, uid := range open {
+		if err := w.closeConversation(ctx, uid); err != nil {
+			return err
+		}
+	}
+	e := run.taskEntry("task.finished", outcomeOf(phase), t.UID, t.Name)
+	e.Details = map[string]any{"phase": phase}
+	if reason != "" {
+		e.Reason = &audit.Reason{Code: reason}
+	}
+	if err := w.audit(ctx, e); err != nil {
+		return err
+	}
+	if t.Name == spec.RootTask {
+		return w.endRun(ctx, run, phase, reason, r)
+	}
+	return nil
+}
+
+// endRun ends a run whose tasks have ended, and stops its agents.
+func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Result) error {
+	w.changed = true
+	if _, err := w.Exec(ctx, `UPDATE runs SET phase = $2, reason = $3, result = $4 WHERE uid = $1`, run.UID, phase, reason, r); err != nil {
 		return err
 	}
 	if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Stopped', reason = '' WHERE run_uid = $1`, run.UID); err != nil {
 		return err
 	}
-	outcome := "succeeded"
-	if phase != "Succeeded" { // the phase tells a failure from a cancellation
-		outcome = "failed"
+	w.actor = systemActor
+	e := run.entry("run.finished", outcomeOf(phase))
+	e.Details = map[string]any{"phase": phase}
+	if reason != "" {
+		e.Reason = &audit.Reason{Code: reason}
 	}
-	for _, e := range []audit.Entry{run.taskEntry("task.finished", outcome, t.UID), run.entry("run.finished", outcome)} {
-		e.Details = map[string]any{"phase": phase}
-		if reason != "" {
-			e.Reason = &audit.Reason{Code: reason}
-		}
-		if e.Action == "run.finished" {
-			w.actor = systemActor
-		}
-		if err := w.audit(ctx, e); err != nil {
-			return err
-		}
-	}
-	return nil
+	return w.audit(ctx, e)
 }
 
-func (c *Control) BlockTask(ctx context.Context, ref AgentRef, uid, reason string, record ...model.Message) error {
-	return c.asAgent(ctx, ref, func(w *write, run Run) error {
-		if _, err := w.openTask(ctx, ref, uid); err != nil {
+// BlockTask records that a conversation's work cannot go on, and the limit it
+// reached if that is why.
+func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, reason string, over *Limit, record ...model.Message) error {
+	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
+		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
 		}
-		if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2 WHERE uid = $1`, uid, strings.ReplaceAll(reason, "\x00", "")); err != nil {
+		if err := w.rest(ctx, conversation); err != nil {
 			return err
 		}
-		if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Idle', reason = '' WHERE uid = $1`, ref.UID); err != nil {
-			return err
+		if t.kind == "general" {
+			return nil
 		}
-		if err := w.addMessages(ctx, ref, uid, record...); err != nil {
-			return err
-		}
-		return w.audit(ctx, run.taskEntry("task.blocked", "succeeded", uid)) // the reason is model output, so it stays out
+		return w.block(ctx, run, t.task, strings.ReplaceAll(reason, "\x00", ""), over)
 	})
+}
+
+func (w *write) block(ctx context.Context, run Run, t Task, reason string, over *Limit) error {
+	w.changed = true
+	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2, limit_reached = $3 WHERE uid = $1`, t.UID, reason, over); err != nil {
+		return err
+	}
+	e := run.taskEntry("task.blocked", "succeeded", t.UID, t.Name) // the reason may be model output, so it stays out
+	if over != nil {
+		e.Details = map[string]any{"limit": over}
+	}
+	return w.audit(ctx, e)
 }
 
 // ExpireTasks fails tasks past their deadline.
 func (c *Control) ExpireTasks(ctx context.Context, now time.Time) error {
-	const due = `SELECT run_uid FROM tasks WHERE deadline <= $1 AND phase NOT IN ('Succeeded', 'Failed', 'Cancelled')`
-	rows, err := c.db.Query(ctx, due, now)
+	due, err := getTasks(ctx, c.db, `t.deadline <= $1 AND t.phase NOT IN ('Succeeded', 'Failed', 'Cancelled')`, now)
 	if err != nil {
 		return err
 	}
-	runs, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	for _, uid := range runs {
-		err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
-			w := &write{Tx: tx, actor: systemActor, operation: uuid.NewString()}
-			run, err := w.lockRun(ctx, uid)
+	for _, t := range due {
+		w := &write{actor: systemActor, operation: uuid.NewString()}
+		err := c.transact(ctx, w, func() error {
+			run, err := w.lockRun(ctx, t.runUID)
 			if err != nil || ended(run.Phase) {
 				return err
 			}
-			return w.endRun(ctx, run, "Failed", "DeadlineExceeded", nil)
+			return w.endTask(ctx, run, t, "Failed", "DeadlineExceeded", nil)
 		})
 		if err != nil && Code(err) != "NotFound" {
 			return wrap(err)
@@ -435,12 +464,15 @@ func (c *Control) ExpireTasks(ctx context.Context, now time.Time) error {
 	return err
 }
 
-// DenyTool records a tool call that was refused before it ran.
-func (c *Control) DenyTool(ctx context.Context, ref AgentRef, task string, call model.ToolCall, code string) error {
-	return c.asAgent(ctx, ref, func(w *write, run Run) error {
-		e := run.taskEntry("tool.denied", "denied", task)
-		e.Target = audit.Target{Kind: "ToolCall", ID: task + "/" + call.ID, Name: call.Name}
-		e.Context.ToolCall = call.ID
+// DenyTool records a tool call that was refused before it ran, and its result.
+func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error {
+	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
+		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
+			return err
+		}
+		e := run.entry("tool.denied", "denied")
+		e.Target = audit.Target{Kind: "ToolCall", ID: conversation + "/" + call.ID, Name: call.Name}
+		e.Context.Task, e.Context.ToolCall = t.task.UID, call.ID
 		e.Reason = &audit.Reason{Code: code}
 		sum := sha256.Sum256([]byte(call.Args))
 		const kept = 4 << 10

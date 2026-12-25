@@ -1,0 +1,177 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/model"
+)
+
+// second gives the run's agent another task, as a plan would.
+func (r *rig) second() string {
+	r.Helper()
+	task, conversation := uuid.NewString(), uuid.NewString()
+	for _, sql := range []string{
+		`INSERT INTO tasks (uid, run_uid, agent_uid, name, member, phase, input, deadline, created_at)
+			SELECT '` + task + `', run_uid, uid, 'extra', member, 'Running', '{"text": "Second task"}', now() + interval '1 hour', now() FROM agents`,
+		`INSERT INTO conversations (uid, run_uid, agent_uid, kind, task_uid, created_at)
+			SELECT '` + conversation + `', run_uid, uid, 'task', '` + task + `', now() FROM agents`,
+		`UPDATE agents SET mark = mark + 1`,
+	} {
+		if _, err := r.pool.Exec(ctx, sql); err != nil {
+			r.Fatal(err)
+		}
+	}
+	return conversation
+}
+
+func (r *rig) phase(task string) (phase string) {
+	r.Helper()
+	if err := r.pool.QueryRow(ctx, `SELECT phase FROM tasks WHERE name = $1`, task).Scan(&phase); err != nil {
+		r.Fatal(err)
+	}
+	return phase
+}
+
+func TestTwoConversationsAtOnce(t *testing.T) {
+	r := start(t, "  - {match: Say hello, text: a, delay: 300ms}\n  - {match: Second task, toolCalls: [{name: task_complete, args: {text: Two.}}]}\n"+
+		"  - {match: Say hello, toolCalls: [{name: task_complete, args: {text: One.}}]}\n", nil)
+	r.calls(1)
+	r.second()
+	r.until("the second is done during the first call", func(*control.RunStatus) bool { return r.phase("extra") == "Succeeded" })
+	if n := len(r.turns()); n != 0 {
+		t.Errorf("the first call had ended: %d turns", n)
+	}
+	if s := r.succeeds(); s.Task.Result.Text != "One." {
+		t.Errorf("result %+v", s.Task.Result)
+	}
+}
+
+func TestClosedStopsItsCallOnly(t *testing.T) {
+	r := start(t, "  - {match: Say hello, text: a, delay: 200ms}\n  - {match: Second task, text: b, delay: 1h}\n"+
+		"  - {match: Say hello, toolCalls: [{name: task_complete, args: {text: One.}}]}\n", nil)
+	conversation := r.second()
+	r.calls(2)
+	if _, err := r.pool.Exec(ctx, `UPDATE conversations SET open = false WHERE uid = $1`, conversation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE agents SET mark = mark + 1`); err != nil {
+		t.Fatal(err)
+	}
+	r.until("the call is settled", func(*control.RunStatus) bool {
+		var state string
+		r.pool.QueryRow(ctx, `SELECT state FROM ledger WHERE conversation_uid = $1`, conversation).Scan(&state)
+		return state == "estimated"
+	})
+	if s := r.succeeds(); s.Agents[0].Epoch != 1 {
+		t.Errorf("the agent restarted: %+v", s.Agents[0])
+	}
+}
+
+// flaky fails or delays some calls to the control plane.
+type flaky struct {
+	*control.Control
+	start func(uid string) error
+	deny  func()
+}
+
+func (f flaky) StartAgent(ctx context.Context, uid string) (control.Assignment, error) {
+	if f.start != nil {
+		if err := f.start(uid); err != nil {
+			return control.Assignment{}, err
+		}
+	}
+	return f.Control.StartAgent(ctx, uid)
+}
+
+func (f flaky) DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error {
+	err := f.Control.DenyTool(ctx, ref, conversation, call, code, record...)
+	if f.deny != nil {
+		f.deny()
+	}
+	return err
+}
+
+func TestDeniedOnceAfterCrash(t *testing.T) {
+	var once sync.Once
+	r := startWith(t, "  - {toolCalls: [{name: fly}]}\n"+done, "", func(o *Options) {
+		o.Control = flaky{Control: o.Control.(*control.Control), deny: func() { once.Do(func() { panic("crash after the refusal") }) }}
+	})
+	s := r.succeeds()
+	results := 0
+	for _, m := range r.turns() {
+		results += len(m.ToolResults)
+	}
+	if n := r.count("tool.denied"); n != 1 || results != 2 || s.Agents[0].Epoch != 2 {
+		t.Errorf("%d tool.denied, %d results, epoch %d", n, results, s.Agents[0].Epoch)
+	}
+}
+
+func TestOneBadAgent(t *testing.T) {
+	var mu sync.Mutex
+	bad := ""
+	r := startWith(t, done, "", func(o *Options) {
+		o.Control = flaky{Control: o.Control.(*control.Control), start: func(uid string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if bad == "" {
+				bad = uid // the first run's agent
+			}
+			if uid == bad {
+				return errors.New("bad agent")
+			}
+			return nil
+		}}
+	})
+	r.apply("apiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r2}\nspec: {teamRef: solo, task: {input: {text: Say hello}}}\n")
+	key := run1
+	key.Name = "r2"
+	r.until("the other run succeeds", func(*control.RunStatus) bool {
+		s, err := r.Get(ctx, key)
+		return err == nil && s.Status.Phase == "Succeeded"
+	})
+	if s := r.status(); s.Phase != "Running" {
+		t.Errorf("status %+v", s)
+	}
+}
+
+type safeBuffer struct {
+	mu sync.Mutex
+	bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.Write(p)
+}
+
+func (b *safeBuffer) text() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.String()
+}
+
+func TestCancelIsNoCrash(t *testing.T) {
+	var log safeBuffer
+	r := startWith(t, strings.Repeat("  - {toolCalls: [{name: task_complete, args: {txt: x}}]}\n", 200), "{turns: 1000}", func(o *Options) {
+		o.Log = slog.New(slog.NewTextHandler(&log, nil))
+	})
+	r.calls(3)
+	if err := r.CancelRun(ctx, by("cancel"), run1); err != nil {
+		t.Fatal(err)
+	}
+	r.until("stopped", func(*control.RunStatus) bool { return r.host.running() == 0 })
+	time.Sleep(20 * time.Millisecond)
+	if strings.Contains(log.text(), "crashed") {
+		t.Error(log.text())
+	}
+}

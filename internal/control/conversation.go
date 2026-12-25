@@ -2,24 +2,208 @@ package control
 
 import (
 	"context"
+	"errors"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/model"
 )
 
-// Conversation returns a task's messages in order.
-func (c *Control) Conversation(ctx context.Context, taskUID string) ([]model.Message, error) {
-	rows, err := c.db.Query(ctx, `SELECT body FROM messages WHERE task_uid = $1 ORDER BY seq`, taskUID)
+// Conversation is one line of an agent's work: a task, a review, or whatever
+// belongs to neither.
+type Conversation struct {
+	UID      string
+	Kind     string // task, review or general
+	Task     *Task  // for a review, the task under review
+	Resting  bool   // it waits for a message
+	Reminder string // what to tell a model that stops now; empty if it may
+}
+
+// Unread is a message that no committed turn has read.
+type Unread struct {
+	ID, Conversation, Text string
+}
+
+// Work is all that an agent has open.
+type Work struct {
+	Conversations []Conversation
+	Unread        []Unread
+}
+
+// Wanted is an agent that should be running.
+type Wanted struct {
+	AgentUID, Address, State string
+	Epoch                    int64
+	Mark                     int64 // rises when there is something new for it
+}
+
+const runnable = ` r.phase = 'Running' AND NOT r.paused AND a.state IN ('Pending', 'Active') `
+
+// Wanted lists the agents that should be running.
+func (c *Control) Wanted(ctx context.Context) ([]Wanted, error) {
+	rows, err := c.db.Query(ctx, `SELECT a.uid, o.name || '/' || a.member || '-' || a.idx, a.state, a.epoch, a.mark
+		FROM agents a JOIN runs r ON r.uid = a.run_uid JOIN objects o ON o.uid = r.uid
+		WHERE `+runnable+` ORDER BY r.created_at, a.member, a.idx`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Wanted])
+}
+
+// wake tells an agent's host that there is something new for it.
+func (w *write) wake(ctx context.Context, agent string) error {
+	w.changed = true
+	_, err := w.Exec(ctx, `UPDATE agents SET mark = mark + 1, state = CASE state WHEN 'Idle' THEN 'Pending' ELSE state END WHERE uid = $1`, agent)
+	return err
+}
+
+func (w *write) openConversation(ctx context.Context, run Run, agent, kind string, task *string) (string, error) {
+	uid := uuid.NewString()
+	// A general conversation starts at rest, because it begins with a message.
+	_, err := w.Exec(ctx, `INSERT INTO conversations (uid, run_uid, agent_uid, kind, task_uid, resting, created_at)
+		VALUES ($1, $2, $3, $4, $5, $4 = 'general', now())`, uid, run.UID, agent, kind, task)
+	if err != nil {
+		return "", err
+	}
+	return uid, w.wake(ctx, agent)
+}
+
+// talk is an open conversation, as seen by a write.
+type talk struct {
+	uid, kind string
+	task      Task // zero for a general conversation
+}
+
+// inConversation makes a change on behalf of one of an agent's open conversations.
+func (c *Control) inConversation(ctx context.Context, ref AgentRef, uid string, fn func(*write, Run, talk) error) error {
+	return c.asAgent(ctx, ref, func(w *write, run Run) error {
+		t := talk{uid: uid}
+		var open bool
+		var task *string
+		err := w.QueryRow(ctx, `SELECT kind, task_uid, open FROM conversations WHERE uid = $1 AND agent_uid = $2`, uid, ref.UID).
+			Scan(&t.kind, &task, &open)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refuse("NotFound", "there is no such conversation")
+		}
+		if err != nil {
+			return err
+		}
+		if !open {
+			return refuse("ConversationEnded", "this conversation has ended")
+		}
+		if task != nil {
+			if t.task, err = getTask(ctx, w, `t.uid = $1`, *task); err != nil {
+				return err
+			}
+		}
+		return fn(w, run, t)
+	})
+}
+
+// Work returns an agent's open conversations and what they have not read.
+func (c *Control) Work(ctx context.Context, ref AgentRef) (Work, error) {
+	var out Work
+	err := pgx.BeginTxFunc(ctx, c.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var epoch int64
+		err := tx.QueryRow(ctx, `SELECT epoch FROM agents WHERE uid = $1`, ref.UID).Scan(&epoch)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refuse("NotFound", "there is no such agent")
+		}
+		if err != nil {
+			return err
+		}
+		if epoch != ref.Epoch {
+			return refuse("StaleEpoch", "the agent was started again")
+		}
+		rows, err := tx.Query(ctx, `SELECT uid, kind, coalesce(task_uid::text, ''), resting FROM conversations
+			WHERE agent_uid = $1 AND open ORDER BY created_at, uid`, ref.UID)
+		if err != nil {
+			return err
+		}
+		var tasks []string
+		out.Conversations, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (v Conversation, err error) {
+			var task string
+			err = row.Scan(&v.UID, &v.Kind, &task, &v.Resting)
+			tasks = append(tasks, task)
+			return v, err
+		})
+		if err != nil {
+			return err
+		}
+		for i := range out.Conversations {
+			v := &out.Conversations[i]
+			t := talk{uid: v.UID, kind: v.Kind}
+			if tasks[i] != "" {
+				if t.task, err = getTask(ctx, tx, `t.uid = $1`, tasks[i]); err != nil {
+					return err
+				}
+				v.Task = &t.task
+			}
+			if v.Reminder, err = reminder(ctx, tx, t); err != nil {
+				return err
+			}
+			if err := unread(ctx, tx, v.UID, &out.Unread); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+const (
+	unreadMessages = 100
+	unreadBytes    = 256 << 10
+)
+
+// unread adds a conversation's oldest unread messages, up to a size limit.
+func unread(ctx context.Context, q queryer, conversation string, all *[]Unread) error {
+	rows, err := q.Query(ctx, `SELECT id, conversation, number, '', kind, type, body FROM inbox
+		WHERE conversation = $1 AND state = 'accepted' ORDER BY number LIMIT $2`, conversation, unreadMessages)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	size := 0
+	for rows.Next() {
+		var u Unread
+		var m incoming
+		if err := rows.Scan(&u.ID, &u.Conversation, &m.number, &m.from, &m.kind, &m.typ, &m.body); err != nil {
+			return err
+		}
+		u.Text = m.String()
+		if size += len(u.Text); size > unreadBytes && size > len(u.Text) {
+			break
+		}
+		*all = append(*all, u)
+	}
+	return rows.Err()
+}
+
+// reminder says what a model still has to do, or nothing if it may rest.
+func reminder(ctx context.Context, q queryer, t talk) (string, error) {
+	if t.kind == "task" && t.task.Phase == "Running" {
+		return Reminder, nil
+	}
+	return "", nil
+}
+
+// Reminder is sent once when the model stops without ending its task.
+const Reminder = "You stopped without finishing. Call task_complete with your result, or task_block with the reason."
+
+// Turns returns a conversation in order.
+func (c *Control) Turns(ctx context.Context, conversation string) ([]model.Message, error) {
+	rows, err := c.db.Query(ctx, `SELECT body FROM turns WHERE conversation_uid = $1 ORDER BY seq`, conversation)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[model.Message])
 }
 
-func (w *write) addMessages(ctx context.Context, ref AgentRef, task string, ms ...model.Message) error {
+func (w *write) addTurns(ctx context.Context, ref AgentRef, conversation string, ms ...model.Message) error {
 	for _, m := range ms {
-		if _, err := w.Exec(ctx, `INSERT INTO messages (task_uid, seq, epoch, body)
-			SELECT $1, coalesce(max(seq), 0) + 1, $2, $3 FROM messages WHERE task_uid = $1`, task, ref.Epoch, m); err != nil {
+		if _, err := w.Exec(ctx, `INSERT INTO turns (conversation_uid, seq, epoch, body)
+			SELECT $1, coalesce(max(seq), 0) + 1, $2, $3 FROM turns WHERE conversation_uid = $1`, conversation, ref.Epoch, m); err != nil {
 			return err
 		}
 	}
@@ -27,12 +211,26 @@ func (w *write) addMessages(ctx context.Context, ref AgentRef, task string, ms .
 }
 
 // CommitResult adds the results of tool calls.
-func (c *Control) CommitResult(ctx context.Context, ref AgentRef, task string, m model.Message) error {
-	return c.asAgent(ctx, ref, func(w *write, _ Run) error {
-		t, err := getTask(ctx, w, `uid = $1`, task)
-		if err != nil || t.AgentUID != ref.UID {
-			return refuse("NotFound", "there is no such task")
-		}
-		return w.addMessages(ctx, ref, task, m)
+func (c *Control) CommitResult(ctx context.Context, ref AgentRef, conversation string, m model.Message) error {
+	return c.inConversation(ctx, ref, conversation, func(w *write, _ Run, _ talk) error {
+		return w.addTurns(ctx, ref, conversation, m)
 	})
+}
+
+func (w *write) rest(ctx context.Context, conversation string) error {
+	_, err := w.Exec(ctx, `UPDATE conversations SET resting = true WHERE uid = $1`, conversation)
+	return err
+}
+
+// closeConversation ends a conversation, and tells its agent's host.
+func (w *write) closeConversation(ctx context.Context, uid string) error {
+	var agent string
+	err := w.QueryRow(ctx, `UPDATE conversations SET open = false, resting = true, waiting_for = '{}' WHERE uid = $1 AND open RETURNING agent_uid`, uid).Scan(&agent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return w.wake(ctx, agent)
 }

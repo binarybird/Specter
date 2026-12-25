@@ -38,7 +38,7 @@ type RunStatus struct {
 type AgentStatus struct {
 	UID      string `json:"uid"`
 	Address  string `json:"address"`
-	State    string `json:"state"` // Pending, Active, Idle, Paused, Stopped or Failed
+	State    string `json:"state"` // Idle, Pending, Active, Paused, Stopped or Failed
 	Reason   string `json:"reason,omitempty"`
 	Limit    *Limit `json:"limit,omitempty"` // set when the reason is BudgetExceeded
 	Epoch    int64  `json:"epoch"`
@@ -137,16 +137,17 @@ func (w *write) createRun(ctx context.Context, k spec.Key, uid string, r *spec.T
 	if len(team.Members) > 1 || team.Members[0].Count.Max > 1 || len(team.Plan) > 0 {
 		return refuse("NotYetSupported", "this version runs teams of one agent, without a plan")
 	}
-	state, reason := "Pending", ""
-	if r.Paused {
-		state, reason = "Paused", "RunPaused"
-	}
 	agent := uuid.NewString()
-	if _, err := w.Exec(ctx, `INSERT INTO agents (uid, run_uid, member, idx, state, reason) VALUES ($1, $2, $3, 0, $4, $5)`,
-		agent, uid, team.Entrypoint, state, reason); err != nil {
+	if _, err := w.Exec(ctx, `INSERT INTO agents (uid, run_uid, member, idx, state) VALUES ($1, $2, $3, 0, 'Idle')`,
+		agent, uid, team.Entrypoint); err != nil {
 		return err
 	}
-	return w.createTask(ctx, run, agent, address(k.Name, team.Entrypoint, 0), r.Task)
+	task, err := w.createTask(ctx, run, newTask{name: spec.RootTask, member: team.Entrypoint, input: Input{r.Task.Input.Text, r.Task.Input.Data},
+		schema: r.Task.ResultSchema, deadline: time.Now().Add(time.Duration(r.Task.Deadline))})
+	if err != nil {
+		return err
+	}
+	return w.place(ctx, run, task, agent)
 }
 
 func address(run, member string, idx int) string { return fmt.Sprintf("%s/%s-%d", run, member, idx) }
@@ -178,8 +179,7 @@ func (w *write) updateRun(ctx context.Context, k spec.Key, uid string, next *spe
 		if _, err := w.Exec(ctx, `UPDATE runs SET budget = $2 WHERE uid = $1`, uid, b); err != nil {
 			return err
 		}
-		if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE run_uid = $1 AND state = 'Paused' AND reason = 'BudgetExceeded'
-			AND coalesce(limit_reached->>'level', 'run') = 'run'`, uid); err != nil {
+		if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE run_uid = $1 AND state = 'Paused' AND reason = 'BudgetExceeded'`, uid); err != nil {
 			return err
 		}
 		e := run.entry("run.budgetChanged", "succeeded")
@@ -188,6 +188,7 @@ func (w *write) updateRun(ctx context.Context, k spec.Key, uid string, next *spe
 			return err
 		}
 	}
+	w.changed = true
 	if next.Paused == before.Paused {
 		return nil
 	}
@@ -251,30 +252,23 @@ func (c *Control) PauseRun(ctx context.Context, by Caller, k spec.Key) error {
 // ResumeRun also restarts agents that paused or failed by themselves.
 func (c *Control) ResumeRun(ctx context.Context, by Caller, k spec.Key) error {
 	return c.onRun(ctx, by, k, "resume", nil, func(w *write, s Stored, run Run) error {
-		var blocked string
-		err := w.QueryRow(ctx, `SELECT reason FROM tasks WHERE run_uid = $1 AND phase = 'Blocked'`, run.UID).Scan(&blocked)
-		if err == nil {
-			return refuse("InvalidRequest", "the task is blocked: %s. Cancel this run, and start another with what was missing.", blocked)
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		agents, err := getAgents(ctx, w, `a.run_uid = $1`, run.UID)
-		if err != nil {
-			return err
-		}
-		for _, a := range agents {
-			if a.Limit != nil && a.Limit.Level == "role" {
-				return refuse("InvalidRequest", "%s has reached its role's limit of %s, which is fixed for this run. "+
-					"Cancel the run, raise the limit in the role, and start another.", a.Address, a.Limit)
-			}
-		}
 		if err := w.editRun(ctx, s, func(r *spec.TeamRun) { r.Paused = false }); err != nil {
 			return err
 		}
 		tag, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE run_uid = $1 AND state IN ('Paused', 'Failed')`, run.UID)
-		if err != nil || tag.RowsAffected() == 0 || run.Paused {
+		if err != nil || run.Paused {
 			return err // resuming a paused run is recorded already
+		}
+		w.changed = true
+		if tag.RowsAffected() == 0 {
+			t, err := getTask(ctx, w, `t.run_uid = $1 AND t.phase = 'Blocked' ORDER BY t.position`, run.UID)
+			if err == nil {
+				return refuse("InvalidRequest", "task %s is blocked: %s. Cancel this run, and start another with what was missing.", t.Name, t.Reason)
+			}
+			if Code(err) == "NotFound" {
+				err = nil
+			}
+			return err
 		}
 		return w.audit(ctx, run.entry("run.resumed", "succeeded"))
 	})
@@ -303,7 +297,11 @@ func (c *Control) CancelRun(ctx context.Context, by Caller, k spec.Key) error {
 		if err := w.audit(ctx, run.entry("run.cancelled", "succeeded")); err != nil {
 			return err
 		}
-		return w.endRun(ctx, run, "Cancelled", "", nil)
+		root, err := getTask(ctx, w, `t.run_uid = $1 AND t.name = 'root'`, run.UID)
+		if err != nil {
+			return err
+		}
+		return w.endTask(ctx, run, root, "Cancelled", "", nil)
 	})
 }
 
@@ -325,7 +323,7 @@ func (c *Control) runStatus(ctx context.Context, uid string) (*RunStatus, error)
 		if s.Agents, err = getAgents(ctx, tx, `a.run_uid = $1 ORDER BY a.member, a.idx`, uid); err != nil {
 			return err
 		}
-		s.Task, err = getTask(ctx, tx, `run_uid = $1`, uid)
+		s.Task, err = getTask(ctx, tx, `t.run_uid = $1 AND t.name = 'root'`, uid)
 		return err
 	})
 	return &s, err

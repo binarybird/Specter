@@ -38,12 +38,22 @@ func Main(m *testing.M) int {
 }
 
 // New returns a migrated, empty database, connected as the application.
-func New(t *testing.T) *pgxpool.Pool {
+func New(t *testing.T) *pgxpool.Pool { return Upgraded(t, "", "") }
+
+// Upgraded returns a database that had only the migrations up to the named one
+// when it was filled, and has them all now.
+func Upgraded(t *testing.T, last, fill string) *pgxpool.Pool {
 	t.Helper()
 	ctx := context.Background()
 	name := fmt.Sprintf("test%d", number.Add(1))
 	Exec(t, serverURL, "CREATE DATABASE "+name)
 	u := withDatabase(name)
+	if last != "" {
+		if err := db.MigrateTo(ctx, u, last); err != nil {
+			t.Fatal(err)
+		}
+		Exec(t, u, fill)
+	}
 	if err := db.Migrate(ctx, u); err != nil {
 		t.Fatal(err)
 	}

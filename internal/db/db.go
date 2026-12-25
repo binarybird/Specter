@@ -37,7 +37,10 @@ func appPassword(ownerURL string) (string, error) {
 }
 
 // Migrate brings the schema up to date. It is safe to repeat.
-func Migrate(ctx context.Context, ownerURL string) error {
+func Migrate(ctx context.Context, ownerURL string) error { return MigrateTo(ctx, ownerURL, "") }
+
+// MigrateTo stops after the named migration, for tests of later ones.
+func MigrateTo(ctx context.Context, ownerURL, last string) error {
 	password, err := appPassword(ownerURL)
 	if err != nil {
 		return err
@@ -89,6 +92,9 @@ func Migrate(ctx context.Context, ownerURL string) error {
 		}
 		for _, f := range files {
 			name := strings.TrimPrefix(f, "migrations/")
+			if last != "" && name > last {
+				break
+			}
 			tag, err := tx.Exec(ctx, `INSERT INTO schema_migrations VALUES ($1) ON CONFLICT DO NOTHING`, name)
 			if err != nil {
 				return err

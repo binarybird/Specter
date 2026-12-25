@@ -2,17 +2,15 @@ package host
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 	"time"
 
 	"specter.dev/specter/internal/actor"
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/engine"
 	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
 )
 
 // errStopped ends an actor on purpose, so it is not a crash.
@@ -27,50 +25,70 @@ const (
 // this state. Slow work runs in goroutines that post their result back.
 type agent struct {
 	control.Assignment
-	h       *Host
-	ref     control.AgentRef
-	self    actor.Ref
-	ctx     context.Context
-	cancel  context.CancelFunc
-	engine  chan engine.ToEngine
-	halt    chan struct{} // closed when stopping, to end waits between retries
-	opening string
+	h      *Host
+	ref    control.AgentRef
+	self   actor.Ref
+	ctx    context.Context
+	cancel context.CancelFunc
+	engine chan engine.ToEngine
+	halt   chan struct{} // closed when stopping, to end waits between retries
+	mark   int64         // used only by the host's Sync
 
-	// Used only in Handle, and by the one operation in progress.
-	history  []model.Message
-	caching  bool // the provider reported cached input last time
-	calling  bool
-	acting   bool
-	tools    []engine.ToolCall
-	refusals []time.Time
-	stopping bool
+	// Used only in Handle.
+	talks     map[string]*talk
+	over      map[string]bool // conversations that ended, for looks that began before
+	delivered map[string]bool // messages the engine has
+	looking   bool
+	lookAgain bool
+	refusals  []time.Time
+	pausing   bool
+	stopping  bool
 }
 
 // Messages an agent's actor receives.
 type (
 	begin      struct{}
+	look       struct{} // something may be new
 	stop       struct{}
+	paused     struct{}
 	fromEngine struct{ m engine.FromEngine }
-	crashed    struct{ err error }
-	called     struct { // a model call ended
-		added  []model.Message
-		reply  model.Message
-		cached bool
-		pause  string // the reason to pause, or empty
-		over   []control.Limit
+	crashed    struct {
+		talk *talk // whose work failed, if any
+		err  error
+	}
+	looked struct {
+		work control.Work
+		new  map[string][]model.Message // turns of conversations not seen before
+	}
+	called struct { // a model call ended
+		talk     *talk
+		added    []model.Message
+		read     []string
+		reply    model.Message
+		reminder string
+		cached   bool
+		failed   bool   // there is no reply, and the conversation rests
+		pause    string // the reason to pause the agent, or empty
+		over     []control.Limit
 	}
 	acted struct { // a tool call ended
-		result model.ToolResult
-		ended  bool
-		denied bool
-		pause  string
+		talk    *talk
+		call    model.ToolCall
+		result  model.ToolResult
+		ended   bool // the conversation is over
+		rest    bool
+		pending bool // there is no result yet; try again after the next change
+		denied  bool
+		silent  bool // it was not a tool call, so the engine expects no result
+		pause   string
 	}
 )
 
-func newAgent(h *Host, a control.Assignment, history []model.Message) *agent {
+func newAgent(h *Host, a control.Assignment) *agent {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &agent{Assignment: a, h: h, ref: control.AgentRef{UID: a.AgentUID, Epoch: a.Epoch}, ctx: ctx, cancel: cancel,
-		engine: make(chan engine.ToEngine, 1000), halt: make(chan struct{}), opening: Opening(a), history: history}
+		engine: make(chan engine.ToEngine, 5000), halt: make(chan struct{}),
+		talks: map[string]*talk{}, over: map[string]bool{}, delivered: map[string]bool{}}
 }
 
 // post sends the actor a message. A full mailbox is waited for, and an ended
@@ -86,16 +104,16 @@ func (a *agent) post(m any) {
 }
 
 // do runs work outside the actor. A panic there crashes the agent, not the host.
-func (a *agent) do(work func() (any, error)) {
+func (a *agent) do(t *talk, work func() (any, error)) {
 	go func() {
 		defer func() {
 			if p := recover(); p != nil {
-				a.post(crashed{fmt.Errorf("panic: %v", p)})
+				a.post(crashed{nil, fmt.Errorf("panic: %v", p)})
 			}
 		}()
 		m, err := work()
 		if err != nil {
-			m = crashed{err}
+			m = crashed{t, err}
 		}
 		a.post(m)
 	}()
@@ -126,73 +144,201 @@ func (a *agent) tell(m engine.ToEngine) error {
 }
 
 func (a *agent) Handle(msg any) error {
+	var err error
 	switch m := msg.(type) {
 	case begin:
-		a.do(func() (any, error) {
+		a.do(nil, func() (any, error) {
 			if err := a.h.NewEngine().Run(a.ctx, a); err != nil {
 				return nil, fmt.Errorf("engine: %w", err)
 			}
 			return nil, errors.New("the engine ended by itself")
 		})
+	case look:
+		a.look()
+	case looked:
+		err = a.looked(m)
 	case crashed:
-		if a.ctx.Err() != nil || errors.Is(m.err, errStopped) || control.Code(m.err) == "StaleEpoch" || control.Code(m.err) == "NotFound" {
-			return errStopped // replaced, or its run is gone
-		}
-		return m.err
+		err = a.failed(m)
 	case stop:
-		if !a.stopping {
-			a.stopping = true
-			close(a.halt)
-		}
-	case fromEngine:
-		if err := a.request(m.m); err != nil {
-			return err
-		}
-	case called:
-		a.calling = false
-		a.history = append(a.history, m.added...)
-		if m.pause != "" {
-			return a.pause(m.pause, m.over...)
-		}
-		a.history = append(a.history, m.reply)
-		a.caching = m.cached
-		if err := a.tell(engine.ModelResult{Task: a.Task.UID, Reply: m.reply}); err != nil {
-			return err
-		}
-	case acted:
-		a.acting = false
-		if m.pause != "" {
-			return a.pause(m.pause)
-		}
-		a.history = append(a.history, resultMessage(m.result))
-		if m.ended {
-			return errStopped
-		}
-		if m.denied && a.refused() {
-			return a.pause("TooManyRefusals")
-		}
-		if err := a.tell(engine.ToolResult{Task: a.Task.UID, Result: m.result}); err != nil {
-			return err
-		}
+		a.stopSoon()
 	case paused:
-		return errStopped
+		a.stopSoon()
+	case fromEngine:
+		err = a.request(m.m)
+	case called:
+		err = a.called(m)
+	case acted:
+		err = a.acted(m)
+	}
+	if err != nil {
+		return err
 	}
 	return a.next()
 }
 
-type paused struct{}
+func (a *agent) stopSoon() {
+	if !a.stopping {
+		a.stopping = true
+		close(a.halt)
+	}
+}
 
-// pause records why the agent stops, then ends it.
-func (a *agent) pause(reason string, over ...control.Limit) error {
-	a.stopping, a.acting = true, true // nothing else may start
-	a.do(func() (any, error) {
+// failed tells an agent that must go from a conversation that did.
+func (a *agent) failed(m crashed) error {
+	code := control.Code(m.err)
+	switch {
+	case a.ctx.Err() != nil || code == "StaleEpoch" || code == "NotFound":
+		return errStopped // replaced, or its run is gone
+	case m.talk != nil && (m.talk.ctx.Err() != nil || code == "ConversationEnded"):
+		return a.end(m.talk)
+	}
+	return m.err
+}
+
+// look fetches what is open and unread, one fetch at a time.
+func (a *agent) look() {
+	if a.looking {
+		a.lookAgain = true
+		return
+	}
+	a.looking = true
+	known := map[string]bool{}
+	for uid := range a.talks {
+		known[uid] = true
+	}
+	a.do(nil, func() (any, error) {
+		w, err := a.h.Control.Work(a.ctx, a.ref)
+		if err != nil {
+			return nil, err
+		}
+		l := looked{w, map[string][]model.Message{}}
+		for _, c := range w.Conversations {
+			if !known[c.UID] {
+				if l.new[c.UID], err = a.h.Control.Turns(a.ctx, c.UID); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return l, nil
+	})
+}
+
+func (a *agent) looked(m looked) error {
+	a.looking = false
+	open := map[string]bool{}
+	for _, c := range m.work.Conversations {
+		open[c.UID] = true
+		if turns, isNew := m.new[c.UID]; isNew && a.talks[c.UID] == nil && !a.over[c.UID] {
+			a.talks[c.UID] = newTalk(a, c, turns)
+			if err := a.tell(engine.Opened{Conversation: c.UID, Kind: c.Kind, History: slices.Clone(turns), Resting: c.Resting, Reminder: c.Reminder}); err != nil {
+				return err
+			}
+		}
+	}
+	for uid, t := range a.talks {
+		if !open[uid] {
+			if err := a.end(t); err != nil {
+				return err
+			}
+			continue
+		}
+		t.missed = t.acting
+		if t.pending != nil { // what it waits for may have come
+			t.tools, t.pending = append([]model.ToolCall{*t.pending}, t.tools...), nil
+		}
+	}
+	for _, u := range m.work.Unread {
+		if a.talks[u.Conversation] == nil || a.delivered[u.ID] {
+			continue
+		}
+		a.delivered[u.ID] = true
+		if err := a.tell(engine.Deliver{Conversation: u.Conversation, ID: u.ID, Message: model.Message{Role: "user", Text: u.Text}}); err != nil {
+			return err
+		}
+	}
+	if a.lookAgain {
+		a.lookAgain = false
+		a.look()
+	}
+	return nil
+}
+
+// end forgets a conversation that is over, and stops its work.
+func (a *agent) end(t *talk) error {
+	if a.over[t.UID] {
+		return nil
+	}
+	a.over[t.UID] = true
+	t.cancel()
+	delete(a.talks, t.UID)
+	return a.tell(engine.Closed{Conversation: t.UID})
+}
+
+func (a *agent) called(m called) error {
+	t := m.talk
+	if a.over[t.UID] {
+		return nil
+	}
+	t.calling = false
+	if m.pause != "" {
+		a.pause(m.pause, m.over...)
+		return nil
+	}
+	if m.failed {
+		return a.tell(engine.ModelResult{Conversation: t.UID, Err: &engine.Error{Code: "Stopped"}})
+	}
+	t.history = append(append(t.history, m.added...), m.reply)
+	t.caching = m.cached
+	if len(m.read) > 0 { // there may have been too many to deliver at once
+		a.look()
+	}
+	return a.tell(engine.ModelResult{Conversation: t.UID, Reply: m.reply, Reminder: m.reminder})
+}
+
+func (a *agent) acted(m acted) error {
+	t := m.talk
+	if a.over[t.UID] {
+		return nil
+	}
+	t.acting = false
+	switch {
+	case m.pause != "":
+		a.pause(m.pause)
+		return nil
+	case m.pending:
+		if t.missed {
+			t.tools = append([]model.ToolCall{m.call}, t.tools...)
+		} else {
+			t.pending = &m.call
+		}
+		return nil
+	case m.ended:
+		return a.end(t)
+	case m.silent:
+		return nil
+	}
+	t.history = append(t.history, resultMessage(m.result))
+	if m.denied && a.refused() {
+		a.pause("TooManyRefusals")
+		return nil
+	}
+	return a.tell(engine.ToolResult{Conversation: t.UID, Result: m.result, Rest: m.rest})
+}
+
+// pause records why the agent stops, then lets its other conversations finish
+// their step.
+func (a *agent) pause(reason string, over ...control.Limit) {
+	if a.pausing || a.stopping {
+		return
+	}
+	a.pausing = true // nothing else may start
+	a.do(nil, func() (any, error) {
 		err := a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", reason, over...)
 		if p := pauseReason(err); p != "" {
 			err = a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", p)
 		}
 		return paused{}, err
 	})
-	return nil
 }
 
 func (a *agent) refused() bool {
@@ -208,8 +354,14 @@ func (a *agent) refused() bool {
 }
 
 // request handles what the engine asks for. Asking for something out of turn
-// is a fault in the engine.
+// is a fault in the engine, unless the conversation has just ended.
 func (a *agent) request(m engine.FromEngine) error {
+	find := func(uid string) (*talk, error) {
+		if t := a.talks[uid]; t != nil || a.over[uid] {
+			return t, nil
+		}
+		return nil, fmt.Errorf("the engine named an unknown conversation %q", uid)
+	}
 	switch m := m.(type) {
 	case engine.Hello:
 		if m.Protocol != engine.Protocol {
@@ -218,51 +370,69 @@ func (a *agent) request(m engine.FromEngine) error {
 		if err := a.tell(engine.Welcome{Address: a.Address, Epoch: a.Epoch}); err != nil {
 			return err
 		}
-		return a.tell(engine.TaskAssigned{Task: a.Task.UID, History: append([]model.Message{}, a.history...)})
+		a.look()
 	case engine.ModelCall:
-		if m.Task != a.Task.UID || a.calling || a.acting || len(a.tools) > 0 {
+		t, err := find(m.Conversation)
+		if t == nil {
+			return err
+		}
+		if t.busy() || t.pending != nil {
 			return errors.New("the engine asked for a model call out of turn")
 		}
-		if a.stopping {
-			return nil
-		}
-		a.calling = true
-		a.do(func() (any, error) { return a.callModel(m.Append) })
+		t.next = &m
 	case engine.ToolCall:
-		if m.Task != a.Task.UID || a.calling {
+		t, err := find(m.Conversation)
+		if t == nil {
+			return err
+		}
+		if t.calling || t.next != nil {
 			return errors.New("the engine asked for a tool call out of turn")
 		}
-		a.tools = append(a.tools, m)
+		t.tools = append(t.tools, m.Call)
 	case engine.TaskUpdate:
-		if m.Task != a.Task.UID || m.State != "Blocked" {
+		t, err := find(m.Conversation)
+		if t == nil {
+			return err
+		}
+		if m.State != "Blocked" {
 			return fmt.Errorf("the engine sent an unknown task state %q", m.State)
 		}
-		a.acting = true
-		a.do(func() (any, error) {
-			err := a.h.Control.BlockTask(a.ctx, a.ref, a.Task.UID, m.Reason)
-			if p := pauseReason(err); p != "" {
-				return acted{pause: p}, nil
-			}
-			return acted{ended: true}, err
-		})
+		if t.busy() || t.pending != nil {
+			return errors.New("the engine blocked a task out of turn")
+		}
+		t.acting = true
+		a.do(t, func() (any, error) { return t.block(m.Reason, nil) })
 	}
 	return nil
 }
 
-// next starts the next tool call, or ends an agent that is stopping and has
-// nothing in progress.
+// next starts what each conversation has to do next, or ends an agent that is
+// stopping and has nothing in progress.
 func (a *agent) next() error {
-	if a.calling || a.acting {
-		return nil
-	}
 	if a.stopping {
+		for _, t := range a.talks {
+			if t.calling || t.acting {
+				return nil
+			}
+		}
 		return errStopped
 	}
-	if len(a.tools) > 0 {
-		c := a.tools[0].Call
-		a.tools = a.tools[1:]
-		a.acting = true
-		a.do(func() (any, error) { return a.callTool(c) })
+	if a.pausing {
+		return nil
+	}
+	for _, t := range a.talks {
+		switch {
+		case t.calling || t.acting:
+		case t.next != nil:
+			m := *t.next
+			t.calling, t.next = true, nil
+			a.do(t, func() (any, error) { return t.callModel(m) })
+		case len(t.tools) > 0 && t.pending == nil:
+			c := t.tools[0]
+			t.tools = t.tools[1:]
+			t.acting, t.missed = true, false
+			a.do(t, func() (any, error) { return t.callTool(c) })
+		}
 	}
 	return nil
 }
@@ -272,134 +442,6 @@ func pauseReason(err error) string {
 		return "AuditUnavailable"
 	}
 	return ""
-}
-
-// callModel makes one step of the conversation: reserve, call, commit.
-func (a *agent) callModel(add []model.Message) (any, error) {
-	give := func(reason string) (any, error) { return called{pause: reason}, nil }
-	c := a.h.Control
-	for start, n := time.Now(), 1; ; n++ {
-		r, err := c.Reserve(a.ctx, a.ref, a.Task.UID, a.estimate(add))
-		if err != nil {
-			return nil, err
-		}
-		if r.Over != nil {
-			a.h.Log.Warn("budget reached", "agent", a.Address, "limit", *r.Over)
-			return called{pause: "BudgetExceeded", over: []control.Limit{*r.Over}}, nil
-		}
-		add := append([]model.Message{}, add...)
-		for _, l := range r.Near {
-			if !a.warned(l) {
-				add = append(add, warning(l))
-			}
-		}
-		req := model.Request{Model: a.Role.Model.Name, Effort: a.Role.Model.Effort, System: a.opening, Tools: toolList(),
-			Messages: append(append([]model.Message{taskMessage(a.Task)}, a.history...), add...)}
-		began := time.Now()
-		reply, usage, err := a.h.Provider.Call(a.ctx, req)
-		active := time.Since(began)
-		if err == nil {
-			reply.Role = "assistant"
-			err := c.CommitReply(a.ctx, a.ref, r.ID, add, reply, usage, active)
-			return called{added: add, reply: reply, cached: usage != nil && usage.CachedTokens > 0}, err
-		}
-		if a.ctx.Err() != nil {
-			return nil, a.ctx.Err() // the reservation is settled as an estimate when the agent has ended
-		}
-		if err := c.CommitFailure(a.ctx, a.ref, r.ID, errors.Is(err, context.DeadlineExceeded), active); err != nil {
-			return nil, err
-		}
-		var temporary *model.TemporaryError
-		if !errors.As(err, &temporary) || time.Since(start) > retryFor {
-			a.h.Log.Error("model call failed", "agent", a.Address, "error", err)
-			return give("ModelError")
-		}
-		select {
-		case <-time.After(max(temporary.After, a.h.Backoff(n))):
-		case <-a.halt:
-			return nil, errStopped // the run is paused, or was for a moment
-		case <-a.ctx.Done():
-			return nil, a.ctx.Err()
-		}
-	}
-}
-
-func (a *agent) warned(l control.Limit) bool {
-	for _, m := range a.history {
-		if m.Role == "user" && strings.HasPrefix(m.Text, warningPrefix(l)) {
-			return true
-		}
-	}
-	return false
-}
-
-// estimate guesses the next call's use, at 4 bytes a token. Input the provider
-// has cached is left out, because it does not count as tokens.
-func (a *agent) estimate(add []model.Message) spec.Budget {
-	size := func(m any) int64 { b, _ := json.Marshal(m); return int64(len(b)) / 4 }
-	last := len(a.history) - 1
-	for last >= 0 && a.history[last].Role != "assistant" {
-		last--
-	}
-	input := size(add)
-	if a.caching && last >= 0 {
-		input += size(a.history[last:])
-	} else {
-		input += size(a.opening) + size(toolList()) + size(taskMessage(a.Task)) + size(a.history)
-	}
-	var output int64
-	for i, seen := len(a.history)-1, 0; i >= 0 && seen < 3; i-- {
-		if a.history[i].Role == "assistant" {
-			output = max(output, size(a.history[i]))
-			seen++
-		}
-	}
-	if output == 0 {
-		output = 1024
-	}
-	return spec.Budget{Tokens: input + output, Turns: 1}
-}
-
-// callTool checks and runs one tool call, and stores its result.
-func (a *agent) callTool(call model.ToolCall) (any, error) {
-	c := a.h.Control
-	r := acted{result: model.ToolResult{CallID: call.ID}}
-	refuse := func(code, text string) { r.result.Error, r.result.Text = code, text }
-
-	var tool *builtinTool
-	for i := range builtinTools {
-		if builtinTools[i].Name == call.Name {
-			tool = &builtinTools[i]
-		}
-	}
-	if tool == nil {
-		r.denied = true
-		refuse("ToolDenied", fmt.Sprintf("you have no tool named %q. Your tools: %s", call.Name, toolNames()))
-		if err := c.DenyTool(a.ctx, a.ref, a.Task.UID, call, "ToolDenied"); err != nil {
-			return acted{pause: pauseReason(err)}, unlessPaused(err)
-		}
-	} else if problem := checkArgs(*tool, call.Args); problem != "" {
-		refuse("ToolInvalidArguments", problem)
-	} else {
-		ok := model.ToolResult{CallID: call.ID, Text: tool.Success}
-		err := tool.Run(a.ctx, c, a.ref, a.Task.UID, json.RawMessage(call.Args), resultMessage(ok))
-		switch control.Code(err) {
-		case "InvalidResult":
-			refuse("ToolInvalidArguments", err.Error())
-		case "TaskEnded":
-			return acted{ended: true}, nil
-		default:
-			if err != nil {
-				return acted{pause: pauseReason(err)}, unlessPaused(err)
-			}
-			return acted{result: ok, ended: tool.EndsTask}, nil
-		}
-	}
-	return r, c.CommitResult(a.ctx, a.ref, a.Task.UID, resultMessage(r.result))
-}
-
-func resultMessage(r model.ToolResult) model.Message {
-	return model.Message{Role: "tool", ToolResults: []model.ToolResult{r}}
 }
 
 func unlessPaused(err error) error {

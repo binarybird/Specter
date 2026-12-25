@@ -2,6 +2,7 @@ package control
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/db/dbtest"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -18,25 +20,58 @@ func runYAML(name, extra string) string {
 	return "apiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: " + name + "}\nspec:\n  teamRef: solo\n  task: {input: {text: Say hello}" + extra + "}\n"
 }
 
+// job is an agent's one task, and the conversation it works in.
+type job struct {
+	Assignment
+	Task Task
+	Conv string
+}
+
 // started applies the example and one run, and starts its agent.
-func started(t *testing.T, extra string) (*Control, *pgxpool.Pool, Assignment, AgentRef) {
+func started(t *testing.T, extra string) (*Control, *pgxpool.Pool, job, AgentRef) {
 	t.Helper()
 	c, pool := setup(t)
 	apply(t, c, "defs", example(t))
 	apply(t, c, "run", decode(t, runYAML("r1", extra)))
-	a := only(t, c)
-	a, err := c.StartAgent(ctx, a.AgentUID)
+	a, err := c.StartAgent(ctx, only(t, c).AgentUID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c, pool, a, AgentRef{a.AgentUID, a.Epoch}
+	ref := AgentRef{a.AgentUID, a.Epoch}
+	v := work(t, c, ref).Conversations[0]
+	return c, pool, job{a, *v.Task, v.UID}, ref
+}
+
+func work(t *testing.T, c *Control, ref AgentRef) Work {
+	t.Helper()
+	w, err := c.Work(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func assignments(t *testing.T, c *Control) (all []Assignment) {
+	t.Helper()
+	ws, err := c.Wanted(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range ws {
+		a, err := assignment(ctx, c.db, w.AgentUID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, a)
+	}
+	return all
 }
 
 func only(t *testing.T, c *Control) Assignment {
 	t.Helper()
-	as, err := c.Assignments(ctx)
-	if err != nil || len(as) != 1 {
-		t.Fatalf("assignments %+v, %v", as, err)
+	as := assignments(t, c)
+	if len(as) != 1 {
+		t.Fatalf("assignments %+v", as)
 	}
 	return as[0]
 }
@@ -54,7 +89,7 @@ func TestCreateRun(t *testing.T) {
 	c, pool := setup(t)
 	apply(t, c, "1", append(decode(t, runYAML("r1", "")), example(t)...)) // the run is listed before what it needs
 	s := status(t, c, "r1")
-	if s.Phase != "Running" || s.Task.Phase != "Queued" || len(s.Agents) != 1 || s.Agents[0].Address != "r1/writer-0" ||
+	if s.Phase != "Running" || s.Task.Phase != "Running" || len(s.Agents) != 1 || s.Agents[0].Address != "r1/writer-0" ||
 		s.Agents[0].State != "Pending" || s.Budget.Tokens != 10000 {
 		t.Errorf("status %+v", s)
 	}
@@ -67,7 +102,7 @@ func TestCreateRun(t *testing.T) {
 	}
 	as := only(t, c)
 	if as.Address != "r1/writer-0" || as.Role.Description != "Writes short texts." || len(as.RuleSets) != 1 ||
-		as.Endpoint.Provider != "anthropic" || as.Task.Input.Text != "Say hello" {
+		as.Endpoint.Provider != "anthropic" || s.Task.Input.Text != "Say hello" {
 		t.Errorf("assignment %+v", as)
 	}
 }
@@ -90,9 +125,9 @@ func TestRunIsPinned(t *testing.T) {
 	apply(t, c, "2", decode(t, runYAML("r1", "")))
 	apply(t, c, "3", example(t, "what you are asked", "NEW"))
 	apply(t, c, "4", decode(t, runYAML("r2", "")))
-	as, err := c.Assignments(ctx)
-	if err != nil || len(as) != 2 {
-		t.Fatalf("%v %v", as, err)
+	as := assignments(t, c)
+	if len(as) != 2 {
+		t.Fatal(as)
 	}
 	slices.SortFunc(as, func(a, b Assignment) int { return strings.Compare(a.Address, b.Address) })
 	if strings.Contains(as[0].Role.Prompt.Text, "NEW") || !strings.Contains(as[1].Role.Prompt.Text, "NEW") {
@@ -112,7 +147,7 @@ func TestRunIsImmutable(t *testing.T) {
 
 func TestFinishTask(t *testing.T) {
 	c, pool, a, ref := started(t, "")
-	if err := c.FinishTask(ctx, ref, a.Task.UID, Result{Text: "Done."}); err != nil {
+	if err := c.FinishTask(ctx, ref, a.Conv, Result{Text: "Done."}); err != nil {
 		t.Fatal(err)
 	}
 	s := status(t, c, "r1")
@@ -127,8 +162,8 @@ func TestFinishTask(t *testing.T) {
 	if e := es[len(es)-2]; e.Action != "task.finished" || e.Actor.Kind != "agent" || e.Actor.Name != "r1/writer-0" || e.Actor.Epoch != 1 || e.Context.Run != "r1" {
 		t.Errorf("entry %+v", e)
 	}
-	wantCode(t, c.FinishTask(ctx, ref, a.Task.UID, Result{Text: "Again."}), "TaskEnded")
-	if as, _ := c.Assignments(ctx); len(as) != 0 {
+	wantCode(t, c.FinishTask(ctx, ref, a.Conv, Result{Text: "Again."}), "ConversationEnded")
+	if as := assignments(t, c); len(as) != 0 {
 		t.Errorf("assignments %v", as)
 	}
 	if err := c.Delete(ctx, by("del"), runKey("r1")); err != nil {
@@ -139,12 +174,12 @@ func TestFinishTask(t *testing.T) {
 func TestResultSchema(t *testing.T) {
 	c, _, a, ref := started(t, ", resultSchema: {type: object, required: [title]}")
 	for _, r := range []Result{{Text: "x"}, {Data: json.RawMessage(`{"other": 1}`)}} {
-		wantCode(t, c.FinishTask(ctx, ref, a.Task.UID, r), "InvalidResult")
+		wantCode(t, c.FinishTask(ctx, ref, a.Conv, r), "InvalidResult")
 	}
 	if s := status(t, c, "r1"); s.Task.Phase != "Running" {
 		t.Errorf("phase %s", s.Task.Phase)
 	}
-	if err := c.FinishTask(ctx, ref, a.Task.UID, Result{Data: json.RawMessage(`{"title": "t"}`)}); err != nil {
+	if err := c.FinishTask(ctx, ref, a.Conv, Result{Data: json.RawMessage(`{"title": "t"}`)}); err != nil {
 		t.Error(err)
 	}
 }
@@ -154,7 +189,7 @@ func TestStaleEpoch(t *testing.T) {
 	if b, err := c.StartAgent(ctx, a.AgentUID); err != nil || b.Epoch != 2 {
 		t.Fatalf("%+v %v", b, err)
 	}
-	wantCode(t, c.FinishTask(ctx, old, a.Task.UID, Result{Text: "old"}), "StaleEpoch")
+	wantCode(t, c.FinishTask(ctx, old, a.Conv, Result{Text: "old"}), "StaleEpoch")
 	wantCode(t, c.SetAgentState(ctx, old, "Failed", "x"), "StaleEpoch")
 	if s := status(t, c, "r1"); s.Phase != "Running" || s.Agents[0].Restarts != 1 {
 		t.Errorf("status %+v", s)
@@ -186,7 +221,7 @@ func TestPauseCancel(t *testing.T) {
 	if err := c.PauseRun(ctx, by("p"), runKey("r1")); err != nil {
 		t.Fatal(err)
 	}
-	if as, _ := c.Assignments(ctx); len(as) != 0 {
+	if as := assignments(t, c); len(as) != 0 {
 		t.Errorf("a paused run has assignments: %v", as)
 	}
 	if s := status(t, c, "r1"); !s.Paused || s.Agents[0].State != "Paused" {
@@ -219,7 +254,7 @@ func TestResumeRestartsStoppedAgents(t *testing.T) {
 		if err := c.SetAgentState(ctx, ref, state, "SomeReason"); err != nil {
 			t.Fatal(err)
 		}
-		if as, _ := c.Assignments(ctx); len(as) != 0 {
+		if as := assignments(t, c); len(as) != 0 {
 			t.Errorf("%s agent has assignments", state)
 		}
 		if err := c.ResumeRun(ctx, by(state), runKey("r1")); err != nil {
@@ -254,14 +289,11 @@ func TestSetRunBudget(t *testing.T) {
 
 func TestBlockTask(t *testing.T) {
 	c, _, a, ref := started(t, "")
-	if err := c.BlockTask(ctx, ref, a.Task.UID, "No subject given"); err != nil {
+	if err := c.BlockTask(ctx, ref, a.Conv, "No subject given", nil); err != nil {
 		t.Fatal(err)
 	}
 	if s := status(t, c, "r1"); s.Phase != "Running" || s.Task.Phase != "Blocked" || s.Task.Reason != "No subject given" || s.Agents[0].State != "Idle" {
 		t.Errorf("status %+v", s)
-	}
-	if as, _ := c.Assignments(ctx); len(as) != 0 {
-		t.Error("a blocked task was assigned")
 	}
 	wantCode(t, c.ResumeRun(ctx, by("r"), runKey("r1")), "InvalidRequest")
 }
@@ -278,25 +310,73 @@ func TestBudgetKeepsTeamLimits(t *testing.T) {
 	}
 }
 
-func TestRoleLimitCannotBeResumed(t *testing.T) {
-	c, _, _, ref := started(t, "")
+func TestTaskKeepsItsLimit(t *testing.T) {
+	c, pool, a, ref := started(t, "")
 	limit := Limit{Level: "role", Field: "turns", Used: 10, Max: 10}
-	if err := c.SetAgentState(ctx, ref, "Paused", "BudgetExceeded", limit); err != nil {
+	if err := c.BlockTask(ctx, ref, a.Conv, "BudgetExceeded", &limit); err != nil {
 		t.Fatal(err)
 	}
-	if a := status(t, c, "r1").Agents[0]; a.Limit == nil || *a.Limit != limit {
-		t.Errorf("agent %+v", a)
+	s := status(t, c, "r1")
+	if s.Task.Limit == nil || *s.Task.Limit != limit || s.Task.Phase != "Blocked" || s.Agents[0].State != "Idle" {
+		t.Errorf("status %+v", s)
 	}
-	e := wantCode(t, c.ResumeRun(ctx, by("r"), runKey("r1")), "InvalidRequest")
-	if !strings.Contains(e.Message, "limit of 10 turns") {
-		t.Error(e.Message)
+	if es := entries(t, pool); es[len(es)-1].Details["limit"] == nil {
+		t.Errorf("entry %+v", es[len(es)-1])
 	}
-	// A larger run budget does not help either.
-	if err := c.SetRunBudget(ctx, by("b"), runKey("r1"), spec.Budget{Tokens: 20000}); err != nil {
+	if v := work(t, c, ref).Conversations[0]; !v.Resting || v.Reminder != "" {
+		t.Errorf("conversation %+v", v)
+	}
+}
+
+// A database written by the first version keeps its runs.
+func TestMigrateFromM1(t *testing.T) {
+	sql, err := os.ReadFile("testdata/m1.sql")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if s := status(t, c, "r1").Agents[0].State; s != "Paused" {
-		t.Errorf("state %s", s)
+	pool := dbtest.Upgraded(t, "0002_agent_limit.sql", string(sql))
+	c := New(pool)
+	if s := status(t, c, "r1"); s.Phase != "Succeeded" || s.Task.Name != "root" || s.Task.Result.Text != "Old result." || s.Used.Tokens != 100 {
+		t.Errorf("finished run %+v", s)
+	}
+	if s := status(t, c, "r2"); s.Phase != "Running" || s.Used.Tokens != 850 || s.Used.Turns != 3 || s.Task.Agent != "r2/writer-0" {
+		t.Errorf("active run %+v", s)
+	}
+	a, err := c.StartAgent(ctx, only(t, c).AgentUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := AgentRef{a.AgentUID, a.Epoch}
+	v := work(t, c, ref).Conversations[0]
+	turns, err := c.Turns(ctx, v.UID)
+	if err != nil || len(turns) != 3 || turns[1].Text != "go on" || turns[2].Text != "Still thinking." || v.Reminder == "" {
+		t.Errorf("turns %+v, %v; %+v", turns, err, v)
+	}
+	if r, err := c.Reserve(ctx, ref, v.UID, spec.Budget{Turns: 1}); err != nil || r.Over != nil {
+		t.Errorf("%+v %v", r, err)
+	}
+	if err := c.FinishTask(ctx, ref, v.UID, Result{Text: "New result."}); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, c, "r2"); s.Phase != "Succeeded" {
+		t.Errorf("status %+v", s)
+	}
+}
+
+func TestChanged(t *testing.T) {
+	c, _, a, ref := started(t, "")
+	ch := c.Changed()
+	c.CommitResult(ctx, ref, a.Conv, reply("x"))
+	select {
+	case <-ch:
+		t.Error("a tool result gives nobody work")
+	default:
+	}
+	c.FinishTask(ctx, ref, a.Conv, Result{Text: "x"})
+	select {
+	case <-ch:
+	default:
+		t.Error("the end of a task was not signalled")
 	}
 }
 

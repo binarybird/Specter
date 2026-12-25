@@ -51,7 +51,11 @@ func (c *Control) Transcript(ctx context.Context, by Caller, k spec.Key) ([]mode
 	if _, err := c.record(ctx, by, e); err != nil {
 		return nil, err
 	}
-	return c.Conversation(ctx, s.Status.Task.UID)
+	var conversation string
+	if err := c.db.QueryRow(ctx, `SELECT uid FROM conversations WHERE task_uid = $1 AND kind = 'task'`, s.Status.Task.UID).Scan(&conversation); err != nil {
+		return nil, err
+	}
+	return c.Turns(ctx, conversation)
 }
 
 // RecordAccess notes a token's creation or a failed sign-in.

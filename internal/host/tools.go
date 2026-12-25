@@ -12,13 +12,38 @@ import (
 
 type builtinTool struct {
 	model.Tool
-	AuditActions []string // what a successful call records
-	Success      string   // what the model is told
-	// Run makes the change, and stores the record of the call with it.
-	Run func(ctx context.Context, c Control, ref control.AgentRef, task string, args json.RawMessage, record model.Message) error
-	// EndsTask means that nothing follows a successful call.
-	EndsTask bool
+	AuditActions []string // what a call may record
+	Run          func(ctx context.Context, u use) (outcome, error)
+	// Offered says whether an agent has the tool in a kind of conversation.
+	Offered func(a control.Assignment, kind string) bool
 }
+
+// use is one checked call of a tool.
+type use struct {
+	c     Control
+	ref   control.AgentRef
+	conv  control.Conversation
+	call  model.ToolCall
+	agent control.Assignment
+}
+
+// args reads the call's arguments, which fit the tool's schema.
+func (u use) args(into any) error { return json.Unmarshal([]byte(u.call.Args), into) }
+
+// result is the record of the call, stored together with its effect.
+func (u use) result(text string) model.Message {
+	return resultMessage(model.ToolResult{CallID: u.call.ID, Text: text})
+}
+
+// outcome is what a call leads to. Text must be what was stored.
+type outcome struct {
+	Text    string
+	Ends    bool // the conversation is over
+	Rest    bool // nothing to do until something is delivered
+	Pending bool // no result yet; run the call again after the next change
+}
+
+func inTask(_ control.Assignment, kind string) bool { return kind == "task" }
 
 var builtinTools = []builtinTool{
 	{
@@ -27,14 +52,14 @@ var builtinTools = []builtinTool{
 				`"text":{"type":"string","description":"The result, or a summary of it"},` +
 				`"data":{"description":"Structured result, if the task asks for one"}}}`)},
 		AuditActions: []string{"task.finished", "run.finished"},
-		Success:      "The task is complete.",
-		EndsTask:     true,
-		Run: func(ctx context.Context, c Control, ref control.AgentRef, task string, args json.RawMessage, record model.Message) error {
+		Offered:      inTask,
+		Run: func(ctx context.Context, u use) (outcome, error) {
 			var r control.Result
-			if err := json.Unmarshal(args, &r); err != nil {
-				return err
+			if err := u.args(&r); err != nil {
+				return outcome{}, err
 			}
-			return c.FinishTask(ctx, ref, task, r, record)
+			out := outcome{Text: "The task is complete.", Ends: true}
+			return out, u.c.FinishTask(ctx, u.ref, u.conv.UID, r, u.result(out.Text))
 		},
 	},
 	{
@@ -42,29 +67,41 @@ var builtinTools = []builtinTool{
 			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["reason"],"properties":{` +
 				`"reason":{"type":"string","minLength":1,"description":"What is missing"}}}`)},
 		AuditActions: []string{"task.blocked"},
-		Success:      "The task is blocked.",
-		EndsTask:     true,
-		Run: func(ctx context.Context, c Control, ref control.AgentRef, task string, args json.RawMessage, record model.Message) error {
-			var a struct{ Reason string }
-			if err := json.Unmarshal(args, &a); err != nil {
-				return err
+		Offered:      inTask,
+		Run: func(ctx context.Context, u use) (outcome, error) {
+			var in struct{ Reason string }
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
 			}
-			return c.BlockTask(ctx, ref, task, a.Reason, record)
+			out := outcome{Text: "The task is blocked.", Rest: true}
+			return out, u.c.BlockTask(ctx, u.ref, u.conv.UID, in.Reason, nil, u.result(out.Text))
 		},
 	},
 }
 
-func toolList() []model.Tool {
-	var ts []model.Tool
+// toolsFor lists what an agent may call in a kind of conversation. It depends
+// only on what the run is pinned to, so it never changes.
+func toolsFor(a control.Assignment, kind string) []builtinTool {
+	var ts []builtinTool
 	for _, t := range builtinTools {
+		if t.Offered(a, kind) {
+			ts = append(ts, t)
+		}
+	}
+	return ts
+}
+
+func toolList(all []builtinTool) []model.Tool {
+	var ts []model.Tool
+	for _, t := range all {
 		ts = append(ts, t.Tool)
 	}
 	return ts
 }
 
-func toolNames() string {
+func toolNames(all []builtinTool) string {
 	var names []string
-	for _, t := range builtinTools {
+	for _, t := range all {
 		names = append(names, t.Name)
 	}
 	return strings.Join(names, ", ")

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,9 +19,41 @@ import (
 	"specter.dev/specter/internal/spec"
 )
 
-type Control struct{ db *pgxpool.Pool }
+type Control struct {
+	db *pgxpool.Pool
 
-func New(db *pgxpool.Pool) *Control { return &Control{db: db} }
+	mu      sync.Mutex
+	changed chan struct{}
+}
+
+func New(db *pgxpool.Pool) *Control { return &Control{db: db, changed: make(chan struct{})} }
+
+// Changed returns a channel that is closed at the next change that may give
+// someone work. It only says that it is time to look: get a new one first, then look.
+func (c *Control) Changed() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.changed
+}
+
+func (c *Control) signal() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	close(c.changed)
+	c.changed = make(chan struct{})
+}
+
+// transact runs one transaction, and signals its changes once they are committed.
+func (c *Control) transact(ctx context.Context, w *write, fn func() error) error {
+	err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
+		w.Tx = tx
+		return fn()
+	})
+	if err == nil && w.changed {
+		c.signal()
+	}
+	return err
+}
 
 // Error is a refusal with a stable code.
 type Error struct {
@@ -66,6 +99,7 @@ type write struct {
 	actor     audit.Actor
 	operation string
 	request   string
+	changed   bool // someone may have work now
 }
 
 func (w *write) audit(ctx context.Context, e audit.Entry) error {
@@ -89,9 +123,10 @@ func change[T any](ctx context.Context, c *Control, by Caller, name string, requ
 	}
 	sum := sha256.Sum256(b)
 	hash := hex.EncodeToString(sum[:])
-	err = pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
+	w := &write{actor: by.Actor, operation: uuid.NewString(), request: by.RequestID}
+	err = c.transact(ctx, w, func() error {
 		// A second request with this key waits here until the first ends.
-		tag, err := tx.Exec(ctx, `INSERT INTO operations (caller, key, request_hash, created_at) VALUES ($1, $2, $3, now())
+		tag, err := w.Exec(ctx, `INSERT INTO operations (caller, key, request_hash, created_at) VALUES ($1, $2, $3, now())
 			ON CONFLICT DO NOTHING`, by.Actor.ID, by.OperationKey, hash)
 		if err != nil {
 			return err
@@ -99,7 +134,7 @@ func change[T any](ctx context.Context, c *Control, by Caller, name string, requ
 		if tag.RowsAffected() == 0 {
 			var before string
 			var response []byte
-			if err := tx.QueryRow(ctx, `SELECT request_hash, response FROM operations WHERE caller = $1 AND key = $2`,
+			if err := w.QueryRow(ctx, `SELECT request_hash, response FROM operations WHERE caller = $1 AND key = $2`,
 				by.Actor.ID, by.OperationKey).Scan(&before, &response); err != nil {
 				return err
 			}
@@ -108,7 +143,6 @@ func change[T any](ctx context.Context, c *Control, by Caller, name string, requ
 			}
 			return json.Unmarshal(response, &out)
 		}
-		w := &write{Tx: tx, actor: by.Actor, operation: uuid.NewString(), request: by.RequestID}
 		if out, err = fn(w); err != nil {
 			return err
 		}
@@ -119,7 +153,7 @@ func change[T any](ctx context.Context, c *Control, by Caller, name string, requ
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE operations SET response = $3 WHERE caller = $1 AND key = $2`, by.Actor.ID, by.OperationKey, response)
+		_, err = w.Exec(ctx, `UPDATE operations SET response = $3 WHERE caller = $1 AND key = $2`, by.Actor.ID, by.OperationKey, response)
 		return err
 	})
 	if errors.Is(err, errDryRun) {

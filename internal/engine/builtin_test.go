@@ -77,46 +77,47 @@ func use(ids ...string) model.Message {
 }
 func call(id string) model.ToolCall { return model.ToolCall{ID: id, Name: "x", Args: "{}"} }
 func result(id string) ToolResult {
-	return ToolResult{Task: "t", Result: model.ToolResult{CallID: id, Text: "ok"}}
+	return ToolResult{Conversation: "t", Result: model.ToolResult{CallID: id, Text: "ok"}}
 }
 func results(id string) model.Message {
 	return model.Message{Role: "tool", ToolResults: []model.ToolResult{{CallID: id}}}
 }
 
-var reminder = model.Message{Role: "user", Text: Reminder}
+const nudge = "Go on."
+
+var reminder = model.Message{Role: "user", Text: nudge}
 
 func TestHappyPath(t *testing.T) {
 	r := start(t)
-	r.in <- TaskAssigned{Task: "t"}
-	r.want(ModelCall{Task: "t"})
-	r.in <- ModelResult{Task: "t", Reply: use("1")}
-	r.want(ToolCall{Task: "t", Call: call("1")})
-	end := result("1")
-	end.TaskEnded = true
-	r.in <- end
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	r.in <- ModelResult{Conversation: "t", Reply: use("1")}
+	r.want(ToolCall{Conversation: "t", Call: call("1")})
+	r.in <- Closed{Conversation: "t"}
+	r.in <- result("1")
 	r.quiet()
 }
 
 func TestTwoTools(t *testing.T) {
 	r := start(t)
-	r.in <- TaskAssigned{Task: "t"}
-	r.want(ModelCall{Task: "t"})
-	r.in <- ModelResult{Task: "t", Reply: use("1", "2")}
-	r.want(ToolCall{Task: "t", Call: call("1")}, ToolCall{Task: "t", Call: call("2")})
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	r.in <- ModelResult{Conversation: "t", Reply: use("1", "2")}
+	r.want(ToolCall{Conversation: "t", Call: call("1")}, ToolCall{Conversation: "t", Call: call("2")})
 	r.in <- result("2")
 	r.quiet()
 	r.in <- result("1")
-	r.want(ModelCall{Task: "t"})
+	r.want(ModelCall{Conversation: "t"})
 }
 
 func TestRemindOnce(t *testing.T) {
 	r := start(t)
-	r.in <- TaskAssigned{Task: "t"}
-	r.want(ModelCall{Task: "t"})
-	r.in <- ModelResult{Task: "t", Reply: say("hm")}
-	r.want(ModelCall{Task: "t", Append: []model.Message{reminder}})
-	r.in <- ModelResult{Task: "t", Reply: say("hm")}
-	r.want(TaskUpdate{Task: "t", State: "Blocked", Reason: "NoProgress"})
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	r.in <- ModelResult{Conversation: "t", Reply: say("hm"), Reminder: nudge}
+	r.want(ModelCall{Conversation: "t", Append: []model.Message{reminder}})
+	r.in <- ModelResult{Conversation: "t", Reply: say("hm"), Reminder: nudge}
+	r.want(TaskUpdate{Conversation: "t", State: "Blocked", Reason: "NoProgress"})
 	r.quiet()
 }
 
@@ -125,15 +126,15 @@ func TestResume(t *testing.T) {
 		history []model.Message
 		want    FromEngine
 	}{
-		"unanswered call":        {[]model.Message{say("a"), use("1", "2"), results("1")}, ToolCall{Task: "t", Call: call("2")}},
-		"answered":               {[]model.Message{use("1"), results("1")}, ModelCall{Task: "t"}},
-		"stopped":                {[]model.Message{say("a")}, ModelCall{Task: "t", Append: []model.Message{reminder}}},
-		"stopped after reminder": {[]model.Message{say("a"), reminder, say("b")}, TaskUpdate{Task: "t", State: "Blocked", Reason: "NoProgress"}},
-		"progress since":         {[]model.Message{say("a"), reminder, use("1"), results("1"), say("b")}, ModelCall{Task: "t", Append: []model.Message{reminder}}},
+		"unanswered call":        {[]model.Message{say("a"), use("1", "2"), results("1")}, ToolCall{Conversation: "t", Call: call("2")}},
+		"answered":               {[]model.Message{use("1"), results("1")}, ModelCall{Conversation: "t"}},
+		"stopped":                {[]model.Message{say("a")}, ModelCall{Conversation: "t", Append: []model.Message{reminder}}},
+		"stopped after reminder": {[]model.Message{say("a"), reminder, say("b")}, TaskUpdate{Conversation: "t", State: "Blocked", Reason: "NoProgress"}},
+		"progress since":         {[]model.Message{say("a"), reminder, use("1"), results("1"), say("b")}, ModelCall{Conversation: "t", Append: []model.Message{reminder}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := start(t)
-			r.in <- TaskAssigned{Task: "t", History: tt.history}
+			r.in <- Opened{Conversation: "t", History: tt.history, Reminder: nudge}
 			r.want(tt.want)
 			r.quiet()
 		})
@@ -142,26 +143,105 @@ func TestResume(t *testing.T) {
 
 func TestCancel(t *testing.T) {
 	r := start(t)
-	r.in <- TaskAssigned{Task: "t"}
-	r.want(ModelCall{Task: "t"})
-	r.in <- TaskCancelled{Task: "t"}
-	r.in <- ModelResult{Task: "t", Reply: use("1")}
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	r.in <- Closed{Conversation: "t"}
+	r.in <- ModelResult{Conversation: "t", Reply: use("1")}
 	r.quiet()
 }
 
 func TestModelError(t *testing.T) {
 	r := start(t)
-	r.in <- TaskAssigned{Task: "t"}
-	r.want(ModelCall{Task: "t"})
-	r.in <- ModelResult{Task: "t", Err: &Error{Code: "ModelError"}}
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	r.in <- ModelResult{Conversation: "t", Err: &Error{Code: "ModelError"}}
 	r.quiet()
 }
 
 func TestTwoTasks(t *testing.T) {
 	r := start(t)
-	r.in <- TaskAssigned{Task: "t"}
-	r.in <- TaskAssigned{Task: "u", History: []model.Message{use("9")}}
-	r.want(ModelCall{Task: "t"}, ToolCall{Task: "u", Call: call("9")})
-	r.in <- ModelResult{Task: "t", Reply: use("1")}
-	r.want(ToolCall{Task: "t", Call: call("1")})
+	r.in <- Opened{Conversation: "t"}
+	r.in <- Opened{Conversation: "u", History: []model.Message{use("9")}}
+	r.want(ModelCall{Conversation: "t"}, ToolCall{Conversation: "u", Call: call("9")})
+	r.in <- ModelResult{Conversation: "t", Reply: use("1")}
+	r.want(ToolCall{Conversation: "t", Call: call("1")})
+}
+
+func deliver(id string) Deliver {
+	return Deliver{Conversation: "t", ID: id, Message: model.Message{Role: "user", Text: "message " + id}}
+}
+
+func readCall(ids ...string) ModelCall {
+	c := ModelCall{Conversation: "t"}
+	for _, id := range ids {
+		c.Append, c.Read = append(c.Append, deliver(id).Message), append(c.Read, id)
+	}
+	return c
+}
+
+func TestRestAllowed(t *testing.T) {
+	r := start(t)
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	r.in <- ModelResult{Conversation: "t", Reply: say("waiting for the others")}
+	r.quiet()
+	r.in <- deliver("a")
+	r.want(readCall("a"))
+}
+
+func TestDeliverWakes(t *testing.T) {
+	r := start(t)
+	r.in <- Opened{Conversation: "t", Resting: true, History: []model.Message{use("1")}, Reminder: nudge}
+	r.quiet()
+	r.in <- deliver("a")
+	r.want(readCall("a"))
+}
+
+func TestDeliverDuringCall(t *testing.T) {
+	r := start(t)
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	r.in <- deliver("a")
+	r.in <- deliver("b")
+	r.quiet()
+	r.in <- ModelResult{Conversation: "t", Reply: say("done"), Reminder: nudge}
+	r.want(readCall("a", "b")) // the messages come first; there is no reminder
+}
+
+func TestDeliverDuringTools(t *testing.T) {
+	r := start(t)
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	r.in <- ModelResult{Conversation: "t", Reply: use("1", "2")}
+	r.want(ToolCall{Conversation: "t", Call: call("1")}, ToolCall{Conversation: "t", Call: call("2")})
+	r.in <- deliver("a")
+	r.in <- result("1")
+	r.quiet()
+	r.in <- result("2")
+	r.want(readCall("a"))
+}
+
+func TestRestAfterTool(t *testing.T) {
+	r := start(t)
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	r.in <- ModelResult{Conversation: "t", Reply: use("1")}
+	r.want(ToolCall{Conversation: "t", Call: call("1")})
+	rest := result("1")
+	rest.Rest = true
+	r.in <- rest
+	r.quiet()
+	r.in <- deliver("a")
+	r.want(readCall("a"))
+}
+
+func TestFailedCallKeepsMessages(t *testing.T) {
+	r := start(t)
+	r.in <- Opened{Conversation: "t", Resting: true}
+	r.in <- deliver("a")
+	r.want(readCall("a"))
+	r.in <- ModelResult{Conversation: "t", Err: &Error{Code: "BudgetExceeded"}}
+	r.quiet()
+	r.in <- deliver("b")
+	r.want(readCall("a", "b"))
 }

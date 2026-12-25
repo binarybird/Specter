@@ -5,6 +5,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -18,21 +19,23 @@ import (
 
 // Control is all that a host may ask of the control plane.
 type Control interface {
-	Assignments(ctx context.Context) ([]control.Assignment, error)
+	Changed() <-chan struct{}
+	Wanted(ctx context.Context) ([]control.Wanted, error)
 	Agent(ctx context.Context, agentUID string) (control.AgentStatus, error)
 	StartAgent(ctx context.Context, agentUID string) (control.Assignment, error)
 	SetAgentState(ctx context.Context, ref control.AgentRef, state, reason string, over ...control.Limit) error
 	RecoverReservations(ctx context.Context, agentUID string) error
 	ExpireTasks(ctx context.Context, now time.Time) error
 
-	Conversation(ctx context.Context, taskUID string) ([]model.Message, error)
-	Reserve(ctx context.Context, ref control.AgentRef, taskUID string, estimate spec.Budget) (control.Reservation, error)
-	CommitReply(ctx context.Context, ref control.AgentRef, reservation string, appended []model.Message, reply model.Message, u *model.Usage, active time.Duration) error
+	Work(ctx context.Context, ref control.AgentRef) (control.Work, error)
+	Turns(ctx context.Context, conversation string) ([]model.Message, error)
+	Reserve(ctx context.Context, ref control.AgentRef, conversation string, estimate spec.Budget) (control.Reservation, error)
+	CommitReply(ctx context.Context, ref control.AgentRef, reservation string, appended []model.Message, read []string, reply model.Message, u *model.Usage, active time.Duration) (reminder string, err error)
 	CommitFailure(ctx context.Context, ref control.AgentRef, reservation string, lost bool, active time.Duration) error
-	CommitResult(ctx context.Context, ref control.AgentRef, taskUID string, m model.Message) error
-	FinishTask(ctx context.Context, ref control.AgentRef, taskUID string, r control.Result, record ...model.Message) error
-	BlockTask(ctx context.Context, ref control.AgentRef, taskUID, reason string, record ...model.Message) error
-	DenyTool(ctx context.Context, ref control.AgentRef, taskUID string, call model.ToolCall, code string) error
+	CommitResult(ctx context.Context, ref control.AgentRef, conversation string, m model.Message) error
+	FinishTask(ctx context.Context, ref control.AgentRef, conversation string, r control.Result, record ...model.Message) error
+	BlockTask(ctx context.Context, ref control.AgentRef, conversation, reason string, over *control.Limit, record ...model.Message) error
+	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error
 }
 
 type Options struct {
@@ -94,6 +97,7 @@ func (h *Host) Run(ctx context.Context) error {
 	tick := time.NewTicker(h.Interval)
 	defer tick.Stop()
 	for ctx.Err() == nil {
+		changed := h.Control.Changed() // before looking, so that nothing is missed
 		if err := h.Sync(ctx); err != nil && ctx.Err() == nil {
 			h.Log.Error("cannot reach the control plane; will retry", "error", err)
 		}
@@ -101,6 +105,7 @@ func (h *Host) Run(ctx context.Context) error {
 		case <-ctx.Done():
 		case <-tick.C:
 		case <-h.wake:
+		case <-changed:
 		}
 	}
 	h.mu.Lock()
@@ -121,12 +126,13 @@ func (h *Host) Sync(ctx context.Context) error {
 	if err := h.Control.ExpireTasks(ctx, time.Now()); err != nil && control.Code(err) != "AuditUnavailable" {
 		return err
 	}
-	assigned, err := h.Control.Assignments(ctx)
+	all, err := h.Control.Wanted(ctx)
 	if err != nil {
 		return err
 	}
 	wanted := map[string]bool{}
-	for _, a := range assigned {
+	var failed error // one agent's trouble does not hold up the others
+	for _, a := range all {
 		wanted[a.AgentUID] = true
 		h.mu.Lock()
 		e := h.agents[a.AgentUID]
@@ -139,19 +145,22 @@ func (h *Host) Sync(ctx context.Context) error {
 		switch {
 		case failing != nil:
 			if err := h.Control.SetAgentState(ctx, *failing, "Failed", "CrashLimit"); err != nil && control.Code(err) != "StaleEpoch" {
-				return err
+				failed = errors.Join(failed, fmt.Errorf("%s: %w", a.Address, err))
+				continue
 			}
 			h.mu.Lock()
 			e.failing, e.crashes, e.notBefore = nil, nil, time.Time{}
 			h.mu.Unlock()
+		case live != nil && a.State == "Pending" && a.Epoch == live.ref.Epoch:
+			live.post(stop{}) // paused and resumed before the host noticed: start it afresh
 		case live != nil:
-			// Paused and resumed before the host noticed: start it afresh.
-			if a.State == "Pending" && a.Epoch == live.ref.Epoch {
-				live.post(stop{})
+			if a.Mark != live.mark {
+				live.mark = a.Mark
+				live.post(look{})
 			}
 		case wait <= 0:
-			if err := h.start(ctx, a.AgentUID, e); err != nil {
-				return err
+			if err := h.start(ctx, a, e); err != nil {
+				failed = errors.Join(failed, fmt.Errorf("%s: %w", a.Address, err))
 			}
 		}
 	}
@@ -171,18 +180,19 @@ func (h *Host) Sync(ctx context.Context) error {
 	for _, a := range unwanted {
 		s, err := h.Control.Agent(ctx, a.ref.UID)
 		if err != nil && control.Code(err) != "NotFound" {
-			return err
+			failed = errors.Join(failed, err)
+			continue
 		}
 		if err != nil || s.State == "Stopped" {
 			a.cancel() // its run has ended, so nobody needs the step in hand
 		}
 		a.post(stop{})
 	}
-	return nil
+	return failed
 }
 
-func (h *Host) start(ctx context.Context, uid string, e *entry) error {
-	a, err := h.Control.StartAgent(ctx, uid)
+func (h *Host) start(ctx context.Context, w control.Wanted, e *entry) error {
+	a, err := h.Control.StartAgent(ctx, w.AgentUID)
 	if code := control.Code(err); code == "NotRunnable" || code == "NotFound" {
 		return nil
 	}
@@ -190,14 +200,11 @@ func (h *Host) start(ctx context.Context, uid string, e *entry) error {
 		return err
 	}
 	// From here, no earlier start of this agent can change anything.
-	if err := h.Control.RecoverReservations(ctx, uid); err != nil {
+	if err := h.Control.RecoverReservations(ctx, w.AgentUID); err != nil {
 		return err
 	}
-	history, err := h.Control.Conversation(ctx, a.Task.UID)
-	if err != nil {
-		return err
-	}
-	ag := newAgent(h, a, history)
+	ag := newAgent(h, a)
+	ag.mark = w.Mark // it looks for work once it is running, which is later than this
 	ref, err := h.System.Start(a.Address, ag, func(reason error) { h.exited(ag, e, reason) })
 	if err != nil {
 		return err

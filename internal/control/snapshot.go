@@ -93,3 +93,22 @@ func pin[T any](p pinned, kind, name string) (T, error) {
 	}
 	return *v, nil
 }
+
+// team is the one team that a run is pinned to.
+func (p pinned) team() spec.Team {
+	for _, v := range p {
+		if t, ok := v.(*spec.Team); ok {
+			return *t
+		}
+	}
+	return spec.Team{}
+}
+
+func (p pinned) role(member string) (spec.Role, error) {
+	for _, m := range p.team().Members {
+		if m.Name == member {
+			return pin[spec.Role](p, "Role", m.RoleRef)
+		}
+	}
+	return spec.Role{}, fmt.Errorf("the snapshot has no member %s", member)
+}

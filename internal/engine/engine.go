@@ -25,16 +25,18 @@ type FromEngine interface{ fromEngine() }
 
 type (
 	Hello struct{ Protocol int }
-	// ModelCall adds messages to a task's conversation and asks for the next reply.
+	// ModelCall adds messages to a conversation and asks for the next reply.
+	// Read names the delivered messages that are among those added.
 	ModelCall struct {
-		Task   string
-		Append []model.Message
+		Conversation string
+		Append       []model.Message
+		Read         []string
 	}
 	ToolCall struct {
-		Task string
-		Call model.ToolCall
+		Conversation string
+		Call         model.ToolCall
 	}
-	TaskUpdate struct{ Task, State, Reason string }
+	TaskUpdate struct{ Conversation, State, Reason string }
 )
 
 func (Hello) fromEngine()      {}
@@ -49,30 +51,41 @@ type (
 		Address string
 		Epoch   int64
 	}
-	// TaskAssigned starts a task, or continues one from its stored conversation.
-	TaskAssigned struct {
-		Task    string
-		History []model.Message
+	// Opened starts a conversation, or continues one from what is stored.
+	Opened struct {
+		Conversation, Kind string // Kind is task, review or general
+		History            []model.Message
+		Resting            bool // there is nothing to do until something is delivered
+		// Reminder is what to tell a model that stops now. If empty, it may.
+		Reminder string
+	}
+	// Deliver hands over a message from outside the conversation. It is
+	// delivered again after a restart, until a ModelCall has read it.
+	Deliver struct {
+		Conversation, ID string
+		Message          model.Message
 	}
 	ModelResult struct {
-		Task  string
-		Reply model.Message
-		Err   *Error
+		Conversation string
+		Reply        model.Message
+		Reminder     string // as in Opened
+		Err          *Error
 	}
 	ToolResult struct {
-		Task      string
-		Result    model.ToolResult
-		TaskEnded bool
+		Conversation string
+		Result       model.ToolResult
+		Rest         bool // wait for a delivery before the next model call
 	}
-	TaskCancelled struct{ Task string }
-	Stop          struct{}
+	Closed struct{ Conversation string }
+	Stop   struct{}
 )
 
-func (Welcome) toEngine()       {}
-func (TaskAssigned) toEngine()  {}
-func (ModelResult) toEngine()   {}
-func (ToolResult) toEngine()    {}
-func (TaskCancelled) toEngine() {}
-func (Stop) toEngine()          {}
+func (Welcome) toEngine()     {}
+func (Opened) toEngine()      {}
+func (Deliver) toEngine()     {}
+func (ModelResult) toEngine() {}
+func (ToolResult) toEngine()  {}
+func (Closed) toEngine()      {}
+func (Stop) toEngine()        {}
 
 type Error struct{ Code, Message string }

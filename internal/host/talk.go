@@ -1,0 +1,186 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/engine"
+	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/spec"
+)
+
+// talk is one conversation of a running agent. The actor changes it, and the
+// one operation in progress reads it.
+type talk struct {
+	control.Conversation
+	a       *agent
+	ctx     context.Context
+	cancel  context.CancelFunc
+	opening string
+	allowed []builtinTool // what it may call; fixed, like the opening
+
+	history []model.Message
+	caching bool // the provider reported cached input last time
+	calling bool
+	acting  bool
+	next    *engine.ModelCall
+	tools   []model.ToolCall
+	pending *model.ToolCall // waits for something outside the conversation
+	missed  bool            // something changed while the call was looking for it
+}
+
+func newTalk(a *agent, c control.Conversation, history []model.Message) *talk {
+	ctx, cancel := context.WithCancel(a.ctx)
+	tools := toolsFor(a.Assignment, c.Kind)
+	return &talk{Conversation: c, a: a, ctx: ctx, cancel: cancel, history: history,
+		allowed: tools, opening: opening(a.Assignment, c.Kind, tools)}
+}
+
+func (t *talk) busy() bool { return t.calling || t.acting || t.next != nil || len(t.tools) > 0 }
+
+// callModel makes one step of the conversation: reserve, call, commit.
+func (t *talk) callModel(m engine.ModelCall) (any, error) {
+	a, c := t.a, t.a.h.Control
+	tools := toolList(t.allowed)
+	for start, n := time.Now(), 1; ; n++ {
+		r, err := c.Reserve(t.ctx, a.ref, t.UID, t.estimate(m.Append))
+		if err != nil {
+			return nil, err
+		}
+		if r.Over != nil {
+			a.h.Log.Warn("budget reached", "agent", a.Address, "limit", *r.Over)
+			if r.Over.Level == "run" {
+				return called{talk: t, pause: "BudgetExceeded", over: []control.Limit{*r.Over}}, nil
+			}
+			err := c.BlockTask(t.ctx, a.ref, t.UID, "BudgetExceeded", r.Over)
+			return called{talk: t, failed: true, pause: pauseReason(err)}, unlessPaused(err)
+		}
+		add := slices.Clone(m.Append)
+		for _, l := range r.Near {
+			if !t.warned(l) {
+				add = append(add, warning(l))
+			}
+		}
+		req := model.Request{Model: a.Role.Model.Name, Effort: a.Role.Model.Effort, System: t.opening, Tools: tools,
+			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, t.history, add)}
+		began := time.Now()
+		reply, usage, err := a.h.Provider.Call(t.ctx, req)
+		active := time.Since(began)
+		if err == nil {
+			reply.Role = "assistant"
+			reminder, err := c.CommitReply(t.ctx, a.ref, r.ID, add, m.Read, reply, usage, active)
+			return called{talk: t, added: add, read: m.Read, reply: reply, reminder: reminder, cached: usage != nil && usage.CachedTokens > 0}, err
+		}
+		if t.ctx.Err() != nil {
+			// Its answer is lost. If the agent goes on, nothing else would settle this.
+			if a.ctx.Err() == nil {
+				err = c.CommitFailure(a.ctx, a.ref, r.ID, true, active)
+			}
+			return nil, errors.Join(t.ctx.Err(), err)
+		}
+		if err := c.CommitFailure(t.ctx, a.ref, r.ID, errors.Is(err, context.DeadlineExceeded), active); err != nil {
+			return nil, err
+		}
+		var temporary *model.TemporaryError
+		if !errors.As(err, &temporary) || time.Since(start) > retryFor {
+			a.h.Log.Error("model call failed", "agent", a.Address, "error", err)
+			return called{talk: t, pause: "ModelError"}, nil
+		}
+		select {
+		case <-time.After(max(temporary.After, a.h.Backoff(n))):
+		case <-a.halt:
+			return called{talk: t, failed: true}, nil // the run is paused, or was for a moment
+		case <-t.ctx.Done():
+			return nil, t.ctx.Err()
+		}
+	}
+}
+
+// block records that the conversation cannot go on by itself.
+func (t *talk) block(reason string, over *control.Limit) (any, error) {
+	err := t.a.h.Control.BlockTask(t.ctx, t.a.ref, t.UID, reason, over)
+	return acted{talk: t, silent: true, pause: pauseReason(err)}, unlessPaused(err)
+}
+
+func (t *talk) warned(l control.Limit) bool {
+	for _, m := range t.history {
+		if m.Role == "user" && strings.HasPrefix(m.Text, warningPrefix(l)) {
+			return true
+		}
+	}
+	return false
+}
+
+// estimate guesses the next call's use, at 4 bytes a token. Input the provider
+// has cached is left out, because it does not count as tokens.
+func (t *talk) estimate(add []model.Message) spec.Budget {
+	size := func(m any) int64 { b, _ := json.Marshal(m); return int64(len(b)) / 4 }
+	last := len(t.history) - 1
+	for last >= 0 && t.history[last].Role != "assistant" {
+		last--
+	}
+	input := size(add)
+	if t.caching && last >= 0 {
+		input += size(t.history[last:])
+	} else {
+		input += size(t.opening) + size(toolList(t.allowed)) + size(firstMessage(t.Conversation)) + size(t.history)
+	}
+	var output int64
+	for i, seen := len(t.history)-1, 0; i >= 0 && seen < 3; i-- {
+		if t.history[i].Role == "assistant" {
+			output = max(output, size(t.history[i]))
+			seen++
+		}
+	}
+	if output == 0 {
+		output = 1024
+	}
+	return spec.Budget{Tokens: input + output, Turns: 1}
+}
+
+// callTool checks and runs one tool call, and stores its result.
+func (t *talk) callTool(call model.ToolCall) (any, error) {
+	c, ref := t.a.h.Control, t.a.ref
+	r := acted{talk: t, call: call, result: model.ToolResult{CallID: call.ID}}
+	i := slices.IndexFunc(t.allowed, func(b builtinTool) bool { return b.Name == call.Name })
+	if i < 0 {
+		r.denied = true
+		r.result.Error, r.result.Text = "ToolDenied", fmt.Sprintf("you have no tool named %q. Your tools: %s", call.Name, toolNames(t.allowed))
+		err := c.DenyTool(t.ctx, ref, t.UID, call, "ToolDenied", resultMessage(r.result))
+		r.pause = pauseReason(err)
+		return r, unlessPaused(err)
+	}
+	if problem := checkArgs(t.allowed[i], call.Args); problem != "" {
+		r.result.Error, r.result.Text = "ToolInvalidArguments", problem
+		return r, c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
+	}
+	out, err := t.allowed[i].Run(t.ctx, use{c, ref, t.Conversation, call, t.a.Assignment})
+	var e *control.Error
+	switch {
+	case err == nil:
+		r.result.Text, r.ended, r.rest, r.pending = out.Text, out.Ends, out.Rest, out.Pending
+		return r, nil
+	case pauseReason(err) != "":
+		r.pause = pauseReason(err)
+		return r, nil
+	case !errors.As(err, &e) || e.Code == "StaleEpoch" || e.Code == "ConversationEnded":
+		return nil, err
+	}
+	// Anything else is for the model to deal with.
+	r.result.Error, r.result.Text = e.Code, e.Message
+	if e.Code == "InvalidResult" {
+		r.result.Error = "ToolInvalidArguments"
+	}
+	r.denied = e.Code == "Denied"
+	return r, c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
+}
+
+func resultMessage(r model.ToolResult) model.Message {
+	return model.Message{Role: "tool", ToolResults: []model.ToolResult{r}}
+}

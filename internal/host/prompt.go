@@ -10,13 +10,13 @@ import (
 	"specter.dev/specter/internal/spec"
 )
 
-// Opening is the fixed start of every request an agent makes: identity and
+// opening is the fixed start of every request an agent makes: identity and
 // limits, then rule sets, then the role. It must not vary within a
 // conversation, or providers cannot reuse cached input.
-func Opening(a control.Assignment) string {
+func opening(a control.Assignment, kind string, tools []builtinTool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s, an agent run by Specter. Your role: %s\n", a.Address, a.Role.Description)
-	fmt.Fprintf(&b, "Your tools: %s. Any other tool is refused.\n", toolNames())
+	fmt.Fprintf(&b, "Your tools: %s. Any other tool is refused.\n", toolNames(tools))
 	if l := limits(a.Role.Budget); l != "" {
 		fmt.Fprintf(&b, "Your limit for this task: %s.\n", l)
 	}
@@ -44,7 +44,9 @@ func limits(b spec.Budget) string {
 	return strings.Join(parts, ", ")
 }
 
-// taskMessage is the first message of a task's conversation.
+// firstMessage says what a conversation is about. Like the opening, it must not vary.
+func firstMessage(c control.Conversation) model.Message { return taskMessage(*c.Task) }
+
 func taskMessage(t control.Task) model.Message {
 	text := "Your task:\n" + t.Input.Text
 	if t.Input.Data != nil {

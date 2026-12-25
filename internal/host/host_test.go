@@ -160,6 +160,21 @@ func (r *rig) count(action string) int {
 	return len(es)
 }
 
+// turns gives the conversation of the root task.
+func (r *rig) turns() []model.Message {
+	r.Helper()
+	var uid string
+	err := r.pool.QueryRow(ctx, `SELECT c.uid FROM conversations c JOIN tasks t ON t.uid = c.task_uid WHERE t.name = 'root' AND c.kind = 'task'`).Scan(&uid)
+	if err != nil {
+		r.Fatal(err)
+	}
+	ms, err := r.Turns(ctx, uid)
+	if err != nil {
+		r.Fatal(err)
+	}
+	return ms
+}
+
 func (r *rig) calls(n int) {
 	r.Helper()
 	r.until("calling the model", func(*control.RunStatus) bool { return len(r.model.requests()) >= n })
@@ -171,13 +186,13 @@ func TestRunSucceeds(t *testing.T) {
 	if s.Task.Result == nil || s.Task.Result.Text != "Done." || s.Used.Tokens != 110 || s.Used.Turns != 2 || s.Agents[0].Epoch != 1 {
 		t.Errorf("status %+v", s)
 	}
-	ms, err := r.Conversation(ctx, s.Task.UID)
+	ms := r.turns()
 	var roles []string
 	for _, m := range ms {
 		roles = append(roles, m.Role)
 	}
-	if want := []string{"assistant", "user", "assistant", "tool"}; err != nil || !reflect.DeepEqual(roles, want) {
-		t.Errorf("conversation %v, %v", roles, err)
+	if want := []string{"assistant", "user", "assistant", "tool"}; !reflect.DeepEqual(roles, want) {
+		t.Errorf("conversation %v", roles)
 	}
 }
 
@@ -207,8 +222,8 @@ func TestOpeningStable(t *testing.T) {
 
 func TestBadToolCalls(t *testing.T) {
 	r := start(t, `  - {toolCalls: [{name: fly, args: {to: moon}}, {name: task_complete, raw: "{"}, {name: task_complete, args: {txt: x}}]}`+"\n"+done, nil)
-	s := r.succeeds()
-	ms, _ := r.Conversation(ctx, s.Task.UID)
+	r.succeeds()
+	ms := r.turns()
 	var got []string
 	for _, m := range ms {
 		for _, tr := range m.ToolResults {
@@ -299,7 +314,7 @@ func TestPauseFinishesStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.until("reply saved", func(s *control.RunStatus) bool {
-		ms, _ := r.Conversation(ctx, s.Task.UID)
+		ms := r.turns()
 		return len(ms) == 1
 	})
 	time.Sleep(100 * time.Millisecond)
@@ -354,7 +369,9 @@ func TestBlocked(t *testing.T) {
 			if s.Task.Reason != reason || s.Agents[0].State != "Idle" {
 				t.Errorf("status %+v", s)
 			}
-			r.until("stopped", func(*control.RunStatus) bool { return r.host.running() == 0 })
+			if n := r.host.running(); n != 1 {
+				t.Errorf("%d agents running; one that is idle stays ready", n)
+			}
 		})
 	}
 }
@@ -388,11 +405,14 @@ func TestTooManyRefusals(t *testing.T) {
 	}
 }
 
-func TestRoleLimitIsNamed(t *testing.T) {
+func TestRoleLimitBlocksTask(t *testing.T) {
 	r := startWith(t, "  - {text: a}\n"+done, "{turns: 1}", func(*Options) {})
-	s := r.agentIs("Paused", "BudgetExceeded")
-	if l := s.Agents[0].Limit; l == nil || l.Level != "role" || l.Field != "turns" || l.Max != 1 {
-		t.Errorf("limit %+v", l)
+	s := r.until("Blocked", func(s *control.RunStatus) bool { return s.Task.Phase == "Blocked" })
+	if l := s.Task.Limit; s.Task.Reason != "BudgetExceeded" || l == nil || l.Level != "role" || l.Field != "turns" || l.Max != 1 {
+		t.Errorf("task %+v, limit %+v", s.Task, l)
+	}
+	if s.Agents[0].State != "Idle" {
+		t.Errorf("agent %+v", s.Agents[0])
 	}
 }
 
