@@ -83,7 +83,7 @@ var taskTools = []builtinTool{
 // only on what the run is pinned to, so it never changes.
 func toolsFor(a control.Assignment, kind string) []builtinTool {
 	var ts []builtinTool
-	for _, t := range slices.Concat(taskTools, messageTools) {
+	for _, t := range slices.Concat(taskTools, assignTools, messageTools) {
 		if t.Offered(a, kind) {
 			ts = append(ts, t)
 		}

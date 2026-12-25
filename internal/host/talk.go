@@ -201,7 +201,14 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 	if e.Code == "InvalidResult" {
 		r.result.Error = "ToolInvalidArguments"
 	}
-	return r, c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
+	if e.Code == "Denied" {
+		r.denied = true
+		err = c.DenyTool(t.ctx, ref, t.UID, call, e.Code, resultMessage(r.result))
+	} else {
+		err = c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
+	}
+	r.pause = pauseReason(err)
+	return r, unlessPaused(err)
 }
 
 func resultMessage(r model.ToolResult) model.Message {

@@ -146,7 +146,7 @@ func TestOpeningNamesContacts(t *testing.T) {
 			t.Errorf("the opening lacks %q:\n%s", want, lead[0].System)
 		}
 	}
-	if strings.Contains(lead[0].System, "checker") || lead[0].System != lead[1].System || strings.Contains(writer[0].System, "may message") {
+	if strings.Contains(lead[0].System, "- checker: Checks texts for mistakes. (") || lead[0].System != lead[1].System || strings.Contains(writer[0].System, "may message") {
 		t.Errorf("openings:\n%s\n\n%s\n\n%s", lead[0].System, lead[1].System, writer[0].System)
 	}
 	names := func(q model.Request) string {
@@ -156,7 +156,7 @@ func TestOpeningNamesContacts(t *testing.T) {
 		}
 		return strings.Join(all, " ")
 	}
-	if got := names(lead[0]); got != "task_complete task_block send ask await contacts set_timer" {
+	if got := names(lead[0]); got != "task_complete task_block task_create task_cancel task_status send ask await contacts set_timer" {
 		t.Errorf("tools of the lead: %s", got)
 	}
 	if got := names(writer[0]); got != "reply contacts set_timer" {

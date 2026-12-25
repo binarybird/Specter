@@ -70,8 +70,9 @@ type Assignment struct {
 	Endpoint spec.ModelEndpoint
 	Team     spec.Team
 	Run      Run
-	Contacts []Contact // whom it may message, without their agents
-	Askable  bool      // somebody may ask it
+	Roles    map[string]string // the description of each member
+	Contacts []Contact         // whom it may message, without their agents
+	Askable  bool              // somebody may ask it
 }
 
 // AgentRef identifies one start of an agent. Writes from an older start are refused.
@@ -85,7 +86,9 @@ const hostName = "local"
 // newTask is a task to store. An agent is chosen later.
 type newTask struct {
 	uid, name, member string
+	agent             string // empty for any agent of the member
 	parent            string // empty for a top-level task
+	creator           string // the conversation to tell about its outcome, if any
 	input             Input
 	schema            json.RawMessage
 	dependsOn         []string // UIDs
@@ -110,10 +113,10 @@ func (w *write) createTask(ctx context.Context, run Run, t newTask) error {
 		t.dependsOn = []string{}
 	}
 	if _, err := w.Exec(ctx, `INSERT INTO tasks (uid, run_uid, name, position, member, parent_uid, phase, input, result_schema,
-			depends_on, run_anyway, review, budget, deadline, created_at)
-		VALUES ($1, $2, $3, (SELECT count(*) FROM tasks WHERE run_uid = $2), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())`,
+			depends_on, run_anyway, review, budget, deadline, agent_uid, creator, created_at)
+		VALUES ($1, $2, $3, (SELECT count(*) FROM tasks WHERE run_uid = $2), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())`,
 		t.uid, run.UID, t.name, t.member, null(t.parent), phase, t.input, t.schema,
-		t.dependsOn, t.runAnyway, t.review, t.budget, t.deadline); err != nil {
+		t.dependsOn, t.runAnyway, t.review, t.budget, t.deadline, null(t.agent), null(t.creator)); err != nil {
 		return err
 	}
 	w.changed = true
@@ -225,7 +228,9 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 		return a, err
 	}
 	a.Contacts = contactList(&a.Team, a.Member, idx, nil, p.describe, "").Contacts
+	a.Roles = map[string]string{}
 	for _, m := range a.Team.Members {
+		a.Roles[m.Name] = p.describe(m.Name)
 		for _, k := range policy.Permitted(&a.Team, m.Name, []string{a.Member}) {
 			a.Askable = a.Askable || k.Kind == "ask" && (m.Name != a.Member || m.Count.Initial > 1)
 		}
@@ -364,6 +369,17 @@ func (c *Control) FinishTask(ctx context.Context, ref AgentRef, conversation str
 		if t.kind != "task" {
 			return refuse("InvalidRequest", "this conversation has no task to finish")
 		}
+		subtasks, err := getTasks(ctx, w, `t.parent_uid = $1 AND`+unfinished+`ORDER BY t.position`, t.task.UID)
+		if err != nil {
+			return err
+		}
+		if len(subtasks) > 0 {
+			var names []string
+			for _, s := range subtasks {
+				names = append(names, s.Name)
+			}
+			return refuse("SubtasksOpen", "these subtasks have not ended: %s. You will be told when they do. Stop until then, or cancel them", strings.Join(names, ", "))
+		}
 		if t.task.ResultSchema != nil {
 			if err := checkResult(t.task.ResultSchema, r.Data); err != nil {
 				return refuse("InvalidResult", "data does not match the task's schema: %v", err)
@@ -412,6 +428,7 @@ func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason stri
 		return err
 	}
 	for _, s := range subtasks {
+		s.creator = "" // which ends here too
 		if err := w.endTask(ctx, run, s, phase, reason, nil); err != nil {
 			return err
 		}
@@ -435,6 +452,9 @@ func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason stri
 		e.Reason = &audit.Reason{Code: reason}
 	}
 	if err := w.audit(ctx, e); err != nil {
+		return err
+	}
+	if err := w.tellCreator(ctx, run, t, phase, reason, r, nil); err != nil {
 		return err
 	}
 	if t.Name == spec.RootTask {
@@ -471,6 +491,9 @@ func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, rea
 		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
 		}
+		if t.kind == "task" && t.task.Phase == "Blocked" && t.task.Reason == reason {
+			return w.rest(ctx, conversation) // it is known already
+		}
 		if err := w.rest(ctx, conversation); err != nil {
 			return err
 		}
@@ -490,7 +513,10 @@ func (w *write) block(ctx context.Context, run Run, t Task, reason string, over 
 	if over != nil {
 		e.Details = map[string]any{"limit": over}
 	}
-	return w.audit(ctx, e)
+	if err := w.audit(ctx, e); err != nil {
+		return err
+	}
+	return w.tellCreator(ctx, run, t, "Blocked", reason, nil, over)
 }
 
 // DenyTool records a tool call that was refused before it ran, and its result.

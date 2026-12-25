@@ -26,11 +26,39 @@ func opening(a control.Assignment, kind string, tools []builtinTool) string {
 		b.WriteString("Finish by calling task_complete. ")
 	}
 	b.WriteString("Text outside a tool call is not delivered to anyone.\n")
+	if kind == "task" {
+		b.WriteString(powers(a))
+	}
 	b.WriteString(contacts(a))
 	for _, r := range a.RuleSets {
 		b.WriteString("\n" + strings.TrimSpace(r.Text) + "\n")
 	}
 	b.WriteString("\n" + strings.TrimSpace(a.Role.Prompt.Text) + "\n")
+	return b.String()
+}
+
+// powers says whom an agent may give tasks to, and whose it may cancel.
+func powers(a control.Assignment) string {
+	var b strings.Builder
+	if members := over(a, "assign"); members != nil {
+		b.WriteString("You may give tasks to:\n")
+		for _, m := range members {
+			fmt.Fprintf(&b, "- %s: %s", m, a.Roles[m])
+			var by []string
+			for _, r := range a.Team.Members {
+				if a.Team.HasPower(r.Name, m, "review") {
+					by = append(by, r.Name)
+				}
+			}
+			if by != nil {
+				fmt.Fprintf(&b, " Its results may be reviewed by %s.", strings.Join(by, " or "))
+			}
+			b.WriteString("\n")
+		}
+	}
+	if members := over(a, "cancel"); members != nil {
+		fmt.Fprintf(&b, "You may cancel subtasks given to: %s.\n", strings.Join(members, ", "))
+	}
 	return b.String()
 }
 

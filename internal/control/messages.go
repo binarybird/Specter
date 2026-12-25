@@ -72,10 +72,7 @@ type incoming struct {
 }
 
 func (m incoming) String() string {
-	text := m.body.Text
-	if m.body.Data != nil {
-		text = strings.TrimSpace(text + "\n\nData:\n" + string(m.body.Data))
-	}
+	text := m.body.String()
 	switch {
 	case m.kind == "notice":
 		return "Notice from Specter:\n" + text
@@ -333,7 +330,7 @@ type letter struct {
 }
 
 // deliver puts a message in a conversation, which also takes up its task again
-// if that was blocked.
+// if that was blocked. A limit is fixed, so a message does not help there.
 func (w *write) deliver(ctx context.Context, run Run, l letter) (number int64, err error) {
 	var deadline *time.Time
 	if l.keep > 0 {
@@ -349,7 +346,8 @@ func (w *write) deliver(ctx context.Context, run Run, l letter) (number int64, e
 		return 0, err
 	}
 	if _, err := w.Exec(ctx, `UPDATE tasks t SET phase = 'Running', reason = '' FROM conversations v
-		WHERE v.uid = $1 AND v.kind = 'task' AND t.uid = v.task_uid AND t.phase = 'Blocked' AND t.reason <> $2`, l.conversation, agentFailed); err != nil {
+		WHERE v.uid = $1 AND v.kind = 'task' AND t.uid = v.task_uid AND t.phase = 'Blocked' AND t.reason <> ALL($2)`,
+		l.conversation, []string{agentFailed, "BudgetExceeded"}); err != nil {
 		return 0, err
 	}
 	return number, w.wake(ctx, l.to)

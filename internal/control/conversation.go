@@ -143,6 +143,9 @@ func (c *Control) Work(ctx context.Context, ref AgentRef) (Work, error) {
 			if v.Reminder, err = reminder(ctx, tx, t); err != nil {
 				return err
 			}
+			if t.kind == "task" && t.task.Phase != "Running" {
+				continue // it reads nothing while it is blocked or under review
+			}
 			if err := unread(ctx, tx, v.UID, &out.Unread); err != nil {
 				return err
 			}
@@ -199,11 +202,18 @@ func reminder(ctx context.Context, q queryer, t talk) (string, error) {
 		var expects bool
 		err := q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM timers WHERE conversation_uid = $1)
 			OR EXISTS (SELECT FROM inbox WHERE from_conversation = $1 AND kind = 'ask' AND NOT answered)
-			OR EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted')`, t.uid).Scan(&expects)
+			OR EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted')
+			OR EXISTS (SELECT FROM tasks s WHERE s.parent_uid = $2 AND (s.phase IN ('Queued', 'Running', 'InReview') OR s.phase = 'Pending'
+				AND NOT EXISTS (SELECT FROM tasks t WHERE t.uid = ANY(s.depends_on) AND`+unfinished+`)))`, t.uid, t.task.UID).Scan(&expects)
 		if err != nil || expects {
 			return "", err
 		}
-		return Reminder, nil
+		var blocked string
+		err = q.QueryRow(ctx, `SELECT coalesce(string_agg(name, ', ' ORDER BY position), '') FROM tasks WHERE parent_uid = $1 AND phase = 'Blocked'`, t.task.UID).Scan(&blocked)
+		if err != nil || blocked == "" {
+			return Reminder, err
+		}
+		return Reminder + " Blocked subtasks: " + blocked + ". Nothing else is in progress, so they will not go on without you.", nil
 	case "general":
 		var owed []string
 		err := q.QueryRow(ctx, `SELECT coalesce(array_agg('m' || number ORDER BY number), '{}') FROM inbox
