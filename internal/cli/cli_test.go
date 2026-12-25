@@ -183,17 +183,12 @@ func TestApplyDuplicate(t *testing.T) {
 }
 
 func TestStuckSaysWhatToDo(t *testing.T) {
-	agent := control.AgentStatus{Address: "r1/writer-0", State: "Paused", Reason: "BudgetExceeded",
-		Limit: &control.Limit{Level: "role", Field: "turns", Used: 10, Max: 10}}
-	if got := stuck("r1", agent).Error(); !strings.Contains(got, "role's limit of 10 turns") || !strings.Contains(got, "run cancel r1") || strings.Contains(got, "resume") {
-		t.Error(got)
-	}
-	agent.Limit = &control.Limit{Level: "run", Field: "tokens", Max: 500}
-	if got := stuck("r1", agent).Error(); !strings.Contains(got, "run's limit of 500 tokens") || !strings.Contains(got, "run budget r1") {
+	agent := control.AgentStatus{Address: "r1/writer-0", State: "Paused", Reason: "BudgetExceeded", Limit: &control.Limit{Level: "run", Field: "tokens", Max: 500}}
+	if got := stuckAgent("r1", agent); !strings.Contains(got, "run's limit of 500 tokens") || !strings.Contains(got, "run budget r1") {
 		t.Error(got)
 	}
 	agent = control.AgentStatus{Address: "r1/writer-0", State: "Failed", Reason: "CrashLimit"}
-	if got := stuck("r1", agent).Error(); !strings.Contains(got, "CrashLimit") || !strings.Contains(got, "run resume r1") {
+	if got := stuckAgent("r1", agent); !strings.Contains(got, "CrashLimit") || !strings.Contains(got, "run resume r1") {
 		t.Error(got)
 	}
 }

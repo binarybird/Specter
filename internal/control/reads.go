@@ -3,13 +3,10 @@ package control
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
 )
 
 // record writes one entry that belongs to no other change.
@@ -40,28 +37,6 @@ func (c *Control) QueryAudit(ctx context.Context, by Caller, f audit.Filter) ([]
 	}
 	f.Before = e.Sequence
 	return audit.List(ctx, c.db, f)
-}
-
-// Transcript returns a run's conversation, after recording who read it.
-func (c *Control) Transcript(ctx context.Context, by Caller, k spec.Key) ([]model.Message, error) {
-	s, err := c.Get(ctx, k)
-	if err != nil {
-		return nil, err
-	}
-	e := s.Status.Run.entry("transcript.read", "succeeded")
-	if _, err := c.record(ctx, by, e); err != nil {
-		return nil, err
-	}
-	var conversation string
-	err = c.db.QueryRow(ctx, `SELECT v.uid FROM conversations v JOIN tasks t ON t.uid = v.task_uid
-		WHERE v.run_uid = $1 AND v.kind = 'task' ORDER BY t.position LIMIT 1`, s.UID).Scan(&conversation)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return c.Turns(ctx, conversation)
 }
 
 // RecordAccess notes a token's creation or a failed sign-in.

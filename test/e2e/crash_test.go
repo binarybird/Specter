@@ -200,7 +200,7 @@ func TestKillWhileWaiting(t *testing.T) {
 	if s := d.until(run, `"phase":"Succeeded"`); !strings.Contains(s, "Survived.") {
 		t.Error(s)
 	}
-	transcript := d.request("GET", run+"/transcript", "")
+	transcript := d.request("GET", run+"/agents/lead-0/transcript", "")
 	if n := strings.Count(transcript, "Blue is the answer to m1"); n != 1 || strings.Contains(transcript, "m2") {
 		t.Errorf("the answer appears %d times: %s", n, transcript)
 	}

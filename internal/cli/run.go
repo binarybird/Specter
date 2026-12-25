@@ -2,14 +2,13 @@ package cli
 
 import (
 	"crypto/rand"
-	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"strings"
 	"time"
 
 	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -55,7 +54,18 @@ func runName(team string) string {
 
 func (c *cli) runStart(args []string) error {
 	var follow bool
-	rest, err := c.parse(args, "a team and a request in quotes", 2, 2, func(f *flag.FlagSet) { f.BoolVar(&follow, "follow", false, "") })
+	params := map[string]string{}
+	rest, err := c.parse(args, "a team and a request in quotes", 2, 2, func(f *flag.FlagSet) {
+		f.BoolVar(&follow, "follow", false, "")
+		f.Func("param", "", func(s string) error {
+			k, v, ok := strings.Cut(s, "=")
+			if _, twice := params[k]; !ok || k == "" || twice {
+				return fmt.Errorf("give each parameter once, as NAME=VALUE, not %q", s)
+			}
+			params[k] = v
+			return nil
+		})
+	})
 	if err != nil {
 		return err
 	}
@@ -66,9 +76,13 @@ func (c *cli) runStart(args []string) error {
 	if strings.TrimSpace(rest[1]) == "" {
 		return usageError("the request is empty")
 	}
+	body := map[string]any{"teamRef": team, "task": map[string]any{"input": map[string]any{"text": rest[1]}}}
+	if len(params) > 0 {
+		body["parameters"] = params
+	}
 	run := &spec.Object{APIVersion: spec.APIVersion, Kind: "TeamRun",
 		Metadata: spec.Meta{Name: runName(team), Project: c.project},
-		Spec:     map[string]any{"teamRef": team, "task": map[string]any{"input": map[string]any{"text": rest[1]}}}}
+		Spec:     body}
 	if _, err := c.send([]*spec.Object{run}, false, 0); err != nil {
 		return err
 	}
@@ -139,14 +153,9 @@ func (c *cli) runShow(args []string) error {
 	}
 	s := o.Status
 	fmt.Fprintf(c.out, "%s  %s\n", s.Name, withReason(s.Phase, s.Reason))
-	var rows [][]string
-	for _, t := range s.Tasks {
-		rows = append(rows, []string{t.Name, withReason(t.Phase, t.Reason)})
-	}
-	for _, a := range s.Agents {
-		rows = append(rows, []string{a.Address, withReason(a.State, a.Reason)})
-	}
-	c.table(rows)
+	c.table(taskRows(s.Tasks))
+	fmt.Fprintln(c.out)
+	c.table(agentRows(s.Agents))
 	c.printResult(s)
 	return nil
 }
@@ -157,45 +166,144 @@ func (c *cli) printResult(s *control.RunStatus) {
 		return
 	}
 	fmt.Fprintf(c.out, "\n%s\n", strings.TrimSpace(r.Text))
-	if len(r.Data) > 0 {
-		var v any
-		if json.Unmarshal(r.Data, &v) == nil {
-			b, _ := json.MarshalIndent(v, "", "  ")
-			fmt.Fprintf(c.out, "\n%s\n", b)
-		}
-	}
+	c.printData(r.Data)
 }
 
-// stuck says why an agent will not go on by itself, and what to do.
-func stuck(run string, a control.AgentStatus) error {
+// stuckAgent says why an agent will not go on by itself, and what to do.
+func stuckAgent(run string, a control.AgentStatus) string {
 	switch {
-	case a.Limit != nil && a.Limit.Level == "role":
-		return fmt.Errorf("%s has reached its role's limit of %s, which is fixed for this run. "+
-			"Cancel it with `specter run cancel %s`, raise the limit in the role, and start another", a.Address, a.Limit, run)
 	case a.Limit != nil:
-		return fmt.Errorf("%s has reached the run's limit of %s. Raise it with `specter run budget %s`", a.Address, a.Limit, run)
+		return fmt.Sprintf("%s has reached the run's limit of %s. Raise it with `specter run budget %s`", a.Address, a.Limit, run)
+	case a.Reason == "PausedByOperator":
+		return fmt.Sprintf("%s is paused. Continue it with `specter agent resume %s`", a.Address, a.Address)
 	}
-	return fmt.Errorf("%s will not go on by itself (%s). After dealing with the cause, use `specter run resume %s`",
+	return fmt.Sprintf("%s will not go on by itself (%s). After dealing with the cause, use `specter run resume %s`",
 		a.Address, withReason(a.State, a.Reason), run)
+}
+
+func limitText(l control.Limit) string {
+	switch {
+	case l.Level != "task":
+		return fmt.Sprintf("the %s's limit of %s", l.Level, l)
+	case l.Task != "":
+		return fmt.Sprintf("the limit of task %s, %s", l.Task, l)
+	}
+	return fmt.Sprintf("its own limit of %s", l)
+}
+
+func stuckTask(run string, t control.Task) string {
+	if t.Limit != nil {
+		cancel := "specter task cancel " + run + "/" + t.Name
+		if t.Name == spec.RootTask {
+			cancel = "specter run cancel " + run
+		}
+		return fmt.Sprintf("task %s has reached %s, which is fixed for this run. Cancel it with `%s`, raise the limit, and start another run", t.Name, limitText(*t.Limit), cancel)
+	}
+	return fmt.Sprintf("task %s is blocked: %s. Help it with `specter task resume %s/%s \"what it needs\"`", t.Name, t.Reason, run, t.Name)
+}
+
+// cannotGoOn explains why nothing in a run will move without help. It returns
+// nil if something still may.
+func cannotGoOn(s *control.RunStatus) error {
+	halted := func(a control.AgentStatus) bool { return a.State == "Paused" || a.State == "Failed" }
+	occupied := map[string]bool{} // agents with a blocked task
+	for _, t := range s.Tasks {
+		if t.Phase == "Blocked" {
+			occupied[t.Agent] = true
+		}
+	}
+	// anyone reports whether some agent of a member can work.
+	anyone := func(member string, free bool) bool {
+		for _, a := range s.Agents {
+			if strings.HasPrefix(a.Address, s.Name+"/"+member+"-") && !strings.Contains(a.Address[len(s.Name+member)+2:], "-") && !halted(a) && !(free && occupied[a.Address]) {
+				return true
+			}
+		}
+		return false
+	}
+	halt := map[string]bool{}
+	for _, a := range s.Agents {
+		if a.State == "Active" || a.State == "Pending" {
+			return nil
+		}
+		halt[a.Address] = halted(a)
+	}
+	blockedPart := map[string]bool{} // tasks with a blocked subtask
+	for _, t := range s.Tasks {
+		switch {
+		case t.Phase == "Running" && !halt[t.Agent],
+			t.Phase == "Queued" && t.Agent == "" && anyone(t.Member, true),
+			t.Phase == "Queued" && t.Agent != "" && !halt[t.Agent] && !occupied[t.Agent],
+			t.Phase == "InReview" && (t.Review == nil || anyone(t.Review.By, false)):
+			return nil
+		}
+		if t.Phase == "Blocked" {
+			blockedPart[t.Parent] = true
+		}
+	}
+	var why []string
+	for _, a := range s.Agents {
+		if halted(a) {
+			why = append(why, stuckAgent(s.Name, a))
+		}
+	}
+	for _, t := range s.Tasks {
+		if t.Phase == "Blocked" && t.Reason != "AgentFailed" && !blockedPart[t.Name] { // what blocks the parent is named already
+			why = append(why, stuckTask(s.Name, t))
+		}
+	}
+	if why == nil {
+		return fmt.Errorf("nothing in %s can go on. See `specter run show %s`", s.Name, s.Name)
+	}
+	return errors.New(strings.Join(why, "\n"))
+}
+
+// progress remembers what was last printed about each part of a run.
+type progress map[string]string
+
+// changes returns a line for each part that is not as it was. Agents are
+// mentioned only when they stop, and when they go on after that.
+func (p progress) changes(s *control.RunStatus) (lines []string) {
+	show := func(key, line string) {
+		if p[key] != line {
+			p[key] = line
+			lines = append(lines, line)
+		}
+	}
+	flat := func(s string) string { return strings.Join(strings.Fields(clean(s)), " ") }
+	state := withReason(s.Phase, s.Reason)
+	if s.Paused {
+		state += " (paused)"
+	}
+	show("run", s.Name+"  "+flat(state))
+	for _, t := range s.Tasks {
+		show("task "+t.Name, fmt.Sprintf("  %s  %s  %s", t.Name, flat(withReason(t.Phase, t.Reason)), assignee(t)))
+	}
+	for _, a := range s.Agents {
+		key := "agent " + a.Address
+		switch {
+		case a.State == "Paused" || a.State == "Failed":
+			show(key, fmt.Sprintf("  %s  %s", a.Address, flat(withReason(a.State, a.Reason))))
+		case p[key] != "":
+			lines = append(lines, fmt.Sprintf("  %s  %s", a.Address, a.State))
+			delete(p, key)
+		}
+	}
+	return lines
 }
 
 // follow prints each change until the run ends, or cannot go on by itself.
 func (c *cli) follow(run string) error {
-	var last string
+	p := progress{}
+	stuck := 0
 	for {
 		o, err := c.getRun(run)
 		if err != nil {
 			return err
 		}
 		s := o.Status
-		var line strings.Builder
-		fmt.Fprintf(&line, "%s  %s", s.Name, withReason(s.Phase, s.Reason))
-		for _, a := range s.Agents {
-			fmt.Fprintf(&line, "  %s %s", a.Address, withReason(a.State, a.Reason))
-		}
-		if now := strings.Join(strings.Fields(line.String()), " "); now != last {
-			fmt.Fprintln(c.out, now)
-			last = now
+		for _, line := range p.changes(s) {
+			fmt.Fprintln(c.out, line)
 		}
 		switch {
 		case s.Phase == "Succeeded":
@@ -206,15 +314,10 @@ func (c *cli) follow(run string) error {
 		case s.Paused:
 			return fmt.Errorf("%s is paused. Continue it with `specter run resume %s`", s.Name, s.Name)
 		}
-		for _, t := range s.Tasks {
-			if t.Phase == "Blocked" && t.Reason != "AgentFailed" { // the agent says more
-				return fmt.Errorf("task %s is blocked: %s", t.Name, t.Reason)
-			}
-		}
-		for _, a := range s.Agents {
-			if a.State == "Paused" || a.State == "Failed" {
-				return stuck(s.Name, a)
-			}
+		if err := cannotGoOn(s); err == nil {
+			stuck = 0
+		} else if stuck++; stuck > 3 { // the controller may be about to move it
+			return err
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -276,46 +379,5 @@ func (c *cli) usage(args []string) error {
 		row("cached tokens", used.CachedTokens, limit.CachedTokens),
 		row("turns", used.Turns, limit.Turns),
 		{"active time", time.Duration(used.ActiveTime).Round(time.Millisecond).String(), most}})
-	return nil
-}
-
-func (c *cli) agent(args []string) error {
-	if len(args) == 0 || args[0] != "transcript" {
-		return usageError("the agent command is: transcript AGENT")
-	}
-	rest, err := c.parse(args[1:], "an agent, such as my-run/writer-0", 1, 1, nil)
-	if err != nil {
-		return err
-	}
-	run, _, ok := strings.Cut(rest[0], "/")
-	if !ok {
-		return usageError("give the agent as RUN/MEMBER-N, such as my-run/writer-0")
-	}
-	o, err := c.getRun(run)
-	if err != nil {
-		return err
-	}
-	found := false
-	for _, a := range o.Status.Agents {
-		found = found || a.Address == rest[0]
-	}
-	if !found {
-		return fmt.Errorf("there is no agent %s", rest[0])
-	}
-	var all items[model.Message]
-	if err := c.call("GET", "teamruns/"+run+"/transcript", nil, &all); err != nil {
-		return err
-	}
-	for _, m := range all.Items {
-		if m.Text != "" {
-			fmt.Fprintf(c.out, "[%s]\n%s\n\n", m.Role, m.Text)
-		}
-		for _, t := range m.ToolCalls {
-			fmt.Fprintf(c.out, "[%s calls %s]\n%s\n\n", m.Role, t.Name, t.Args)
-		}
-		for _, r := range m.ToolResults {
-			fmt.Fprintf(c.out, "[%s]\n%s\n\n", withReason("tool result", r.Error), r.Text)
-		}
-	}
 	return nil
 }

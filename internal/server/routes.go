@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +47,13 @@ var routes = []route{
 	{"POST " + project + "/teamruns/{name}/resume", []string{"object.applied", "run.resumed"}, action((*control.Control).ResumeRun)},
 	{"POST " + project + "/teamruns/{name}/cancel", []string{"run.cancelled", "task.finished", "run.finished"}, action((*control.Control).CancelRun)},
 	{"POST " + project + "/teamruns/{name}/budget", []string{"object.applied", "run.budgetChanged"}, setBudget},
-	{"GET " + project + "/teamruns/{name}/transcript", []string{"transcript.read"}, transcript},
+	{"GET " + project + "/teamruns/{name}/can-send", nil, canSend},
+	{"GET " + project + "/teamruns/{name}/agents/{agent}/transcript", []string{"transcript.read"}, transcript},
+	{"GET " + project + "/teamruns/{name}/agents/{agent}/contacts", nil, contacts},
+	{"POST " + project + "/teamruns/{name}/agents/{agent}/pause", []string{"agent.paused"}, onPart("agent", (*control.Control).PauseAgent)},
+	{"POST " + project + "/teamruns/{name}/agents/{agent}/resume", []string{"agent.resumed"}, onPart("agent", (*control.Control).ResumeAgent)},
+	{"POST " + project + "/teamruns/{name}/tasks/{task}/cancel", []string{"task.finished", "run.finished"}, onPart("task", (*control.Control).CancelTaskAs)},
+	{"POST " + project + "/teamruns/{name}/tasks/{task}/resume", []string{"task.resumed"}, resumeTask},
 	{"GET " + project + "/audit", []string{"audit.queried"}, auditList},
 	{"GET " + project + "/audit/{id}", []string{"audit.queried"}, auditGet},
 }
@@ -205,13 +212,62 @@ func setBudget(ctx context.Context, c *call) (any, error) {
 	return struct{}{}, c.control.SetRunBudget(ctx, c.by, k, b)
 }
 
+// onPart changes one agent or task of a run.
+func onPart(part string, do func(*control.Control, context.Context, control.Caller, spec.Key, string) error) func(context.Context, *call) (any, error) {
+	return func(ctx context.Context, c *call) (any, error) {
+		k, err := c.key()
+		if err != nil {
+			return nil, err
+		}
+		return struct{}{}, do(c.control, ctx, c.by, k, c.PathValue(part))
+	}
+}
+
+func resumeTask(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Text string `json:"text"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	return struct{}{}, c.control.ResumeTask(ctx, c.by, k, c.PathValue("task"), in.Text)
+}
+
 func transcript(ctx context.Context, c *call) (any, error) {
 	k, err := c.key()
 	if err != nil {
 		return nil, err
 	}
-	ms, err := c.control.Transcript(ctx, c.by, k)
-	return listOf(ms), err
+	all, err := c.control.Transcripts(ctx, c.by, k, c.PathValue("agent"))
+	return listOf(all), err
+}
+
+func contacts(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	return c.control.ContactsOf(ctx, k, c.PathValue("agent"), c.URL.Query().Get("query"))
+}
+
+func canSend(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	q := c.URL.Query()
+	kind, typ := q.Get("kind"), q.Get("type")
+	if typ == "" {
+		typ = spec.TextType
+	}
+	if !slices.Contains(spec.MessageKinds, kind) {
+		return nil, invalid("the kind of a message is " + strings.Join(spec.MessageKinds, " or "))
+	}
+	return c.control.CanSend(ctx, k, q.Get("from"), q.Get("to"), kind, typ)
 }
 
 func auditFilter(q url.Values) (audit.Filter, error) {

@@ -24,12 +24,19 @@ specter lint -f PATH                                 check files without a serve
 specter get KIND [NAME] [-o yaml]                    show objects
 specter delete KIND NAME
 
-specter run TEAM "request" [--follow]                start a run
+specter run TEAM "request" [--param K=V] [--follow]  start a run
 specter run list
 specter run show RUN [--follow]
 specter run pause | resume | cancel RUN
 specter run budget RUN [--tokens N] [--cached-tokens N] [--turns N] [--active-time 1h]
-specter agent transcript AGENT                       an agent's conversation; AGENT is RUN/MEMBER-N
+specter task list RUN
+specter task show | cancel RUN/TASK
+specter task resume RUN/TASK "text"                  give a blocked task what it needs
+specter agent list RUN
+specter agent pause | resume AGENT                   AGENT is RUN/MEMBER-N
+specter agent transcript AGENT [--task NAME]         an agent's conversations
+specter contacts AGENT [WORD]                        whom an agent may message
+specter can-send AGENT TO KIND [TYPE]                whether it may send a message, and by which rule
 specter usage RUN                                    what a run has used
 specter audit list [--run RUN] [--task ID] [--action A] [--actor A] [--outcome O] [--since TIME] [--until TIME]
 specter audit show ID
@@ -97,6 +104,12 @@ func (c *cli) run(args []string) error {
 		return c.runs(args[1:])
 	case "agent":
 		return c.agent(args[1:])
+	case "task":
+		return c.task(args[1:])
+	case "contacts":
+		return c.contacts(args[1:])
+	case "can-send":
+		return c.canSend(args[1:])
 	case "usage":
 		return c.usage(args[1:])
 	case "audit":
@@ -177,12 +190,13 @@ func name(s string) (string, error) {
 	return s, nil
 }
 
-// table prints rows in columns. Values cannot add rows or columns.
+// table prints rows in columns. Values cannot add rows or columns, but may be indented.
 func (c *cli) table(rows [][]string) {
 	w := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	for _, row := range rows {
 		for i, v := range row {
-			row[i] = strings.Join(strings.Fields(clean(v)), " ")
+			indent := v[:len(v)-len(strings.TrimLeft(v, " "))]
+			row[i] = indent + strings.Join(strings.Fields(clean(v)), " ")
 		}
 		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}

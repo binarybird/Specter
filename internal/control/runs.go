@@ -251,13 +251,14 @@ func (c *Control) PauseRun(ctx context.Context, by Caller, k spec.Key) error {
 	})
 }
 
-// ResumeRun also restarts agents that paused or failed by themselves.
+// ResumeRun also restarts agents that paused or failed by themselves. Those
+// that an operator paused stay so.
 func (c *Control) ResumeRun(ctx context.Context, by Caller, k spec.Key) error {
 	return c.onRun(ctx, by, k, "resume", nil, func(w *write, s Stored, run Run) error {
 		if err := w.editRun(ctx, s, func(r *spec.TeamRun) { r.Paused = false }); err != nil {
 			return err
 		}
-		tag, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE run_uid = $1 AND state IN ('Paused', 'Failed')`, run.UID)
+		tag, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE run_uid = $1 AND state IN ('Paused', 'Failed') AND reason <> $2`, run.UID, byOperator)
 		if err != nil {
 			return err
 		}
@@ -268,7 +269,7 @@ func (c *Control) ResumeRun(ctx context.Context, by Caller, k spec.Key) error {
 		if tag.RowsAffected() == 0 {
 			t, err := getTask(ctx, w, `t.run_uid = $1 AND t.phase = 'Blocked' ORDER BY t.position`, run.UID)
 			if err == nil {
-				return refuse("InvalidRequest", "task %s is blocked: %s. Cancel this run, and start another with what was missing.", t.Name, t.Reason)
+				return refuse("InvalidRequest", "task %s is blocked: %s. Use `specter task resume %s/%s` with what it needs", t.Name, t.Reason, run.Name, t.Name)
 			}
 			if Code(err) == "NotFound" {
 				err = nil
