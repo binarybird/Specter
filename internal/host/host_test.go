@@ -13,6 +13,7 @@ import (
 	"specter.dev/specter/internal/actor"
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/controller"
 	"specter.dev/specter/internal/db/dbtest"
 	"specter.dev/specter/internal/engine"
 	"specter.dev/specter/internal/model"
@@ -69,6 +70,20 @@ func start(t *testing.T, script string, newEngine func() engine.Engine) *rig {
 // startWith also takes the role's budget, and changes to the host's options.
 func startWith(t *testing.T, script, roleBudget string, edit func(*Options)) *rig {
 	t.Helper()
+	b, err := os.ReadFile("../spec/testdata/one-agent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs := string(b)
+	if roleBudget != "" {
+		defs = strings.Replace(defs, "budget: {turns: 10}", "budget: "+roleBudget, 1)
+	}
+	return startDefs(t, script, defs+"---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: solo, task: {input: {text: Say hello}}, budget: {tokens: 1000000}}\n", edit)
+}
+
+// startDefs applies any definitions, with a host and a controller.
+func startDefs(t *testing.T, script, defs string, edit func(*Options)) *rig {
+	t.Helper()
 	t.Parallel() // each test has its own database and actor system
 	p, err := model.LoadScript(strings.NewReader("replies:\n" + script))
 	if err != nil {
@@ -84,25 +99,30 @@ func startWith(t *testing.T, script, roleBudget string, edit func(*Options)) *ri
 		Backoff: func(int) time.Duration { return 5 * time.Millisecond }, Interval: 20 * time.Millisecond}
 	edit(&o)
 	r.host = New(o)
-	b, err := os.ReadFile("../spec/testdata/one-agent.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defs := string(b)
-	if roleBudget != "" {
-		defs = strings.Replace(defs, "budget: {turns: 10}", "budget: "+roleBudget, 1)
-	}
-	r.apply(defs + "---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: solo, task: {input: {text: Say hello}}, budget: {tokens: 1000000}}\n")
+	r.apply(defs)
 	c, cancel := context.WithCancel(ctx)
-	ended := make(chan error, 1)
+	ended := make(chan error, 2)
 	go func() { ended <- r.host.Run(c) }()
+	go func() { ended <- controller.New(r.Control, o.Log).Run(c) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-ended; err != nil {
 			t.Error(err)
 		}
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
 	})
 	return r
+}
+
+func root(s *control.RunStatus) control.Task {
+	for _, t := range s.Tasks {
+		if t.Name == "root" {
+			return t
+		}
+	}
+	return control.Task{}
 }
 
 func (r *rig) apply(text string) {
@@ -183,7 +203,7 @@ func (r *rig) calls(n int) {
 func TestRunSucceeds(t *testing.T) {
 	r := start(t, "  - {text: Thinking., usage: {tokens: 100}}\n"+done, nil)
 	s := r.succeeds()
-	if s.Task.Result == nil || s.Task.Result.Text != "Done." || s.Used.Tokens != 110 || s.Used.Turns != 2 || s.Agents[0].Epoch != 1 {
+	if root(s).Result == nil || root(s).Result.Text != "Done." || s.Used.Tokens != 110 || s.Used.Turns != 2 || s.Agents[0].Epoch != 1 {
 		t.Errorf("status %+v", s)
 	}
 	ms := r.turns()
@@ -365,8 +385,8 @@ func TestBlocked(t *testing.T) {
 	} {
 		t.Run(reason, func(t *testing.T) {
 			r := start(t, script, nil)
-			s := r.until("Blocked", func(s *control.RunStatus) bool { return s.Task.Phase == "Blocked" })
-			if s.Task.Reason != reason || s.Agents[0].State != "Idle" {
+			s := r.until("Blocked", func(s *control.RunStatus) bool { return root(s).Phase == "Blocked" })
+			if root(s).Reason != reason || s.Agents[0].State != "Idle" {
 				t.Errorf("status %+v", s)
 			}
 			if n := r.host.running(); n != 1 {
@@ -407,9 +427,9 @@ func TestTooManyRefusals(t *testing.T) {
 
 func TestRoleLimitBlocksTask(t *testing.T) {
 	r := startWith(t, "  - {text: a}\n"+done, "{turns: 1}", func(*Options) {})
-	s := r.until("Blocked", func(s *control.RunStatus) bool { return s.Task.Phase == "Blocked" })
-	if l := s.Task.Limit; s.Task.Reason != "BudgetExceeded" || l == nil || l.Level != "role" || l.Field != "turns" || l.Max != 1 {
-		t.Errorf("task %+v, limit %+v", s.Task, l)
+	s := r.until("Blocked", func(s *control.RunStatus) bool { return root(s).Phase == "Blocked" })
+	if l := root(s).Limit; root(s).Reason != "BudgetExceeded" || l == nil || l.Level != "role" || l.Field != "turns" || l.Max != 1 {
+		t.Errorf("task %+v, limit %+v", root(s), l)
 	}
 	if s.Agents[0].State != "Idle" {
 		t.Errorf("agent %+v", s.Agents[0])

@@ -36,11 +36,21 @@ type Task struct {
 	Deadline     time.Time       `json:"deadline"`
 
 	runUID, agentUID, parentUID, creator string
+	runAnyway                            bool // even if a dependency failed
 }
 
 type Input struct {
-	Text string          `json:"text,omitempty"`
-	Data json.RawMessage `json:"data,omitempty"`
+	Text    string          `json:"text,omitempty"`
+	Data    json.RawMessage `json:"data,omitempty"`
+	Results []Outcome       `json:"results,omitempty"` // of the tasks it depends on, once they have ended
+}
+
+// Outcome is how a task ended.
+type Outcome struct {
+	Name   string  `json:"name"`
+	Phase  string  `json:"phase"`
+	Reason string  `json:"reason,omitempty"`
+	Result *Result `json:"result,omitempty"`
 }
 
 type Result struct {
@@ -69,25 +79,44 @@ type AgentRef struct {
 
 const hostName = "local"
 
-// newTask is a task to store. Its agent is chosen later.
+// newTask is a task to store. An agent is chosen later.
 type newTask struct {
-	name, member string
-	input        Input
-	schema       json.RawMessage
-	deadline     time.Time
+	uid, name, member string
+	parent            string // empty for a top-level task
+	input             Input
+	schema            json.RawMessage
+	dependsOn         []string // UIDs
+	runAnyway         bool
+	review            *spec.Review
+	budget            spec.Budget
+	deadline          time.Time
 }
 
-func (w *write) createTask(ctx context.Context, run Run, t newTask) (string, error) {
-	uid := uuid.NewString()
-	if _, err := w.Exec(ctx, `INSERT INTO tasks (uid, run_uid, name, position, member, phase, input, result_schema, deadline, created_at)
-		VALUES ($1, $2, $3, (SELECT count(*) FROM tasks WHERE run_uid = $2), $4, 'Queued', $5, $6, $7, now())`,
-		uid, run.UID, t.name, t.member, t.input, t.schema, t.deadline); err != nil {
-		return "", err
+func null(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func (w *write) createTask(ctx context.Context, run Run, t newTask) error {
+	phase := "Queued"
+	if len(t.dependsOn) > 0 {
+		phase = "Pending"
+	} else {
+		t.dependsOn = []string{}
+	}
+	if _, err := w.Exec(ctx, `INSERT INTO tasks (uid, run_uid, name, position, member, parent_uid, phase, input, result_schema,
+			depends_on, run_anyway, review, budget, deadline, created_at)
+		VALUES ($1, $2, $3, (SELECT count(*) FROM tasks WHERE run_uid = $2), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())`,
+		t.uid, run.UID, t.name, t.member, null(t.parent), phase, t.input, t.schema,
+		t.dependsOn, t.runAnyway, t.review, t.budget, t.deadline); err != nil {
+		return err
 	}
 	w.changed = true
-	e := run.taskEntry("task.created", "succeeded", uid, t.name)
+	e := run.taskEntry("task.created", "succeeded", t.uid, t.name)
 	e.Details = map[string]any{"assignee": t.member}
-	return uid, w.audit(ctx, e)
+	return w.audit(ctx, e)
 }
 
 // place gives a queued task to an agent.
@@ -109,7 +138,7 @@ const selectTask = `SELECT t.uid, t.run_uid, coalesce(t.agent_uid::text, ''), co
 	t.name, t.member, coalesce(o.name || '/' || a.member || '-' || a.idx, ''), coalesce(p.name, ''), t.phase, t.reason,
 	CASE WHEN t.reason = 'BudgetExceeded' THEN t.limit_reached END, t.input,
 	ARRAY(SELECT d.name FROM tasks d WHERE d.uid = ANY(t.depends_on) ORDER BY d.position),
-	t.result_schema, t.result, t.review, t.round, t.budget, t.deadline
+	t.result_schema, t.result, t.review, t.round, t.budget, t.deadline, t.run_anyway
 	FROM tasks t LEFT JOIN agents a ON a.uid = t.agent_uid LEFT JOIN objects o ON o.uid = a.run_uid
 	LEFT JOIN tasks p ON p.uid = t.parent_uid WHERE `
 
@@ -120,7 +149,7 @@ func getTasks(ctx context.Context, q queryer, where string, args ...any) ([]Task
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (t Task, err error) {
 		err = row.Scan(&t.UID, &t.runUID, &t.agentUID, &t.parentUID, &t.creator, &t.Name, &t.Member, &t.Agent, &t.Parent, &t.Phase, &t.Reason,
-			&t.Limit, &t.Input, &t.DependsOn, &t.ResultSchema, &t.Result, &t.Review, &t.Round, &t.Budget, &t.Deadline)
+			&t.Limit, &t.Input, &t.DependsOn, &t.ResultSchema, &t.Result, &t.Review, &t.Round, &t.Budget, &t.Deadline, &t.runAnyway)
 		return t, err
 	})
 }
@@ -360,12 +389,23 @@ func outcomeOf(phase string) string {
 	return "failed" // the phase tells a failure from a cancellation
 }
 
-// endTask ends a task and its conversations. The run ends with its root task.
-// The caller holds the run's lock.
+// endTask ends a task and its conversations, unless it has ended already. If
+// it did not succeed, its unfinished subtasks end in the same way. The run
+// ends with its root task. The caller holds the run's lock.
 func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason string, r *Result) error {
-	w.changed = true
-	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = $2, reason = $3, result = $4 WHERE uid = $1`, t.UID, phase, reason, r); err != nil {
+	tag, err := w.Exec(ctx, `UPDATE tasks t SET phase = $2, reason = $3, result = $4 WHERE uid = $1 AND`+unfinished, t.UID, phase, reason, r)
+	if err != nil || tag.RowsAffected() == 0 {
 		return err
+	}
+	w.changed = true
+	subtasks, err := getTasks(ctx, w, `t.parent_uid = $1 AND`+unfinished+`ORDER BY t.position`, t.UID)
+	if err != nil {
+		return err
+	}
+	for _, s := range subtasks {
+		if err := w.endTask(ctx, run, s, phase, reason, nil); err != nil {
+			return err
+		}
 	}
 	rows, err := w.Query(ctx, `SELECT uid FROM conversations WHERE task_uid = $1 AND open`, t.UID)
 	if err != nil {
@@ -401,6 +441,9 @@ func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Re
 		return err
 	}
 	if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Stopped', reason = '' WHERE run_uid = $1`, run.UID); err != nil {
+		return err
+	}
+	if _, err := w.Exec(ctx, `UPDATE conversations SET open = false WHERE run_uid = $1 AND open`, run.UID); err != nil {
 		return err
 	}
 	w.actor = systemActor
@@ -439,29 +482,6 @@ func (w *write) block(ctx context.Context, run Run, t Task, reason string, over 
 		e.Details = map[string]any{"limit": over}
 	}
 	return w.audit(ctx, e)
-}
-
-// ExpireTasks fails tasks past their deadline.
-func (c *Control) ExpireTasks(ctx context.Context, now time.Time) error {
-	due, err := getTasks(ctx, c.db, `t.deadline <= $1 AND t.phase NOT IN ('Succeeded', 'Failed', 'Cancelled')`, now)
-	if err != nil {
-		return err
-	}
-	for _, t := range due {
-		w := &write{actor: systemActor, operation: uuid.NewString()}
-		err := c.transact(ctx, w, func() error {
-			run, err := w.lockRun(ctx, t.runUID)
-			if err != nil || ended(run.Phase) {
-				return err
-			}
-			return w.endTask(ctx, run, t, "Failed", "DeadlineExceeded", nil)
-		})
-		if err != nil && Code(err) != "NotFound" {
-			return wrap(err)
-		}
-	}
-	_, err = c.db.Exec(ctx, `DELETE FROM operations WHERE created_at < $1`, now.Add(-operationsKept))
-	return err
 }
 
 // DenyTool records a tool call that was refused before it ran, and its result.

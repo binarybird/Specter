@@ -25,7 +25,6 @@ type Control interface {
 	StartAgent(ctx context.Context, agentUID string) (control.Assignment, error)
 	SetAgentState(ctx context.Context, ref control.AgentRef, state, reason string, over ...control.Limit) error
 	RecoverReservations(ctx context.Context, agentUID string) error
-	ExpireTasks(ctx context.Context, now time.Time) error
 
 	Work(ctx context.Context, ref control.AgentRef) (control.Work, error)
 	Turns(ctx context.Context, conversation string) ([]model.Message, error)
@@ -123,9 +122,6 @@ func (h *Host) Run(ctx context.Context) error {
 // Sync starts and stops agents to match their assignments. Only one Sync may
 // run at a time.
 func (h *Host) Sync(ctx context.Context) error {
-	if err := h.Control.ExpireTasks(ctx, time.Now()); err != nil && control.Code(err) != "AuditUnavailable" {
-		return err
-	}
 	all, err := h.Control.Wanted(ctx)
 	if err != nil {
 		return err

@@ -32,7 +32,8 @@ type Run struct {
 type RunStatus struct {
 	Run
 	Agents []AgentStatus `json:"agents"`
-	Task   Task          `json:"task"`
+	Tasks  []Task        `json:"tasks"` // in order of creation
+	Result *Result       `json:"result,omitempty"`
 }
 
 type AgentStatus struct {
@@ -134,20 +135,18 @@ func (w *write) createRun(ctx context.Context, k spec.Key, uid string, r *spec.T
 	if err != nil {
 		return err
 	}
-	if len(team.Members) > 1 || team.Members[0].Count.Max > 1 || len(team.Plan) > 0 {
-		return refuse("NotYetSupported", "this version runs teams of one agent, without a plan")
+	for _, m := range team.Members {
+		for i := range m.Count.Initial {
+			if _, err := w.Exec(ctx, `INSERT INTO agents (uid, run_uid, member, idx, state) VALUES ($1, $2, $3, $4, 'Idle')`,
+				uuid.NewString(), uid, m.Name, i); err != nil {
+				return err
+			}
+		}
 	}
-	agent := uuid.NewString()
-	if _, err := w.Exec(ctx, `INSERT INTO agents (uid, run_uid, member, idx, state) VALUES ($1, $2, $3, 0, 'Idle')`,
-		agent, uid, team.Entrypoint); err != nil {
+	if err := w.planTasks(ctx, run, r, team); err != nil {
 		return err
 	}
-	task, err := w.createTask(ctx, run, newTask{name: spec.RootTask, member: team.Entrypoint, input: Input{r.Task.Input.Text, r.Task.Input.Data},
-		schema: r.Task.ResultSchema, deadline: time.Now().Add(time.Duration(r.Task.Deadline))})
-	if err != nil {
-		return err
-	}
-	return w.place(ctx, run, task, agent)
+	return w.advance(ctx, uid, time.Now())
 }
 
 func address(run, member string, idx int) string { return fmt.Sprintf("%s/%s-%d", run, member, idx) }
@@ -202,7 +201,10 @@ func (w *write) updateRun(ctx context.Context, k spec.Key, uid string, next *spe
 	if _, err := w.Exec(ctx, sql, uid); err != nil {
 		return err
 	}
-	return w.audit(ctx, run.entry(action, "succeeded"))
+	if err := w.audit(ctx, run.entry(action, "succeeded")); err != nil {
+		return err
+	}
+	return w.advance(ctx, uid, time.Now())
 }
 
 func sameJSON(a, b any) bool {
@@ -256,10 +258,13 @@ func (c *Control) ResumeRun(ctx context.Context, by Caller, k spec.Key) error {
 			return err
 		}
 		tag, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE run_uid = $1 AND state IN ('Paused', 'Failed')`, run.UID)
-		if err != nil || run.Paused {
-			return err // resuming a paused run is recorded already
+		if err != nil {
+			return err
 		}
 		w.changed = true
+		if err := w.advance(ctx, run.UID, time.Now()); err != nil || run.Paused {
+			return err // resuming a paused run is recorded already
+		}
 		if tag.RowsAffected() == 0 {
 			t, err := getTask(ctx, w, `t.run_uid = $1 AND t.phase = 'Blocked' ORDER BY t.position`, run.UID)
 			if err == nil {
@@ -297,11 +302,19 @@ func (c *Control) CancelRun(ctx context.Context, by Caller, k spec.Key) error {
 		if err := w.audit(ctx, run.entry("run.cancelled", "succeeded")); err != nil {
 			return err
 		}
-		root, err := getTask(ctx, w, `t.run_uid = $1 AND t.name = 'root'`, run.UID)
+		top, err := getTasks(ctx, w, `t.run_uid = $1 AND t.parent_uid IS NULL AND`+unfinished+`ORDER BY t.position`, run.UID)
 		if err != nil {
 			return err
 		}
-		return w.endTask(ctx, run, root, "Cancelled", "", nil)
+		for _, t := range top {
+			if err := w.endTask(ctx, run, t, "Cancelled", "", nil); err != nil {
+				return err
+			}
+		}
+		if len(top) == 1 && top[0].Name == spec.RootTask {
+			return nil // the run ended with it
+		}
+		return w.endRun(ctx, run, "Cancelled", "", nil)
 	})
 }
 
@@ -323,8 +336,10 @@ func (c *Control) runStatus(ctx context.Context, uid string) (*RunStatus, error)
 		if s.Agents, err = getAgents(ctx, tx, `a.run_uid = $1 ORDER BY a.member, a.idx`, uid); err != nil {
 			return err
 		}
-		s.Task, err = getTask(ctx, tx, `t.run_uid = $1 AND t.name = 'root'`, uid)
-		return err
+		if s.Tasks, err = getTasks(ctx, tx, `t.run_uid = $1 ORDER BY t.position`, uid); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT result FROM runs WHERE uid = $1`, uid).Scan(&s.Result)
 	})
 	return &s, err
 }

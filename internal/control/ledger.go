@@ -14,7 +14,8 @@ import (
 
 // Limit is the budget that a call would exceed.
 type Limit struct {
-	Level string `json:"level"` // run, role or task
+	Level string `json:"level"`          // run, role or task
+	Task  string `json:"task,omitempty"` // whose budget it is, if not the caller's own task
 	Field string `json:"field"`
 	Used  int64  `json:"used"` // activeTime is in milliseconds
 	Max   int64  `json:"max"`
@@ -32,7 +33,7 @@ func over(level string, limit, used, next spec.Budget) *Limit {
 	l, u, n := fields(limit), fields(used), fields(next)
 	for i := range l {
 		if l[i] > 0 && (u[i]+n[i] > l[i] || u[i] >= l[i]) {
-			return &Limit{level, fieldNames[i], u[i], l[i]}
+			return &Limit{Level: level, Field: fieldNames[i], Used: u[i], Max: l[i]}
 		}
 	}
 	return nil
@@ -44,7 +45,7 @@ func near(level string, limit, used spec.Budget) []Limit {
 	l, u := fields(limit), fields(used)
 	for i := range l {
 		if l[i] > 0 && u[i] >= l[i]-l[i]/5 {
-			all = append(all, Limit{level, fieldNames[i], u[i], l[i]})
+			all = append(all, Limit{Level: level, Field: fieldNames[i], Used: u[i], Max: l[i]})
 		}
 	}
 	return all
@@ -56,6 +57,99 @@ type Reservation struct {
 	ID   string
 	Over *Limit
 	Near []Limit
+}
+
+// node is a task in the tree that budgets are counted over.
+type node struct {
+	name, parent string
+	children     []*node
+	open         bool
+	limit, own   [4]int64
+}
+
+// total is what a task and its subtasks have used. An unfinished subtask
+// counts with its whole budget, which was taken from its parent's.
+func (n *node) total() [4]int64 {
+	sum := n.own
+	for _, c := range n.children {
+		t := c.total()
+		for i := range sum {
+			if c.open {
+				t[i] = max(t[i], c.limit[i])
+			}
+			sum[i] += t[i]
+		}
+	}
+	return sum
+}
+
+func budgetTree(ctx context.Context, q queryer, run string) (map[string]*node, error) {
+	rows, err := q.Query(ctx, `SELECT t.uid, t.name, coalesce(t.parent_uid::text, ''), t.phase, t.budget,
+			coalesce(sum(l.tokens), 0)::bigint, coalesce(sum(l.cached_tokens), 0)::bigint, coalesce(sum(l.turns), 0)::bigint, coalesce(sum(l.active_ms), 0)::bigint
+		FROM tasks t LEFT JOIN ledger l ON l.task_uid = t.uid WHERE t.run_uid = $1 GROUP BY t.uid`, run)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tree := map[string]*node{}
+	for rows.Next() {
+		var n node
+		var uid, phase string
+		var b spec.Budget
+		if err := rows.Scan(&uid, &n.name, &n.parent, &phase, &b, &n.own[0], &n.own[1], &n.own[2], &n.own[3]); err != nil {
+			return nil, err
+		}
+		n.open, n.limit = !ended(phase), fields(b)
+		tree[uid] = &n
+	}
+	for _, n := range tree {
+		if p := tree[n.parent]; p != nil {
+			p.children = append(p.children, n)
+		}
+	}
+	return tree, rows.Err()
+}
+
+// taskBudget checks a call against the budgets of its task and of the tasks
+// that contain it. A call within what was set aside for a subtask costs the
+// outer ones nothing more.
+func taskBudget(ctx context.Context, q queryer, run Run, t Task, estimate spec.Budget, r *Reservation) error {
+	tree, err := budgetTree(ctx, q, run.UID)
+	if err != nil {
+		return err
+	}
+	own, next := tree[t.UID], fields(estimate)
+	for uid := t.UID; uid != ""; uid = tree[uid].parent {
+		n := tree[uid]
+		if n.limit == [4]int64{} {
+			continue
+		}
+		before := own.own
+		used := n.total()
+		for i := range next {
+			own.own[i] += next[i]
+		}
+		after := n.total()
+		for i := range next {
+			own.own[i]++ // to see whether any use at all would count
+		}
+		more := n.total()
+		own.own = before
+		for i := range next {
+			l := Limit{Level: "task", Field: fieldNames[i], Used: used[i], Max: n.limit[i]}
+			if n != own {
+				l.Task = n.name
+			}
+			if l.Max > 0 && more[i] > used[i] && (after[i] > l.Max || used[i] >= l.Max) {
+				r.Over = &l
+				return nil
+			}
+			if n == own && l.Max > 0 && used[i] >= l.Max-l.Max/5 {
+				r.Near = append(r.Near, l)
+			}
+		}
+	}
+	return nil
 }
 
 // Reserve sets aside a call's expected use, unless a budget has too little left.
@@ -76,6 +170,11 @@ func (c *Control) Reserve(ctx context.Context, ref AgentRef, conversation string
 				return nil
 			}
 			r.Near = near("role", a.Role.Budget, own)
+		}
+		if t.kind == "task" {
+			if err := taskBudget(ctx, w, run, t.task, estimate, &r); err != nil || r.Over != nil {
+				return err
+			}
 		}
 		if r.Over = over("run", run.Budget, run.Used, estimate); r.Over != nil {
 			return nil

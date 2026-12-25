@@ -147,7 +147,7 @@ func TestNearLimit(t *testing.T) {
 	for _, tt := range []struct {
 		tokens int64
 		near   []Limit
-	}{{799, nil}, {1, nil}, {1, []Limit{{"run", "tokens", 800, 1000}}}} {
+	}{{799, nil}, {1, nil}, {1, []Limit{{Level: "run", Field: "tokens", Used: 800, Max: 1000}}}} {
 		r, err := c.Reserve(ctx, ref, a.Conv, spec.Budget{Tokens: tt.tokens, Turns: 1})
 		if err != nil || !reflect.DeepEqual(r.Near, tt.near) {
 			t.Errorf("near %+v, %v", r.Near, err)

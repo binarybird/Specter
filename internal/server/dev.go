@@ -14,6 +14,7 @@ import (
 
 	"specter.dev/specter/internal/actor"
 	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/controller"
 	"specter.dev/specter/internal/db"
 	"specter.dev/specter/internal/host"
 	"specter.dev/specter/internal/model"
@@ -107,7 +108,10 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 	}
 	fmt.Fprintf(o.Log, "listening on %s\n", address)
 
+	moved := make(chan error, 1)
+	go func() { moved <- controller.New(c, log).Run(ctx) }()
 	err = agents.Run(ctx) // returns when ctx ends
+	err = errors.Join(err, <-moved)
 	stop, done := context.WithTimeout(context.Background(), 5*time.Second)
 	defer done()
 	api.Shutdown(stop)

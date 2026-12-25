@@ -52,10 +52,37 @@ func taskMessage(t control.Task) model.Message {
 	if t.Input.Data != nil {
 		text += "\n\nInput data:\n" + string(t.Input.Data)
 	}
+	if len(t.Input.Results) > 0 {
+		text += "\n\nThe tasks before this one:"
+		for _, r := range t.Input.Results {
+			text += "\n\n" + outcomeText(r)
+		}
+	}
+	if l := limits(t.Budget); l != "" {
+		text += "\n\nThe limit for this task and its subtasks: " + l + "."
+	}
 	if t.ResultSchema != nil {
 		text += "\n\nPass the result in the data argument of task_complete. It must match this JSON Schema:\n" + string(t.ResultSchema)
 	}
 	return model.Message{Role: "user", Text: text}
+}
+
+func outcomeText(o control.Outcome) string {
+	text := "## " + o.Name + "\n"
+	if o.Phase != "Succeeded" {
+		text += "It did not succeed: " + o.Phase
+		if o.Reason != "" {
+			text += ", " + o.Reason
+		}
+		return text + "."
+	}
+	if o.Result != nil {
+		text += o.Result.Text
+		if o.Result.Data != nil {
+			text += "\n\nData:\n" + string(o.Result.Data)
+		}
+	}
+	return text
 }
 
 func warningPrefix(l control.Limit) string {

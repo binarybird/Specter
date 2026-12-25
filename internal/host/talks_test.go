@@ -50,8 +50,8 @@ func TestTwoConversationsAtOnce(t *testing.T) {
 	if n := len(r.turns()); n != 0 {
 		t.Errorf("the first call had ended: %d turns", n)
 	}
-	if s := r.succeeds(); s.Task.Result.Text != "One." {
-		t.Errorf("result %+v", s.Task.Result)
+	if s := r.succeeds(); root(s).Result.Text != "One." {
+		t.Errorf("result %+v", root(s).Result)
 	}
 }
 

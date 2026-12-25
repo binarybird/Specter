@@ -139,7 +139,10 @@ func (c *cli) runShow(args []string) error {
 	}
 	s := o.Status
 	fmt.Fprintf(c.out, "%s  %s\n", s.Name, withReason(s.Phase, s.Reason))
-	rows := [][]string{{"task", withReason(s.Task.Phase, s.Task.Reason)}}
+	var rows [][]string
+	for _, t := range s.Tasks {
+		rows = append(rows, []string{t.Name, withReason(t.Phase, t.Reason)})
+	}
 	for _, a := range s.Agents {
 		rows = append(rows, []string{a.Address, withReason(a.State, a.Reason)})
 	}
@@ -149,7 +152,7 @@ func (c *cli) runShow(args []string) error {
 }
 
 func (c *cli) printResult(s *control.RunStatus) {
-	r := s.Task.Result
+	r := s.Result
 	if r == nil {
 		return
 	}
@@ -202,8 +205,11 @@ func (c *cli) follow(run string) error {
 			return fmt.Errorf("%s did not succeed: %s", s.Name, withReason(s.Phase, s.Reason))
 		case s.Paused:
 			return fmt.Errorf("%s is paused. Continue it with `specter run resume %s`", s.Name, s.Name)
-		case s.Task.Phase == "Blocked":
-			return fmt.Errorf("the task is blocked: %s", s.Task.Reason)
+		}
+		for _, t := range s.Tasks {
+			if t.Phase == "Blocked" && t.Reason != "AgentFailed" { // the agent says more
+				return fmt.Errorf("task %s is blocked: %s", t.Name, t.Reason)
+			}
 		}
 		for _, a := range s.Agents {
 			if a.State == "Paused" || a.State == "Failed" {

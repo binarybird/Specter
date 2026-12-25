@@ -17,6 +17,7 @@ ALTER TABLE tasks
   ADD COLUMN round         int NOT NULL DEFAULT 0,
   ADD COLUMN budget        jsonb NOT NULL DEFAULT '{}',
   ADD COLUMN limit_reached jsonb,
+  ALTER COLUMN input TYPE json USING input::json,       -- as for results, jsonb refuses some text that models write
   ALTER COLUMN agent_uid DROP NOT NULL;
 UPDATE tasks t SET member = a.member FROM agents a WHERE a.uid = t.agent_uid;
 ALTER TABLE tasks ALTER COLUMN name DROP DEFAULT, ALTER COLUMN member SET NOT NULL,

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -52,7 +53,12 @@ func (c *Control) Transcript(ctx context.Context, by Caller, k spec.Key) ([]mode
 		return nil, err
 	}
 	var conversation string
-	if err := c.db.QueryRow(ctx, `SELECT uid FROM conversations WHERE task_uid = $1 AND kind = 'task'`, s.Status.Task.UID).Scan(&conversation); err != nil {
+	err = c.db.QueryRow(ctx, `SELECT v.uid FROM conversations v JOIN tasks t ON t.uid = v.task_uid
+		WHERE v.run_uid = $1 AND v.kind = 'task' ORDER BY t.position LIMIT 1`, s.UID).Scan(&conversation)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	return c.Turns(ctx, conversation)

@@ -85,15 +85,24 @@ func status(t *testing.T, c *Control, name string) *RunStatus {
 	return s.Status
 }
 
+func root(s *RunStatus) Task {
+	for _, t := range s.Tasks {
+		if t.Name == "root" {
+			return t
+		}
+	}
+	return Task{}
+}
+
 func TestCreateRun(t *testing.T) {
 	c, pool := setup(t)
 	apply(t, c, "1", append(decode(t, runYAML("r1", "")), example(t)...)) // the run is listed before what it needs
 	s := status(t, c, "r1")
-	if s.Phase != "Running" || s.Task.Phase != "Running" || len(s.Agents) != 1 || s.Agents[0].Address != "r1/writer-0" ||
+	if s.Phase != "Running" || root(s).Phase != "Running" || len(s.Agents) != 1 || s.Agents[0].Address != "r1/writer-0" ||
 		s.Agents[0].State != "Pending" || s.Budget.Tokens != 10000 {
 		t.Errorf("status %+v", s)
 	}
-	if d := time.Until(s.Task.Deadline); d < 23*time.Hour || d > 24*time.Hour {
+	if d := time.Until(root(s).Deadline); d < 23*time.Hour || d > 24*time.Hour {
 		t.Errorf("deadline in %v", d)
 	}
 	a := actions(t, pool)
@@ -102,7 +111,7 @@ func TestCreateRun(t *testing.T) {
 	}
 	as := only(t, c)
 	if as.Address != "r1/writer-0" || as.Role.Description != "Writes short texts." || len(as.RuleSets) != 1 ||
-		as.Endpoint.Provider != "anthropic" || s.Task.Input.Text != "Say hello" {
+		as.Endpoint.Provider != "anthropic" || root(s).Input.Text != "Say hello" {
 		t.Errorf("assignment %+v", as)
 	}
 }
@@ -151,7 +160,7 @@ func TestFinishTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := status(t, c, "r1")
-	if s.Phase != "Succeeded" || s.Task.Phase != "Succeeded" || s.Task.Result.Text != "Done." || s.Agents[0].State != "Stopped" {
+	if s.Phase != "Succeeded" || root(s).Phase != "Succeeded" || root(s).Result.Text != "Done." || s.Agents[0].State != "Stopped" {
 		t.Errorf("status %+v", s)
 	}
 	es := entries(t, pool)
@@ -176,8 +185,8 @@ func TestResultSchema(t *testing.T) {
 	for _, r := range []Result{{Text: "x"}, {Data: json.RawMessage(`{"other": 1}`)}} {
 		wantCode(t, c.FinishTask(ctx, ref, a.Conv, r), "InvalidResult")
 	}
-	if s := status(t, c, "r1"); s.Task.Phase != "Running" {
-		t.Errorf("phase %s", s.Task.Phase)
+	if s := status(t, c, "r1"); root(s).Phase != "Running" {
+		t.Errorf("phase %s", root(s).Phase)
 	}
 	if err := c.FinishTask(ctx, ref, a.Conv, Result{Data: json.RawMessage(`{"title": "t"}`)}); err != nil {
 		t.Error(err)
@@ -201,17 +210,17 @@ func TestStaleEpoch(t *testing.T) {
 }
 
 func TestDeadline(t *testing.T) {
-	c, _, _, _ := started(t, "")
-	if err := c.ExpireTasks(ctx, time.Now().Add(23*time.Hour)); err != nil {
+	c, _, a, _ := started(t, "")
+	if err := c.Reconcile(ctx, a.Run.UID, time.Now().Add(23*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if s := status(t, c, "r1"); s.Phase != "Running" {
 		t.Errorf("expired early: %+v", s)
 	}
-	if err := c.ExpireTasks(ctx, time.Now().Add(25*time.Hour)); err != nil {
+	if err := c.Reconcile(ctx, a.Run.UID, time.Now().Add(25*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if s := status(t, c, "r1"); s.Phase != "Failed" || s.Reason != "DeadlineExceeded" || s.Task.Reason != "DeadlineExceeded" || s.Agents[0].State != "Stopped" {
+	if s := status(t, c, "r1"); s.Phase != "Failed" || s.Reason != "DeadlineExceeded" || root(s).Reason != "DeadlineExceeded" || s.Agents[0].State != "Stopped" {
 		t.Errorf("status %+v", s)
 	}
 }
@@ -236,7 +245,7 @@ func TestPauseCancel(t *testing.T) {
 	if err := c.CancelRun(ctx, by("c"), runKey("r1")); err != nil {
 		t.Fatal(err)
 	}
-	if s := status(t, c, "r1"); s.Phase != "Cancelled" || s.Task.Phase != "Cancelled" || s.Agents[0].State != "Stopped" {
+	if s := status(t, c, "r1"); s.Phase != "Cancelled" || root(s).Phase != "Cancelled" || s.Agents[0].State != "Stopped" {
 		t.Errorf("status %+v", s)
 	}
 	wantCode(t, c.ResumeRun(ctx, by("r2"), runKey("r1")), "InvalidRequest")
@@ -292,7 +301,7 @@ func TestBlockTask(t *testing.T) {
 	if err := c.BlockTask(ctx, ref, a.Conv, "No subject given", nil); err != nil {
 		t.Fatal(err)
 	}
-	if s := status(t, c, "r1"); s.Phase != "Running" || s.Task.Phase != "Blocked" || s.Task.Reason != "No subject given" || s.Agents[0].State != "Idle" {
+	if s := status(t, c, "r1"); s.Phase != "Running" || root(s).Phase != "Blocked" || root(s).Reason != "No subject given" || s.Agents[0].State != "Idle" {
 		t.Errorf("status %+v", s)
 	}
 	wantCode(t, c.ResumeRun(ctx, by("r"), runKey("r1")), "InvalidRequest")
@@ -317,7 +326,7 @@ func TestTaskKeepsItsLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := status(t, c, "r1")
-	if s.Task.Limit == nil || *s.Task.Limit != limit || s.Task.Phase != "Blocked" || s.Agents[0].State != "Idle" {
+	if root(s).Limit == nil || *root(s).Limit != limit || root(s).Phase != "Blocked" || s.Agents[0].State != "Idle" {
 		t.Errorf("status %+v", s)
 	}
 	if es := entries(t, pool); es[len(es)-1].Details["limit"] == nil {
@@ -336,10 +345,10 @@ func TestMigrateFromM1(t *testing.T) {
 	}
 	pool := dbtest.Upgraded(t, "0002_agent_limit.sql", string(sql))
 	c := New(pool)
-	if s := status(t, c, "r1"); s.Phase != "Succeeded" || s.Task.Name != "root" || s.Task.Result.Text != "Old result." || s.Used.Tokens != 100 {
+	if s := status(t, c, "r1"); s.Phase != "Succeeded" || root(s).Name != "root" || root(s).Result.Text != "Old result." || s.Used.Tokens != 100 {
 		t.Errorf("finished run %+v", s)
 	}
-	if s := status(t, c, "r2"); s.Phase != "Running" || s.Used.Tokens != 850 || s.Used.Turns != 3 || s.Task.Agent != "r2/writer-0" {
+	if s := status(t, c, "r2"); s.Phase != "Running" || s.Used.Tokens != 850 || s.Used.Turns != 3 || root(s).Agent != "r2/writer-0" {
 		t.Errorf("active run %+v", s)
 	}
 	a, err := c.StartAgent(ctx, only(t, c).AgentUID)

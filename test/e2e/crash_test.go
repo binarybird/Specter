@@ -147,13 +147,13 @@ func TestKillDuringModelCall(t *testing.T) {
 		Status struct {
 			Used   spec.Budget
 			Agents []struct{ Epoch int64 }
-			Task   struct{ Result struct{ Text string } }
+			Result struct{ Text string }
 		}
 	}
 	if err := json.Unmarshal([]byte(d.until(run, `"phase":"Succeeded"`)), &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Status.Task.Result.Text != "Survived." || s.Status.Agents[0].Epoch != 2 {
+	if s.Status.Result.Text != "Survived." || s.Status.Agents[0].Epoch != 2 {
 		t.Errorf("status %+v", s)
 	}
 	// Three replies, and the lost call as an estimate.
