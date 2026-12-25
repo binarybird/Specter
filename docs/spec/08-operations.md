@@ -50,11 +50,13 @@ specter run TEAM "request" [--param K=V] [--follow]  start a run and stream prog
 specter run list | show [--follow] | pause | resume | cancel
 specter run update RUN [--now] [--to-revision N]     move a run to other revisions
 specter run budget RUN --tokens N                    raise a limit
-specter task list | show | cancel
+specter task list RUN | show RUN/TASK | cancel RUN/TASK
+specter task resume RUN/TASK "text"                  give a blocked task what it needs
 specter agent list | pause | resume | stop
-specter agent transcript AGENT [--follow]
+specter agent transcript AGENT [--task NAME] [--follow]
+specter contacts AGENT [WORD]                        whom an agent may message now
 specter graph TEAM [--indirect]                      show hierarchy and every information path
-specter can-send FROM TO KIND TYPE                   explain which rule decides
+specter can-send FROM TO KIND [TYPE]                 explain which rule decides
 
 specter inbox                                        questions, approvals, escalations
 specter approve | reject ID
@@ -72,6 +74,8 @@ specter access list | grant | revoke
 specter token create | list | revoke
 specter keys list | rotate | revoke
 ```
+
+`--follow` ends with an error when nothing in the run can go on by itself. It names each task or agent that needs help, the reason, and the command to use. `specter agent pause` holds until `specter agent resume`; resuming the whole run does not lift it.
 
 A first run should look like this:
 

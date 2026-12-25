@@ -229,13 +229,23 @@ func (a *agent) look() {
 func (a *agent) looked(m looked) error {
 	a.looking = false
 	open := map[string]control.Conversation{}
+	unread := map[string][]engine.Deliver{} // by conversation, without what the engine has
+	for _, u := range m.work.Unread {
+		if !a.delivered[u.Conversation+" "+u.ID] {
+			unread[u.Conversation] = append(unread[u.Conversation], engine.Deliver{Conversation: u.Conversation, ID: u.ID, Message: model.Message{Role: "user", Text: u.Text}})
+		}
+	}
 	for _, c := range m.work.Conversations {
 		open[c.UID] = c
 		if turns, isNew := m.new[c.UID]; isNew && a.talks[c.UID] == nil && !a.over[c.UID] {
 			a.talks[c.UID] = newTalk(a, c, turns)
-			if err := a.tell(engine.Opened{Conversation: c.UID, Kind: c.Kind, History: slices.Clone(turns), Resting: c.Resting, Reminder: c.Reminder}); err != nil {
+			for _, u := range unread[c.UID] {
+				a.delivered[c.UID+" "+u.ID] = true
+			}
+			if err := a.tell(engine.Opened{Conversation: c.UID, Kind: c.Kind, History: slices.Clone(turns), Resting: c.Resting, Reminder: c.Reminder, Unread: unread[c.UID]}); err != nil {
 				return err
 			}
+			delete(unread, c.UID)
 		}
 	}
 	for uid, t := range a.talks {
@@ -251,13 +261,15 @@ func (a *agent) looked(m looked) error {
 			t.tools, t.pending = append([]model.ToolCall{*t.pending}, t.tools...), nil
 		}
 	}
-	for _, u := range m.work.Unread {
-		if a.talks[u.Conversation] == nil || a.delivered[u.Conversation+" "+u.ID] {
+	for _, c := range m.work.Conversations {
+		if a.talks[c.UID] == nil {
 			continue
 		}
-		a.delivered[u.Conversation+" "+u.ID] = true
-		if err := a.tell(engine.Deliver{Conversation: u.Conversation, ID: u.ID, Message: model.Message{Role: "user", Text: u.Text}}); err != nil {
-			return err
+		for _, u := range unread[c.UID] {
+			a.delivered[c.UID+" "+u.ID] = true
+			if err := a.tell(u); err != nil {
+				return err
+			}
 		}
 	}
 	if a.lookAgain {

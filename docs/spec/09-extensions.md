@@ -128,7 +128,7 @@ Every message after `Hello` and `Welcome` names its conversation.
 | `Hello` (token, protocol version) | `Welcome` (address, epoch, configuration, permitted contacts) |
 | `ModelCall` (messages to add, and which delivered ones they include) | `ModelResult` (the reply, and what to tell a model that stops there) |
 | `ToolCall`, including the messaging, task and workspace tools | `ToolResult` |
-| `TaskUpdate` | `Opened` (a task, a review or the general conversation, with its history), `Closed` |
+| `TaskUpdate` | `Opened` (a task, a review or the general conversation, with its history and unread messages), `Closed` |
 | - | `Deliver` (a message or notice, repeated after a restart until it is read) |
 | `Heartbeat`, `UsageReport` | `Pause`, `Resume`, `Stop` |
 

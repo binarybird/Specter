@@ -1,0 +1,58 @@
+# A team that works from a plan: three agents gather notes at the same time, a
+# checker reviews one of them, and a lead asks a question and sums up.
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: scripted}
+spec:
+  provider: anthropic # not called: specterd dev takes its replies from script.yaml
+  models:
+    - {name: scripted-model}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: gatherer}
+spec:
+  description: Gathers notes on one side of a subject.
+  prompt: {text: "Gather the notes you are asked for, then hand them in. Answer questions about them with reply."}
+  model: {endpointRef: scripted, name: scripted-model}
+  budget: {turns: 20}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: checker}
+spec:
+  description: Checks notes before they are used.
+  prompt: {text: "Approve notes only if every statement says where it comes from."}
+  model: {endpointRef: scripted, name: scripted-model}
+  budget: {turns: 10}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: lead}
+spec:
+  description: Turns the notes into one summary.
+  prompt: {text: "Read the notes. If something is unclear, ask a gatherer. Then hand in a short summary."}
+  model: {endpointRef: scripted, name: scripted-model}
+  budget: {turns: 20}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: notes}
+spec:
+  entrypoint: lead # it starts when the plan is done, and has its results
+  members:
+    - {name: lead, roleRef: lead}
+    - {name: gatherer, roleRef: gatherer, count: 3}
+    - {name: checker, roleRef: checker}
+  hierarchy:
+    - {supervisor: checker, over: [gatherer], powers: [review]}
+  communication: # anything not allowed here is denied
+    allow:
+      - {from: [lead], to: [gatherer], kinds: [ask], types: [text]}
+  parameters:
+    - {name: audience, description: Who will read the summary, default: everyone}
+  plan:
+    - {name: origins, assignee: gatherer, input: "Note where this comes from: {{run.input}}", review: {by: checker}}
+    - {name: uses, assignee: gatherer, input: "Note what this is used for by {{param.audience}}: {{run.input}}"}
+    - {name: limits, assignee: gatherer, input: "Note what this cannot do: {{run.input}}"}
+  runBudget: {tokens: 50000}

@@ -126,6 +126,7 @@ The root task comes from the `TeamRun`. Agents create the rest. Users may add ta
 | Field | Default | Meaning |
 |---|---|---|
 | `run` | required | The run it belongs to |
+| `name` | required | Unique in the run. `root` is the run's own task |
 | `assignee` | the entrypoint | `{member}` or `{agent}` |
 | `input` | required | `{text, data, files}`; `files` are workspace references |
 | `dependsOn[]` | `[]` | Tasks in the same run that must succeed first; their results are added to the input |
@@ -146,9 +147,12 @@ Any unfinished state ─▶ Failed | Cancelled
 ```
 
 - `InReview` and `Merging` are skipped when they do not apply. `Merging` is described in [Workspaces](06-workspaces.md#merging).
-- `Blocked` means waiting on a subtask, an approval or the operator.
+- `Blocked` means that the task cannot go on without help, an approval, or its failed agent. A task that only waits for its subtasks stays `Running`.
+- A message to the task's conversation resumes it, as does `specter task resume RUN/TASK "text"`. The exceptions are a limit that is fixed for the run, where only cancelling helps, and a failed agent, which must be resumed itself.
+- Whoever created a task is told when it succeeds, fails, is cancelled by someone else, or blocks.
 - Dependency cycles are rejected.
-- Cancelling a task cancels its subtasks.
+- Cancelling a task cancels its subtasks. When a task fails, its unfinished subtasks end with the same phase and reason.
+- Agents may make a subtask depend only on other subtasks of the same task.
 - A subtask's budget is taken from its parent's remaining budget.
 - A task cannot succeed while it has unfinished subtasks.
 - A task's `spec` is immutable. Cancel and recreate to change it.
@@ -157,7 +161,7 @@ Any unfinished state ─▶ Failed | Cancelled
 
 A task assigned to a member goes to an agent with spare capacity, choosing the one with the fewest open tasks. If none has capacity, it stays `Queued`, ordered by priority and then age. A task assigned to a particular agent waits for that agent. A supervisor with `spawn` is told when tasks have waited over 1 minute and the member is below its maximum.
 
-A `Blocked` task still counts toward `maxConcurrentTasks`, unless it is blocked only on its own subtasks. This prevents a lead from being locked up by the work it delegated.
+A `Blocked` task still counts toward `maxConcurrentTasks`. A task at rest that has unfinished subtasks does not. This prevents a lead from being locked up by the work it delegated.
 
 ## Workspace
 
@@ -387,6 +391,7 @@ Agent loops resend their conversation each turn, so cached input is usually the 
 Budgets apply at four levels: project, run, task, and `Role.budget` for one agent's work on one task. All are checked, and the tightest wins.
 
 - Before each call, Specter sets aside the input plus the output expected from recent turns. Actual use replaces the estimate afterwards. A budget can therefore be exceeded, but only by calls already in progress.
+- A limit from a role or a task is fixed when the run starts. Reaching it blocks that task only. A run's limit pauses its agents until it is raised.
 - When a budget runs out, the work it covers pauses with `BudgetExceeded`. The supervisor and operator are told. The operator may raise it, which resumes work, or cancel.
 - At 80% used, the agent and its supervisor are told once.
 - Subtask budgets are set aside from the parent and unused amounts are returned.

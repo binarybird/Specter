@@ -94,3 +94,20 @@ func TestNoCallWhileInReview(t *testing.T) {
 		t.Errorf("%d calls by the writer in all", n)
 	}
 }
+
+func TestCrashWhileRevising(t *testing.T) {
+	r := startSmall(t, `  - {match: You are r1/writer, toolCalls: [{name: task_complete, args: {text: First line.}}]}
+  - {match: [You are r1/writer, Too dull.], delay: 300ms, toolCalls: [{name: task_complete, args: {text: Second line.}}]}
+  - {match: [You are r1/checker, Second line.], toolCalls: [{name: task_review, args: {decision: approve}}]}
+  - {match: You are r1/checker, toolCalls: [{name: task_review, args: {decision: reject, reasons: Too dull.}}]}
+`, reviewed, nil)
+	r.until("revising", func(*control.RunStatus) bool { return len(r.asked("r1/writer-0")) == 2 })
+	for _, a := range r.status().Agents {
+		if a.Epoch > 0 {
+			r.host.kill(a.UID)
+		}
+	}
+	if s := r.succeeds(); s.Tasks[0].Result.Text != "Second line." {
+		t.Errorf("task %+v", s.Tasks[0])
+	}
+}

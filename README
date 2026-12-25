@@ -35,7 +35,7 @@ An early, limited prototype comparison found that the tested team did **not** fi
 
 ## Quick start
 
-This runs a one-agent team on your machine. You need Go 1.25 or later; PostgreSQL is downloaded and run for you. Calling real models is not built yet, so the agent's replies come from a script, and nothing is spent.
+This runs a one-agent team, and then a larger one, on your machine. You need Go 1.25 or later; PostgreSQL is downloaded and run for you. Calling real models is not built yet, so the agent's replies come from a script, and nothing is spent.
 
 Build Specter and start it:
 
@@ -58,6 +58,34 @@ $ ./bin/specter agent transcript RUN/greeter-0
 $ ./bin/specter usage RUN
 $ ./bin/specter audit list --run RUN
 ```
+
+### A team
+
+The second example is a team that works from a plan. Three agents gather notes at the same time, a checker rejects one of the results and approves the next, and a lead asks a question and writes the summary. Stop `specterd` with Ctrl+C and start it with the other script:
+
+```console
+$ ./bin/specterd dev --script examples/small-team/script.yaml
+```
+
+Then, in the second terminal:
+
+```console
+$ ./bin/specter apply -f examples/small-team/team.yaml
+$ ./bin/specter run notes "A marine clock" --param audience=sailors --follow
+```
+
+See who did what, and who may message whom:
+
+```console
+$ ./bin/specter run show RUN
+$ ./bin/specter task show RUN/origins
+$ ./bin/specter agent transcript RUN/checker-0
+$ ./bin/specter contacts RUN/lead-0
+$ ./bin/specter usage RUN
+$ ./bin/specter audit list --run RUN
+```
+
+If a task is blocked, `specter task resume RUN/TASK "text"` gives it what it needs.
 
 Everything is kept in `.specter/`. If `specterd` is stopped, or killed, during a run, start it again and the run continues.
 

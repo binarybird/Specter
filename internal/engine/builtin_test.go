@@ -266,3 +266,21 @@ func TestRestingWithOpenCall(t *testing.T) {
 	r.in <- deliver("a")
 	r.want(readCall("a"))
 }
+
+// After a crash, a call must not be repeated without the messages it had read.
+func TestOpenedWithUnread(t *testing.T) {
+	for name, m := range map[string]Opened{
+		"during a call": {History: []model.Message{use("1"), results("1")}},
+		"at rest":       {History: []model.Message{use("1"), results("1")}, Resting: true},
+		"after text":    {History: []model.Message{say("a")}, Reminder: nudge},
+		"first call":    {Kind: "general"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := start(t)
+			m.Conversation, m.Unread = "t", []Deliver{deliver("a")}
+			r.in <- m
+			r.want(readCall("a"))
+			r.quiet()
+		})
+	}
+}

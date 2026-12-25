@@ -136,52 +136,40 @@ func (b *builtin) replied(ctx context.Context, t *talk, calls []model.ToolCall, 
 
 // resume works out the next step from what is stored alone.
 func (b *builtin) resume(ctx context.Context, m Opened) error {
-	t := &talk{id: m.Conversation, resting: m.Resting}
+	t := &talk{id: m.Conversation, inbox: m.Unread}
 	b.talks[m.Conversation] = t
 	last := len(m.History) - 1
 	for last >= 0 && m.History[last].Role != "assistant" {
 		last--
 	}
-	if last < 0 {
-		if m.Resting {
-			return nil
+	var open []model.ToolCall // without a result, because a crash cut them off
+	if last >= 0 {
+		answered := map[string]bool{}
+		for _, h := range m.History[last+1:] {
+			for _, r := range h.ToolResults {
+				answered[r.CallID] = true
+			}
 		}
-		if m.Kind == "general" { // it begins with a message, which is on its way
-			t.resting = true
-			return nil
+		for _, c := range m.History[last].ToolCalls {
+			if !answered[c.ID] {
+				open = append(open, c)
+			}
 		}
+	}
+	switch {
+	case len(open) > 0:
+		t.rest = m.Resting
+		return b.replied(ctx, t, open, "")
+	case len(t.inbox) > 0:
+		return b.callModel(ctx, t, "")
+	case m.Resting, last < 0 && m.Kind == "general": // which begins with a message
+		t.resting = true
+		return nil
+	case last < 0 || len(m.History[last].ToolCalls) > 0:
 		return b.callModel(ctx, t, "")
 	}
-	reply := m.History[last]
-	if len(reply.ToolCalls) == 0 {
-		if m.Resting {
-			return nil
-		}
-		if last > 0 && m.History[last-1].Role == "user" {
-			t.nudge = m.History[last-1].Text
-		}
-		return b.replied(ctx, t, nil, m.Reminder)
+	if last > 0 && m.History[last-1].Role == "user" {
+		t.nudge = m.History[last-1].Text
 	}
-	answered := map[string]bool{}
-	for _, h := range m.History[last+1:] {
-		for _, r := range h.ToolResults {
-			answered[r.CallID] = true
-		}
-	}
-	var open []model.ToolCall
-	for _, c := range reply.ToolCalls {
-		if !answered[c.ID] {
-			open = append(open, c)
-		}
-	}
-	if m.Resting {
-		if len(open) == 0 {
-			return nil
-		}
-		t.resting, t.rest = false, true // once the calls that a crash cut off are done
-	}
-	if len(open) == 0 {
-		return b.callModel(ctx, t, "")
-	}
-	return b.replied(ctx, t, open, "")
+	return b.replied(ctx, t, nil, m.Reminder)
 }

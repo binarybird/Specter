@@ -48,7 +48,11 @@ Items 1 to 4 MUST stay the same throughout a conversation; a configuration chang
 
 `Pending`, `Paused` and `Failed` always carry a reason. Each conversation of an active agent is `Thinking` (a model call is running or queued), `Acting` (running tools) or `Waiting` (for a reply, approval or subtask).
 
-An agent wakes for a task, a message, a reply, a timer it set, or a control action. A conversation rests when a turn ends without a tool call and nothing is unread. If a task's conversation rests without the task being completed or blocked, the agent is reminded once, then the task is `Blocked` and its supervisor is told.
+An agent wakes for a task, a message, a reply, a timer it set, or a control action. A conversation rests when a turn ends without a tool call and nothing is unread. If a task's conversation rests without the task being completed or blocked, the agent is reminded once, then the task is `Blocked` and its creator is told. It may rest without a reminder while something will wake it: an open question, a timer, or a subtask that can still go on.
+
+### The general conversation
+
+A message about a task goes to that task's conversation. Everything else goes to the agent's general conversation, as do questions about a task whose result is under review. There the agent can answer, send messages and look at its tasks. It cannot create, finish or block tasks, since a task needs a parent that ends with the run. It is told which tasks the agent has, but sees nothing of their conversations. It counts toward the run's budget, not the role's.
 
 ## The turn
 
@@ -71,10 +75,10 @@ These appear only when the spec permits them. All others come from [tool servers
 | Tool | Requires |
 |---|---|
 | `send`, `ask`, `await`, `multicast`, `gather`, `publish` | A matching message rule (`send` makes a `tell`) |
-| `reply` | An unanswered ask addressed to this agent |
-| `task_create`, `task_status`, `task_cancel` | `assign`, or `cancel` |
+| `reply` | Another agent may ask this one. The tool list is fixed for a conversation, so it is there before a question is |
+| `task_create`, `task_cancel`, `task_status` | `assign`, `cancel`, or either; only the agent's own subtasks |
 | `task_complete`, `task_block` | An assigned task |
-| `task_review` | `review` |
+| `task_review` | A review conversation |
 | `agent_spawn`, `agent_pause`, `agent_resume`, `agent_stop` | The matching power |
 | `workspace_*`, `artifact_*`, `work_*` | Workspace access |
 | `shell`, `file_read`, `file_write` | A sandbox |

@@ -29,7 +29,9 @@ This is separate from crash supervision. Restarting a crashed actor is the host'
 
 ### Review
 
-When a task has `review`, a finished result goes to an agent of the member named in `by`, who must hold `review` over the assignee. The reviewer works in a separate conversation for that review, and sees the task, the result and the task's branch. Rejection returns the task with reasons. After `maxRounds` rejections the task becomes `Blocked` and escalates. An agent never reviews its own work.
+When a task has `review`, a finished result goes to an agent of the member named in `by`, who must hold `review` over the assignee. The reviewer works in a separate conversation for that review, and sees the task, the result and the task's branch. Rejection returns the task with reasons, in the conversation that produced the result. After `maxRounds` rejections the task becomes `Blocked` with `ReviewRejected` and escalates. Once it is resumed, it has as many rounds again. An agent never reviews its own work.
+
+A review does not count toward the reviewer's `maxConcurrentTasks`, because it must not wait for unrelated work. If the reviewer's agent fails, another agent of the member takes over. If nobody is left, or the reviewer stops without deciding, the task becomes `Blocked` with `ReviewStalled`. The author makes no model call while its result is under review.
 
 ## Message kinds
 
@@ -41,12 +43,16 @@ When a task has `review`, a finished result goes to an agent of the member named
 | `gather` | Every agent in a member or group | One each | Choice; finishes on `all`, `any` or a number |
 | `publish` | A topic's subscribers | None | No |
 
-An address may be an agent (`coder-0`), a member (`coder`) or a group (`builders`). For `tell` and `ask`, naming a member or group sends to **one** suitable agent: idle first, then the shortest inbox. A `service` run is addressed as `service:<run>/<member>`. `operator` reaches the human inbox.
+An address may be an agent (`coder-0`), a member (`coder`) or a group (`builders`). For `tell` and `ask`, naming a member or group sends to **one** suitable agent: idle first, then the shortest inbox. This holds even if another agent of that member works on a related task, so name the agent to reach that one. A `service` run is addressed as `service:<run>/<member>`. `operator` reaches the human inbox.
 
 ### Blocking and non-blocking asks
 
 - **Blocking** (`wait: true`): the conversation enters `Waiting`. Its other messages queue. The reply, the deadline, or a control action ends the wait.
 - **Non-blocking** (`wait: false`): the agent gets a handle and continues. The reply arrives in the same conversation, or it may later call `await` on one or more handles.
+
+Only `reply` answers a question. Text that the model writes without calling it is not delivered. The agent is reminded once, and if it still does not reply, the asker gets `RecipientFailed` at once. `reply` with `refuse` declines, which gives the asker `Refused`.
+
+Models see short numbers, such as `m12`, in place of message IDs. They count up within a run.
 
 "Blocking" applies to the agent's reasoning, never to its actor. A waiting agent can always be paused, cancelled or stopped.
 
@@ -169,9 +175,10 @@ plan:
 - With a `plan` and no `entrypoint`, the run succeeds when all planned tasks do. Its result is that of the tasks nothing else depends on.
 - With both, planned tasks become subtasks of the root task. The entrypoint starts once they finish and has their results.
 - Planned tasks count as assigned by the operator, so `assign` is not needed. Assignees may still create subtasks if they hold `assign`.
-- `{{run.input}}` and [`{{param.NAME}}`](02-resources.md#parameters) are the only substitutions. Secrets are never available here.
+- When a planned task fails, those that depend on it fail with `DependencyFailed`, unless `onDependencyFailure` is `run`. The others finish first; then the run fails.
+- `{{run.input}}` is the text of the run's input, followed by its data if there is any. `{{run.input}}` and [`{{param.NAME}}`](02-resources.md#parameters) are the only substitutions. Secrets are never available here.
 
-Agents may set `dependsOn` on tasks they create as well. Loops, conditions and retries are not part of plans. An agent handles those, or the task fails.
+Agents may set `dependsOn` on tasks they create as well, naming their other subtasks. Loops, conditions and retries are not part of plans. An agent handles those, or the task fails.
 
 ## Delivery
 
@@ -222,13 +229,24 @@ Every failure gives the sender a typed error, writes an audit record, and then f
 | `RateLimited` | Over the rule's `rate` | `limited` | No; the error says when to retry |
 | `InboxFull` | Recipient's inbox is full | `limited` | No |
 | `LoopLimit` | Thread is too deep or too long | `limited` | No |
-| `WaitCycle` | The wait would create a deadlock | `limited` | No |
+| `WaitCycle` | The wait would create a deadlock. The question is not sent | `limited` | No |
 | `BudgetExceeded` | Sender has no budget left | `limited` | No |
 | `Undeliverable` | Retry period ended | `undeliverable` | Already done |
-| `RecipientFailed` | Recipient failed or stopped before replying | `undeliverable` | No |
+| `RecipientFailed` | Recipient has failed, or stopped without replying | `undeliverable` | No |
 | `Timeout` | No reply before the deadline | `timeout` | No |
 | `Refused` | Recipient declined through `reply` | `refused` | No |
 | `AuditUnavailable` | A required audit entry could not be written | `unavailable` | No; the sender may retry after recovery |
+
+Changes to tasks have typed errors as well:
+
+| Error | Cause |
+|---|---|
+| `SubtasksOpen` | The task has unfinished subtasks |
+| `Denied` | The agent lacks the power |
+| `BudgetExceeded` | The parent has less left than the new subtask's budget |
+| `NotFound` | No such member, agent or subtask |
+| `InvalidRequest` | The request does not fit the state, such as a name that is taken or a deadline after the parent's |
+| `ConversationEnded` | The conversation ended before the change arrived, so nothing was changed |
 
 `Denied` does not reveal whether a recipient outside the team exists.
 
@@ -253,7 +271,7 @@ onFailure:
 
 ## Loops and deadlocks
 
-- **Depth:** each message caused by another adds 1 to `depth`. The limit is 16.
+- **Depth:** each message caused by another adds 1 to `depth`. The limit is 16. The cause is the last `tell` or `ask` that the sender's conversation read. Answers do not count, so a long task may ask many questions.
 - **Length:** a thread, meaning a message and everything sent in response to it, is limited to 200 messages.
 - **Waiting:** before a blocking wait, Specter checks who is waiting on whom. If the wait would close a circle, it fails with `WaitCycle`. Changes to one run happen in turn, so two waits cannot start at the same instant and escape this check. The mandatory deadline remains the backstop.
 

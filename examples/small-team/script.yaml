@@ -1,0 +1,47 @@
+# Replies that stand in for a model. A conversation gets the first reply whose
+# texts it contains, then the second such reply, and so on.
+replies:
+  # The three gatherers, at the same time.
+  - match: ["Your role: Gathers", Note what this is used for]
+    toolCalls: [{name: task_complete, args: {text: "It is used for keeping time at sea (ship's log, 1761)."}}]
+    delay: 300ms
+    usage: {tokens: 400}
+  - match: ["Your role: Gathers", Note what this cannot do]
+    toolCalls: [{name: task_complete, args: {text: "It cannot run in strong heat (maker's letter)."}}]
+    delay: 600ms
+    usage: {tokens: 400}
+  - match: ["Your role: Gathers", Note where this comes from]
+    toolCalls: [{name: task_complete, args: {text: "It was first built in 1735."}}]
+    delay: 900ms
+    usage: {tokens: 400}
+  - match: ["Your role: Gathers", Note where this comes from, Name the source]
+    toolCalls: [{name: task_complete, args: {text: "It was first built in 1735 (workshop accounts)."}}]
+    delay: 200ms
+    usage: {tokens: 500}
+
+  # The checker rejects the first result about origins, and approves the second.
+  - match: ["Your role: Checks", (round 1)]
+    toolCalls: [{name: task_review, args: {decision: reject, reasons: Name the source of the date.}}]
+    delay: 200ms
+    usage: {tokens: 300}
+  - match: ["Your role: Checks", (round 2)]
+    toolCalls: [{name: task_review, args: {decision: approve}}]
+    delay: 200ms
+    usage: {tokens: 300}
+
+  # The lead asks one question, waits for the answer, and sums up.
+  - match: "Your role: Turns"
+    toolCalls: [{name: ask, args: {to: gatherer, text: "How exact is it?"}}]
+    delay: 200ms
+    usage: {tokens: 700}
+  - match: ["Your role: Turns", five seconds]
+    toolCalls: [{name: task_complete, args: {text: "Built in 1735 for keeping time at sea. It is off by five seconds a day at most, but not in strong heat."}}]
+    delay: 200ms
+    usage: {tokens: 800}
+  - match: ["Your role: Gathers", "How exact is it?"]
+    toolCalls: [{name: reply, args: {message: $message, text: To about five seconds a day.}}]
+    delay: 200ms
+    usage: {tokens: 300}
+  - match: ["Your role: Gathers", "How exact is it?"]
+    text: Answered.
+    usage: {tokens: 200}

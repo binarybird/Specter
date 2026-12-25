@@ -10,16 +10,14 @@ import (
 	"testing"
 )
 
-// The README's commands must work as written, in order.
-func TestQuickstart(t *testing.T) {
+// quickstart runs the README's commands as written, from one start of specterd
+// to the next. It returns what each printed, by its first two words.
+func quickstart(t *testing.T, script string) (output map[string]string) {
+	t.Helper()
 	root, _ := filepath.Abs("../..")
 	readme, err := os.ReadFile(filepath.Join(root, "README"))
 	if err != nil {
 		t.Fatal(err)
-	}
-	var commands []string
-	for _, m := range regexp.MustCompile(`(?m)^\$ (.*)$`).FindAllStringSubmatch(string(readme), -1) {
-		commands = append(commands, m[1])
 	}
 	dir := t.TempDir()
 	for from, to := range map[string]string{bin: "bin", filepath.Join(root, "examples"): "examples"} {
@@ -28,18 +26,23 @@ func TestQuickstart(t *testing.T) {
 		}
 	}
 	var name string
-	output := map[string]string{}
-	for _, c := range commands {
-		switch {
-		case strings.HasPrefix(c, "go build"):
-			continue // TestMain did it
-		case strings.HasPrefix(c, "./bin/specterd"):
-			t.Chdir(dir)
-			if !strings.HasPrefix(c, "./bin/specterd dev --script examples/one-agent/script.yaml") {
-				t.Fatalf("unexpected: %s", c)
+	started := false
+	output = map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^\$ (.*)$`).FindAllStringSubmatch(string(readme), -1) {
+		c := m[1]
+		if strings.HasPrefix(c, "./bin/specterd") {
+			if started {
+				break // the next example
 			}
-			d := specterd(t, ".specter", "examples/one-agent/script.yaml")
-			defer d.stop()
+			if c != "./bin/specterd dev --script "+script {
+				continue
+			}
+			d := specterd(t, filepath.Join(dir, ".specter"), filepath.Join(root, script))
+			t.Cleanup(d.stop)
+			started = true
+			continue
+		}
+		if !started {
 			continue
 		}
 		c = strings.ReplaceAll(c, "RUN", name)
@@ -49,22 +52,58 @@ func TestQuickstart(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", c, err, out)
 		}
-		output[strings.Join(strings.Fields(c)[1:3], " ")] = string(out)
-		if m := regexp.MustCompile(`hello-[a-z0-9]{6}`).FindString(string(out)); m != "" {
-			name = m
+		output[strings.Join(strings.Fields(m[1])[1:3], " ")] = string(out)
+		if name == "" && strings.HasPrefix(c, "./bin/specter run ") {
+			name = strings.Fields(string(out))[0]
 		}
 	}
+	if !started {
+		t.Fatalf("the README does not start %s", script)
+	}
+	return output
+}
+
+func audited(output string) []string {
+	return regexp.MustCompile(`(run|task|review|message)\.[a-zA-Z]+`).FindAllString(output, -1)
+}
+
+func TestQuickstart(t *testing.T) {
+	t.Parallel()
+	output := quickstart(t, "examples/one-agent/script.yaml")
 	if out := output["run hello"]; !strings.Contains(out, "Succeeded") || !strings.Contains(out, "Welcome") {
 		t.Errorf("run printed:\n%s", out)
 	}
-	if out := output["usage "+name]; !regexp.MustCompile(`tokens\s+600\b`).MatchString(out) {
+	if out := output["usage RUN"]; !regexp.MustCompile(`tokens\s+600\b`).MatchString(out) {
 		t.Errorf("usage printed:\n%s", out)
 	}
-	var order []string
-	for _, a := range regexp.MustCompile(`(run|task)\.(created|finished)`).FindAllString(output["audit list"], -1) {
-		order = append(order, a)
-	}
-	if !slices.Equal(order, []string{"run.created", "task.created", "task.finished", "run.finished"}) {
+	if got := audited(output["audit list"]); !slices.Equal(got, []string{"run.created", "task.created", "task.finished", "run.finished"}) {
 		t.Errorf("audit printed:\n%s", output["audit list"])
+	}
+}
+
+func TestTeamQuickstart(t *testing.T) {
+	t.Parallel()
+	output := quickstart(t, "examples/small-team/script.yaml")
+	for command, parts := range map[string][]string{
+		"run notes":           {"  origins  InReview  ", "  root  Running  ", "Succeeded", "five seconds"},
+		"run show":            {"  uses", "Succeeded", "/gatherer-2"},
+		"task show":           {"A marine clock", "2 of 3 results", "workshop accounts"},
+		"agent transcript":    {"Name the source", "approve"},
+		"contacts RUN/lead-0": {"gatherer", "ask (text)"},
+		"usage RUN":           {" 4300 "}, // the script's total
+	} {
+		for _, p := range parts {
+			if !strings.Contains(output[command], p) {
+				t.Errorf("%s lacks %q:\n%s", command, p, output[command])
+			}
+		}
+	}
+	if strings.Contains(output["contacts RUN/lead-0"], "checker") {
+		t.Errorf("contacts:\n%s", output["contacts RUN/lead-0"])
+	}
+	want := []string{"run.created", "task.created", "task.created", "task.created", "task.created", "task.finished", "task.finished",
+		"review.requested", "review.decided", "review.requested", "review.decided", "task.finished", "task.finished", "run.finished"}
+	if got := audited(output["audit list"]); !slices.Equal(got, want) {
+		t.Errorf("audited %v\nnot     %v", got, want)
 	}
 }

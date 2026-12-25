@@ -59,6 +59,7 @@ type (
 		Resting            bool // there is nothing to do until something is delivered
 		// Reminder is what to tell a model that stops now. If empty, it may.
 		Reminder string
+		Unread   []Deliver // messages that no committed turn has read
 	}
 	// Deliver hands over a message from outside the conversation. It is
 	// delivered again after a restart, until a ModelCall has read it.
