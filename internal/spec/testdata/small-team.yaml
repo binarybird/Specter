@@ -1,0 +1,54 @@
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: scripted}
+spec:
+  provider: anthropic
+  models:
+    - {name: test-model}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: lead}
+spec:
+  description: Plans the work and sums it up.
+  prompt: {text: You lead a small team.}
+  model: {endpointRef: scripted, name: test-model}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: writer}
+spec:
+  description: Writes short texts.
+  prompt: {text: You write what you are asked to write.}
+  model: {endpointRef: scripted, name: test-model}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: checker}
+spec:
+  description: Checks texts for mistakes.
+  prompt: {text: You check what others wrote.}
+  model: {endpointRef: scripted, name: test-model}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: small}
+spec:
+  entrypoint: lead
+  members:
+    - {name: lead, roleRef: lead}
+    - {name: writer, roleRef: writer, count: 2}
+    - {name: checker, roleRef: checker}
+  groups:
+    - {name: workers, members: [writer, checker]}
+  hierarchy:
+    - {supervisor: lead, over: [workers], powers: [assign, cancel]}
+    - {supervisor: checker, over: [writer], powers: [review]}
+  messageTypes:
+    - name: question
+      schema: {type: object, required: [topic], properties: {topic: {type: string}}}
+  communication:
+    allow:
+      - {from: [lead], to: [writer], kinds: [tell, ask], types: [text, question]}
+  parameters:
+    - {name: tone, description: How the text should sound, default: plain}

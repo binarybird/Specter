@@ -5,6 +5,7 @@ package spec
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -120,20 +121,128 @@ type EndpointModel struct {
 }
 
 type Team struct {
-	Entrypoint        string   `json:"entrypoint,omitempty"`
-	Plan              Later    `json:"plan,omitempty"`
-	Members           []Member `json:"members"`
-	Groups            Later    `json:"groups,omitempty"`
-	Hierarchy         Later    `json:"hierarchy,omitempty"`
-	MessageTypes      Later    `json:"messageTypes,omitempty"`
-	Topics            Later    `json:"topics,omitempty"`
-	Communication     Later    `json:"communication,omitempty"`
-	NoDirectPath      Later    `json:"noDirectPath,omitempty"`
-	Exports           Later    `json:"exports,omitempty"`
-	Workspaces        Later    `json:"workspaces,omitempty"`
-	Parameters        Later    `json:"parameters,omitempty"`
-	RunBudget         Budget   `json:"runBudget,omitzero"`
-	MaxConcurrentRuns Later    `json:"maxConcurrentRuns,omitempty"`
+	Entrypoint        string        `json:"entrypoint,omitempty"`
+	Plan              []Planned     `json:"plan,omitempty"`
+	Members           []Member      `json:"members"`
+	Groups            []Group       `json:"groups,omitempty"`
+	Hierarchy         []Authority   `json:"hierarchy,omitempty"`
+	MessageTypes      []MessageType `json:"messageTypes,omitempty"`
+	Topics            Later         `json:"topics,omitempty"`
+	Communication     Communication `json:"communication,omitzero"`
+	NoDirectPath      Later         `json:"noDirectPath,omitempty"`
+	Exports           Later         `json:"exports,omitempty"`
+	Workspaces        Later         `json:"workspaces,omitempty"`
+	Parameters        []Parameter   `json:"parameters,omitempty"`
+	RunBudget         Budget        `json:"runBudget,omitzero"`
+	MaxConcurrentRuns Later         `json:"maxConcurrentRuns,omitempty"`
+}
+
+// RootTask is the name of a run's own task.
+const RootTask = "root"
+
+// Planned is a task that every run of the team starts with.
+type Planned struct {
+	Name                string          `json:"name"`
+	Assignee            string          `json:"assignee"`
+	Input               string          `json:"input"`
+	DependsOn           []string        `json:"dependsOn,omitempty"`
+	OnDependencyFailure string          `json:"onDependencyFailure"` // fail or run
+	Review              *Review         `json:"review,omitempty"`
+	ResultSchema        json.RawMessage `json:"resultSchema,omitempty"`
+	Deadline            Duration        `json:"deadline,omitempty"` // default: the run's
+	Budget              Budget          `json:"budget,omitzero"`
+}
+
+type Review struct {
+	By        string `json:"by"`
+	MaxRounds int    `json:"maxRounds"`
+}
+
+const DefaultMaxRounds = 3
+
+type Group struct {
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+}
+
+// Authority gives a supervisor powers over members or groups.
+type Authority struct {
+	Supervisor string   `json:"supervisor"`
+	Over       []string `json:"over"`
+	Powers     []string `json:"powers"`
+}
+
+type MessageType struct {
+	Name   string          `json:"name"`
+	Schema json.RawMessage `json:"schema"`
+}
+
+// TextType is the message type that every team has.
+const TextType = "text"
+
+// MessageKinds are the kinds this version sends, in alphabetical order.
+var MessageKinds = []string{"ask", "tell"}
+
+type Communication struct {
+	Allow     []Rule        `json:"allow,omitempty"`
+	Deny      []Rule        `json:"deny,omitempty"`
+	Limits    MessageLimits `json:"limits"`
+	OnFailure Later         `json:"onFailure,omitempty"`
+}
+
+// IsZero leaves out rules that say nothing, so that teams stored before there
+// were any still compare as unchanged.
+func (c Communication) IsZero() bool {
+	return c.Allow == nil && c.Deny == nil && c.Limits == defaultLimits
+}
+
+type Rule struct {
+	From       []string `json:"from,omitempty"`
+	To         []string `json:"to,omitempty"`
+	Kinds      []string `json:"kinds,omitempty"`
+	Types      []string `json:"types,omitempty"`
+	Durability string   `json:"durability,omitempty"`
+	Rate       Later    `json:"rate,omitempty"`
+}
+
+type MessageLimits struct {
+	Depth          int `json:"depth"`
+	ThreadMessages int `json:"threadMessages"`
+	Inbox          int `json:"inbox"`
+}
+
+var defaultLimits = MessageLimits{Depth: 16, ThreadMessages: 200, Inbox: 1000}
+
+type Parameter struct {
+	Name        string  `json:"name"`
+	Description string  `json:"description,omitempty"`
+	Default     *string `json:"default,omitempty"` // without one, each run must set it
+}
+
+// Expand gives the members that a member or group name stands for.
+func (t *Team) Expand(name string) []string {
+	for _, g := range t.Groups {
+		if g.Name == name {
+			return g.Members
+		}
+	}
+	return []string{name}
+}
+
+// HasPower reports whether a member was given a power over another. Powers are
+// never inherited, and none implies another.
+func (t *Team) HasPower(supervisor, member, power string) bool {
+	for _, h := range t.Hierarchy {
+		if h.Supervisor != supervisor || !slices.Contains(h.Powers, power) {
+			continue
+		}
+		for _, o := range h.Over {
+			if slices.Contains(t.Expand(o), member) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type Member struct {
@@ -179,14 +288,14 @@ func (c *Count) UnmarshalJSON(b []byte) error {
 }
 
 type TeamRun struct {
-	TeamRef    string   `json:"teamRef"`
-	Mode       string   `json:"mode"`
-	Task       *RunTask `json:"task,omitempty"`
-	Parameters Later    `json:"parameters,omitempty"`
-	Budget     Budget   `json:"budget,omitzero"`
-	Workspaces Later    `json:"workspaces,omitempty"`
-	OnSuccess  string   `json:"onSuccess"`
-	Paused     bool     `json:"paused,omitempty"`
+	TeamRef    string            `json:"teamRef"`
+	Mode       string            `json:"mode"`
+	Task       *RunTask          `json:"task,omitempty"`
+	Parameters map[string]string `json:"parameters,omitempty"`
+	Budget     Budget            `json:"budget,omitzero"`
+	Workspaces Later             `json:"workspaces,omitempty"`
+	OnSuccess  string            `json:"onSuccess"`
+	Paused     bool              `json:"paused,omitempty"`
 }
 
 type RunTask struct {
@@ -211,7 +320,7 @@ var kinds = map[string]func() any{
 	},
 	"RuleSet":       func() any { return &RuleSet{Order: 100} },
 	"ModelEndpoint": func() any { return &ModelEndpoint{} },
-	"Team":          func() any { return &Team{} },
+	"Team":          func() any { return &Team{Communication: Communication{Limits: defaultLimits}} },
 	"TeamRun":       func() any { return &TeamRun{Mode: "task", OnSuccess: "keep"} },
 }
 

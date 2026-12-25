@@ -134,6 +134,9 @@ func (w *write) createRun(ctx context.Context, k spec.Key, uid string, r *spec.T
 	if err != nil {
 		return err
 	}
+	if len(team.Members) > 1 || team.Members[0].Count.Max > 1 || len(team.Plan) > 0 {
+		return refuse("NotYetSupported", "this version runs teams of one agent, without a plan")
+	}
 	state, reason := "Pending", ""
 	if r.Paused {
 		state, reason = "Paused", "RunPaused"

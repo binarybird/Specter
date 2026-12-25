@@ -225,6 +225,15 @@ func defaults(s any) {
 				s.Members[i].Count = Count{1, 1}
 			}
 		}
+		for i := range s.Plan {
+			p := &s.Plan[i]
+			if p.OnDependencyFailure == "" {
+				p.OnDependencyFailure = "fail"
+			}
+			if p.Review != nil && p.Review.MaxRounds == 0 {
+				p.Review.MaxRounds = DefaultMaxRounds
+			}
+		}
 	case *TeamRun:
 		if s.Task != nil && s.Task.Deadline == 0 {
 			s.Task.Deadline = Duration(units['d'])
@@ -283,6 +292,9 @@ func (d *decoder) check(value any, t reflect.Type, path string) {
 				var n int64
 				if t == reflect.TypeFor[Budget]() && ft.Kind() == reflect.Int64 && convert(m[name], &n) == nil && m[name] != nil && n < 1 {
 					d.add(at, "InvalidValue", "must be at least 1; leave it out for no limit")
+				}
+				if (t == reflect.TypeFor[Review]() || t == reflect.TypeFor[MessageLimits]()) && ft.Kind() == reflect.Int && convert(m[name], &n) == nil && m[name] != nil && n < 1 {
+					d.add(at, "InvalidValue", "must be at least 1; leave it out for the default")
 				}
 			} else {
 				d.add(join(path, name), "UnknownField", "unknown field")

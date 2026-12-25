@@ -3,6 +3,7 @@ package spec
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -133,12 +134,7 @@ spec:
 		{"api version", [2]string{"specter/v1alpha1\nkind: Team", "specter/v2\nkind: Team"}, "", "InvalidValue", "apiVersion", ""},
 		{"unknown kind", [2]string{"kind: Team", "kind: Teem"}, "", "UnknownKind", "kind", ""},
 		{"later kind", [2]string{}, workspace, "NotYetSupported", "kind", ""},
-		{"hierarchy", teamField("hierarchy: [{supervisor: writer, over: [writer], powers: [assign]}]"), "", "NotYetSupported", "spec.hierarchy", ""},
-		{"communication", teamField("communication: {allow: []}"), "", "NotYetSupported", "spec.communication", ""},
-		{"plan", teamField("plan: [{name: a, assignee: writer, input: x}]"), "", "NotYetSupported", "spec.plan", ""},
 		{"workspaces", teamField("workspaces: [{workspaceRef: w}]"), "", "NotYetSupported", "spec.workspaces", ""},
-		{"two members", [2]string{"  runBudget", "    - {name: other, roleRef: writer}\n  runBudget"}, "", "NotYetSupported", "spec.members", ""},
-		{"count", [2]string{"roleRef: writer}", "roleRef: writer, count: 2}"}, "", "NotYetSupported", "spec.members[0].count", ""},
 		{"tools", roleField("tools: [{serverRef: b, allow: [x]}]"), "", "NotYetSupported", "spec.tools", ""},
 		{"sandbox", roleField("sandbox: {profileRef: p}"), "", "NotYetSupported", "spec.sandbox", ""},
 		{"secrets", roleField("secrets: []"), "", "NotYetSupported", "spec.secrets", ""},
@@ -246,6 +242,138 @@ func TestMeasuredTimeRoundTrip(t *testing.T) {
 	for _, v := range []string{`"3ms"`, `"1.5h"`, `"0s"`, `30`} {
 		if _, problems := DecodeBudget([]byte(`{"activeTime": ` + v + `}`)); len(problems) != 1 || problems[0].Field != "spec.budget.activeTime" {
 			t.Errorf("%s: %v", v, problems)
+		}
+	}
+}
+
+func smallTeam(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/small-team.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestDecodeSmallTeam(t *testing.T) {
+	objs, problems := Decode("x", strings.NewReader(smallTeam(t)))
+	if problems = append(problems, Validate(objs, none)...); len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	team := objs[4].Spec.(*Team)
+	if team.Communication.Limits != (MessageLimits{16, 200, 1000}) || team.Members[1].Count != (Count{2, 2}) {
+		t.Errorf("got %+v", team)
+	}
+	b, _ := json.Marshal(objs[4])
+	var again Object
+	if err := json.Unmarshal(b, &again); err != nil || !reflect.DeepEqual(again.Spec, objs[4].Spec) {
+		t.Errorf("changed in a round trip: %v\n%s", err, b)
+	}
+}
+
+func TestTeamProblems(t *testing.T) {
+	const run = "---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec:\n  teamRef: small\n  task: {input: {text: hi}}\n"
+	add := func(s string) [2]string {
+		return [2]string{"  entrypoint: lead\n", "  entrypoint: lead\n  " + s + "\n"}
+	}
+	allow := "{from: [lead], to: [writer], kinds: [tell, ask], types: [text, question]}"
+	rule := func(s string) [2]string { return [2]string{allow, s} }
+	const required = "    - {name: site, description: x}\n"
+	tests := []struct {
+		name        string
+		replace     [2]string
+		add         string
+		code, field string
+	}{
+		{"entrypoint count", [2]string{"roleRef: lead}", "roleRef: lead, count: 2}"}, "", "InvalidValue", "spec.members[0].count"},
+		{"too many agents", [2]string{"count: 2", "count: 501"}, "", "InvalidValue", "spec.members"},
+		{"group as member", [2]string{"{name: workers", "{name: lead"}, "", "DuplicateName", "spec.groups[0].name"},
+		{"unknown in group", [2]string{"members: [writer, checker]", "members: [nobody]"}, "", "NotFound", "spec.groups[0].members[0]"},
+		{"unknown over", [2]string{"over: [workers]", "over: [nobody]"}, "", "NotFound", "spec.hierarchy[0].over[0]"},
+		{"unknown supervisor", [2]string{"supervisor: checker", "supervisor: nobody"}, "", "NotFound", "spec.hierarchy[1].supervisor"},
+		{"unknown sender", rule("{from: [nobody], to: [writer], kinds: [tell], types: [text]}"), "", "NotFound", "spec.communication.allow[0].from[0]"},
+		{"unknown recipient", rule("{from: [lead], to: [nobody], kinds: [tell], types: [text]}"), "", "NotFound", "spec.communication.allow[0].to[0]"},
+		{"incomplete rule", rule("{from: [lead], to: [writer], kinds: [tell]}"), "", "Required", "spec.communication.allow[0].types"},
+		{"unknown type", rule("{from: [lead], to: [writer], kinds: [tell], types: [poem]}"), "", "NotFound", "spec.communication.allow[0].types[0]"},
+		{"gather", rule("{from: [lead], to: [writer], kinds: [gather], types: [text]}"), "", "NotYetSupported", "spec.communication.allow[0].kinds[0]"},
+		{"bad kind", rule("{from: [lead], to: [writer], kinds: [shout], types: [text]}"), "", "InvalidValue", "spec.communication.allow[0].kinds[0]"},
+		{"rate", rule("{from: [lead], to: [writer], kinds: [tell], types: [text], rate: 30/m}"), "", "NotYetSupported", "spec.communication.allow[0].rate"},
+		{"ephemeral", rule("{from: [lead], to: [writer], kinds: [tell], types: [text], durability: ephemeral}"), "", "NotYetSupported", "spec.communication.allow[0].durability"},
+		{"zero limit", [2]string{"  communication:\n", "  communication:\n    limits: {depth: 0}\n"}, "", "InvalidValue", "spec.communication.limits.depth"},
+		{"self", [2]string{"over: [workers]", "over: [lead]"}, "", "HierarchyCycle", "spec.hierarchy[0]"},
+		{"cycle", [2]string{"over: [writer], powers: [review]", "over: [lead], powers: [review]"}, "", "HierarchyCycle", "spec.hierarchy[1]"},
+		{"spawn", [2]string{"powers: [assign, cancel]", "powers: [spawn]"}, "", "NotYetSupported", "spec.hierarchy[0].powers[0]"},
+		{"bad power", [2]string{"powers: [assign, cancel]", "powers: [fly]"}, "", "InvalidValue", "spec.hierarchy[0].powers[0]"},
+		{"spawnable count", [2]string{"count: 2", "count: {initial: 1, max: 3}"}, "", "NotYetSupported", "spec.members[1].count"},
+		{"topics", add("topics: [{name: a}]"), "", "NotYetSupported", "spec.topics"},
+		{"type named text", [2]string{"- name: question", "- name: text"}, "", "ReservedName", "spec.messageTypes[0].name"},
+		{"type schema", [2]string{"schema: {type: object", "schema: {type: 5"}, "", "InvalidValue", "spec.messageTypes[0].schema"},
+		{"task named root", add("plan: [{name: root, assignee: writer, input: x}]"), "", "ReservedName", "spec.plan[0].name"},
+		{"unknown assignee", add("plan: [{name: a, assignee: nobody, input: x}]"), "", "NotFound", "spec.plan[0].assignee"},
+		{"unknown dependency", add("plan: [{name: a, assignee: writer, input: x, dependsOn: [b]}]"), "", "NotFound", "spec.plan[0].dependsOn[0]"},
+		{"dependency cycle", add("plan: [{name: a, assignee: writer, input: x, dependsOn: [b]}, {name: b, assignee: writer, input: x, dependsOn: [a]}]"), "", "DependencyCycle", "spec.plan[0].dependsOn"},
+		{"reviewer without power", add("plan: [{name: a, assignee: writer, input: x, review: {by: lead}}]"), "", "MissingPower", "spec.plan[0].review.by"},
+		{"zero rounds", add("plan: [{name: a, assignee: writer, input: x, review: {by: checker, maxRounds: 0}}]"), "", "InvalidValue", "spec.plan[0].review.maxRounds"},
+		{"on failure", add("plan: [{name: a, assignee: writer, input: x, onDependencyFailure: retry}]"), "", "InvalidValue", "spec.plan[0].onDependencyFailure"},
+		{"template", add("plan: [{name: a, assignee: writer, input: \"{{foo}}\"}]"), "", "InvalidTemplate", "spec.plan[0].input"},
+		{"template parameter", add("plan: [{name: a, assignee: writer, input: \"{{param.nope}}\"}]"), "", "InvalidTemplate", "spec.plan[0].input"},
+		{"missing parameter", [2]string{"  parameters:\n", "  parameters:\n" + required}, run, "Required", "spec.parameters.site"},
+		{"undeclared parameter", [2]string{"  teamRef: small\n", "  teamRef: small\n  parameters: {nope: x}\n"}, run, "NotFound", "spec.parameters.nope"},
+		{"run template", [2]string{"{text: hi}", "{text: \"{{param.nope}}\"}"}, run, "InvalidTemplate", "spec.task.input.text"},
+		{"schema without root", [2]string{"  entrypoint: lead\n", "  plan: [{name: a, assignee: writer, input: x}]\n"},
+			strings.Replace(run, "{text: hi}", "{text: hi}, resultSchema: {type: object}", 1), "InvalidValue", "spec.task.resultSchema"},
+		{"cluster", [2]string{"metadata: {name: lead}", "metadata: {name: lead, project: cluster}"}, "", "ReservedName", "metadata.project"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text := smallTeam(t) + tt.add
+			if !strings.Contains(text, tt.replace[0]) {
+				t.Fatalf("nothing to replace: %q", tt.replace[0])
+			}
+			objs, problems := Decode("x.yaml", strings.NewReader(strings.Replace(text, tt.replace[0], tt.replace[1], 1)))
+			problems = append(problems, Validate(objs, none)...)
+			for _, p := range problems {
+				if p.Code == tt.code && p.Field == tt.field && strings.HasPrefix(p.Pos, "x.yaml:") {
+					return
+				}
+			}
+			t.Errorf("want %s %s, got %+v", tt.code, tt.field, problems)
+		})
+	}
+}
+
+func TestPlanWithoutEntrypoint(t *testing.T) {
+	text := strings.Replace(smallTeam(t), "  entrypoint: lead\n",
+		"  plan: [{name: a, assignee: writer, input: \"{{run.input}} in a {{param.tone}} tone\", review: {by: checker}}]\n", 1)
+	objs, problems := Decode("x", strings.NewReader(text))
+	if problems = append(problems, Validate(objs, none)...); len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	p := objs[4].Spec.(*Team).Plan[0]
+	if p.Review.MaxRounds != 3 || p.OnDependencyFailure != "fail" {
+		t.Errorf("defaults: %+v %+v", p, p.Review)
+	}
+}
+
+func TestFill(t *testing.T) {
+	params := map[string]string{"a": "{{param.b}}", "b": "B"}
+	input := "use {{param.b}}"
+	for _, tt := range []struct {
+		text     string
+		runInput *string
+		want     string
+		ok       bool
+	}{
+		{"{{param.a}} {{ param.b }}", nil, "{{param.b}} B", true},
+		{"use {{braces}} and {{run.input}}", nil, "use {{braces}} and {{run.input}}", true},
+		{"{{param.c}}", nil, "", false},
+		{"do: {{run.input}}", &input, "do: use {{param.b}}", true},
+		{"use {{braces}}", &input, "", false},
+		{"one { and }} are fine", &input, "one { and }} are fine", true},
+	} {
+		got, err := Fill(tt.text, params, tt.runInput)
+		if got != tt.want || (err == nil) != tt.ok {
+			t.Errorf("%q: %q, %v", tt.text, got, err)
 		}
 	}
 }

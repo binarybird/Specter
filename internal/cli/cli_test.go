@@ -73,7 +73,7 @@ func TestApplyOutput(t *testing.T) {
 	want(t, specter("apply", "-f", example), 0, "4 objects created")
 	want(t, specter("apply", "-f", example), 0, "4 objects unchanged")
 	want(t, specter("apply", "-f", file(t, "turns: 10", "turns: 11")), 0, "1 object updated, 3 objects unchanged")
-	want(t, specter("apply", "-f", filepath.Dir(example)), 0, "1 object updated") // a folder
+	want(t, specter("apply", "-f", filepath.Dir(file(t, "turns: 10", "turns: 12"))), 0, "1 object updated") // a folder
 	want(t, specter("apply", "-f", "missing.yaml"), 1, "missing.yaml")
 }
 

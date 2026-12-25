@@ -15,6 +15,8 @@ type Resolver func(Key) (*Object, bool)
 
 var validName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
+var validParameter = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,62}$`)
+
 // ValidName reports whether s may name an object, project or member.
 func ValidName(s string) bool { return validName.MatchString(s) }
 
@@ -85,6 +87,9 @@ func (v *validator) object() {
 	}
 	if !ValidName(v.o.Metadata.Project) {
 		v.add("metadata.project", "InvalidName", "use lowercase letters, digits and hyphens, 63 characters at most")
+	}
+	if v.o.Metadata.Project == "cluster" {
+		v.add("metadata.project", "ReservedName", "cluster is reserved")
 	}
 	switch s := v.o.Spec.(type) {
 	case *Role:
@@ -160,42 +165,12 @@ func (v *validator) endpoint(e *ModelEndpoint) {
 	}
 }
 
-func (v *validator) team(t *Team) {
-	if len(t.Members) == 0 {
-		v.add("spec.members", "Required", "list at least one member")
-	}
-	if len(t.Members) > 1 {
-		v.add("spec.members", "NotYetSupported", "this version runs teams of one member")
-	}
-	names := map[string]bool{}
-	for i, m := range t.Members {
-		at := fmt.Sprintf("spec.members[%d].", i)
-		switch {
-		case m.Name == "operator":
-			v.add(at+"name", "ReservedName", "operator is reserved")
-		case !ValidName(m.Name):
-			v.add(at+"name", "InvalidName", "use lowercase letters, digits and hyphens, 63 characters at most")
-		case names[m.Name]:
-			v.add(at+"name", "DuplicateName", "another member is named %s", m.Name)
-		}
-		names[m.Name] = true
-		v.ref(at+"roleRef", "Role", m.RoleRef)
-		if m.Count != (Count{1, 1}) {
-			v.add(at+"count", "NotYetSupported", "this version runs one agent for each member")
-		}
-	}
-	if t.Entrypoint == "" {
-		v.add("spec", "MissingEntrypoint", "a team needs an entrypoint, a plan, or both")
-	} else if !names[t.Entrypoint] {
-		v.add("spec.entrypoint", "NotFound", "there is no member named %s", t.Entrypoint)
-	}
-}
-
 func (v *validator) run(r *TeamRun) {
+	var team *Team
 	if strings.Contains(r.TeamRef, "@") {
 		v.add("spec.teamRef", "NotYetSupported", "choosing a revision is not supported in this version")
 	} else {
-		v.ref("spec.teamRef", "Team", r.TeamRef)
+		team, _ = v.ref("spec.teamRef", "Team", r.TeamRef).(*Team)
 	}
 	if r.Mode != "task" {
 		v.add("spec.mode", "NotYetSupported", "only task is supported")
@@ -214,6 +189,9 @@ func (v *validator) run(r *TeamRun) {
 		if _, err := ResolveSchema(s); err != nil {
 			v.add("spec.task.resultSchema", "InvalidValue", "%v", err)
 		}
+	}
+	if team != nil {
+		v.runOfTeam(r, team)
 	}
 }
 
