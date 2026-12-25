@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"specter.dev/specter/internal/actor"
@@ -37,7 +38,7 @@ type agent struct {
 	// Used only in Handle.
 	talks     map[string]*talk
 	over      map[string]bool // conversations that ended, for looks that began before
-	delivered map[string]bool // messages the engine has
+	delivered map[string]bool // "conversation message" pairs that the engine has
 	looking   bool
 	lookAgain bool
 	refusals  []time.Time
@@ -72,15 +73,16 @@ type (
 		over     []control.Limit
 	}
 	acted struct { // a tool call ended
-		talk    *talk
-		call    model.ToolCall
-		result  model.ToolResult
-		ended   bool // the conversation is over
-		rest    bool
-		pending bool // there is no result yet; try again after the next change
-		denied  bool
-		silent  bool // it was not a tool call, so the engine expects no result
-		pause   string
+		talk     *talk
+		call     model.ToolCall
+		result   model.ToolResult
+		ended    bool // the conversation is over
+		rest     bool
+		pending  bool // there is no result yet; try again after the next change
+		denied   bool
+		consumed []string // messages that the result contains
+		silent   bool     // it was not a tool call, so the engine expects no result
+		pause    string
 	}
 )
 
@@ -248,10 +250,10 @@ func (a *agent) looked(m looked) error {
 		}
 	}
 	for _, u := range m.work.Unread {
-		if a.talks[u.Conversation] == nil || a.delivered[u.ID] {
+		if a.talks[u.Conversation] == nil || a.delivered[u.Conversation+" "+u.ID] {
 			continue
 		}
-		a.delivered[u.ID] = true
+		a.delivered[u.Conversation+" "+u.ID] = true
 		if err := a.tell(engine.Deliver{Conversation: u.Conversation, ID: u.ID, Message: model.Message{Role: "user", Text: u.Text}}); err != nil {
 			return err
 		}
@@ -318,6 +320,9 @@ func (a *agent) acted(m acted) error {
 		return nil
 	}
 	t.history = append(t.history, resultMessage(m.result))
+	for _, id := range m.consumed {
+		t.taken[id] = true
+	}
 	if m.denied && a.refused() {
 		a.pause("TooManyRefusals")
 		return nil
@@ -379,6 +384,15 @@ func (a *agent) request(m engine.FromEngine) error {
 		if t.busy() || t.pending != nil {
 			return errors.New("the engine asked for a model call out of turn")
 		}
+		if len(m.Append) < len(m.Read) {
+			return errors.New("the engine read messages without adding them")
+		}
+		// An answer may have been delivered just before a tool call returned it.
+		for i := len(m.Read) - 1; i >= 0; i-- {
+			if t.taken[m.Read[i]] {
+				m.Append, m.Read = slices.Delete(slices.Clone(m.Append), i, i+1), slices.Delete(slices.Clone(m.Read), i, i+1)
+			}
+		}
 		t.next = &m
 	case engine.ToolCall:
 		t, err := find(m.Conversation)
@@ -426,7 +440,8 @@ func (a *agent) next() error {
 		case t.next != nil:
 			m := *t.next
 			t.calling, t.next = true, nil
-			a.do(t, func() (any, error) { return t.callModel(m) })
+			tasks := a.taskSummary()
+			a.do(t, func() (any, error) { return t.callModel(m, tasks) })
 		case len(t.tools) > 0 && t.pending == nil:
 			c := t.tools[0]
 			t.tools = t.tools[1:]
@@ -435,6 +450,23 @@ func (a *agent) next() error {
 		}
 	}
 	return nil
+}
+
+const tasksPrefix = "Your current tasks: "
+
+// taskSummary names the agent's tasks, for its general conversation.
+func (a *agent) taskSummary() string {
+	var names []string
+	for _, t := range a.talks {
+		if t.Kind == "task" {
+			names = append(names, t.Task.Name)
+		}
+	}
+	if len(names) == 0 {
+		return tasksPrefix + "none."
+	}
+	slices.Sort(names)
+	return tasksPrefix + strings.Join(names, ", ") + "."
 }
 
 func pauseReason(err error) string {

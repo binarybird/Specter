@@ -34,6 +34,11 @@ type Control interface {
 	CommitResult(ctx context.Context, ref control.AgentRef, conversation string, m model.Message) error
 	FinishTask(ctx context.Context, ref control.AgentRef, conversation string, r control.Result, record ...model.Message) error
 	BlockTask(ctx context.Context, ref control.AgentRef, conversation, reason string, over *control.Limit, record ...model.Message) error
+	SendMessage(ctx context.Context, ref control.AgentRef, conversation string, m control.Outgoing, record control.Record) (control.Accepted, error)
+	Reply(ctx context.Context, ref control.AgentRef, conversation string, number int64, m control.Outgoing, decline bool, record control.Record) error
+	Answers(ctx context.Context, ref control.AgentRef, conversation string, numbers []int64, record func([]control.Answer) model.Message) (done bool, err error)
+	SetTimer(ctx context.Context, ref control.AgentRef, conversation string, after time.Duration, note string, record ...model.Message) error
+	Contacts(ctx context.Context, agentUID, query string) (control.ContactList, error)
 	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error
 }
 

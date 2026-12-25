@@ -60,9 +60,14 @@ func specterd(t *testing.T, data, script string) *daemon {
 				ready <- url
 			}
 		}
+		close(ready) // it has exited
 	}()
 	select {
 	case d.url = <-ready:
+		if d.url == "" {
+			d.cmd.Wait()
+			t.Fatal("specterd ended instead of starting")
+		}
 	case <-time.After(60 * time.Second):
 		d.cmd.Process.Kill()
 		t.Fatal("specterd did not start")
@@ -116,6 +121,7 @@ func (d *daemon) until(path, text string) string {
 }
 
 func TestKillDuringModelCall(t *testing.T) {
+	t.Parallel()
 	data := filepath.Join(t.TempDir(), "link") // a symbolic link must not hide the leftover PostgreSQL
 	if err := os.Symlink(t.TempDir(), data); err != nil {
 		t.Fatal(err)
@@ -162,5 +168,40 @@ func TestKillDuringModelCall(t *testing.T) {
 	}
 	if n := strings.Count(d.request("GET", "/v1/projects/default/audit?action=task.finished", ""), `"task.finished"`); n != 1 {
 		t.Errorf("%d task.finished entries", n)
+	}
+}
+
+func TestKillWhileWaiting(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	script := filepath.Join(data, "script.yaml")
+	os.WriteFile(script, []byte(`replies:
+  - {match: You are r1/lead-0, toolCalls: [{name: ask, args: {to: writer, text: "Which color?"}}]}
+  - {match: You are r1/writer, delay: 2s, toolCalls: [{name: reply, args: {message: $message, text: Blue is the answer to $message}}]}
+  - {match: You are r1/writer, text: Answered.}
+  - {match: [You are r1/lead-0, Blue is the answer to m1], toolCalls: [{name: task_complete, args: {text: Survived.}}]}
+`), 0o600)
+	b, _ := os.ReadFile("../../internal/spec/testdata/small-team.yaml")
+	objs, problems := spec.Decode("x", strings.NewReader(string(b)+
+		"---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: small, task: {input: {text: Say hello}}}\n"))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	body, _ := json.Marshal(map[string]any{"objects": objs})
+	const run = "/v1/projects/default/teamruns/r1"
+	d := specterd(t, data, script)
+	d.request("POST", "/v1/apply", string(body))
+	d.until(run, `"turns":2`) // the lead waits, and the writer is about to answer
+	d.cmd.Process.Kill()
+	d.cmd.Wait()
+
+	d = specterd(t, data, script)
+	defer d.stop()
+	if s := d.until(run, `"phase":"Succeeded"`); !strings.Contains(s, "Survived.") {
+		t.Error(s)
+	}
+	transcript := d.request("GET", run+"/transcript", "")
+	if n := strings.Count(transcript, "Blue is the answer to m1"); n != 1 || strings.Contains(transcript, "m2") {
+		t.Errorf("the answer appears %d times: %s", n, transcript)
 	}
 }

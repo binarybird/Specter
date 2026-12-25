@@ -103,3 +103,30 @@ func TestScriptChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestScriptMatchesAll(t *testing.T) {
+	s, err := LoadScript(strings.NewReader("replies:\n  - {match: [one, two], text: both}\n  - {match: one, toolCalls: [{name: reply, args: {message: $message, deep: [see $message]}}]}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(texts ...string) Message {
+		var ms []Message
+		for _, x := range texts {
+			ms = append(ms, Message{Role: "user", Text: x})
+		}
+		m, _, err := s.Call(context.Background(), Request{Messages: ms})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if m := ask("one", "two"); m.Text != "both" {
+		t.Errorf("%+v", m)
+	}
+	if m := ask("one", "Message m3 from a", "Message m12 from b"); m.ToolCalls[0].Args != `{"deep":["see m12"],"message":"m12"}` {
+		t.Errorf("%+v", m)
+	}
+	if _, err := LoadScript(strings.NewReader("replies:\n  - {match: {a: b}}\n")); err == nil {
+		t.Error("a map was accepted")
+	}
+}

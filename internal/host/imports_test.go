@@ -2,6 +2,7 @@ package host
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,8 +32,8 @@ func TestOnlyActorImportsErgo(t *testing.T) {
 }
 
 func TestToolsDeclareAudit(t *testing.T) {
-	for _, tool := range builtinTools {
-		if len(tool.AuditActions) == 0 {
+	for _, tool := range slices.Concat(taskTools, messageTools) {
+		if tool.AuditActions == nil { // an empty list says that it records nothing
 			t.Errorf("%s declares no audit actions", tool.Name)
 		}
 		for _, a := range tool.AuditActions {

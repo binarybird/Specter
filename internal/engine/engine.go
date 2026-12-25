@@ -26,7 +26,8 @@ type FromEngine interface{ fromEngine() }
 type (
 	Hello struct{ Protocol int }
 	// ModelCall adds messages to a conversation and asks for the next reply.
-	// Read names the delivered messages that are among those added.
+	// Read names the delivered messages among those added, which come first and
+	// in the same order.
 	ModelCall struct {
 		Conversation string
 		Append       []model.Message

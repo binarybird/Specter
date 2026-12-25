@@ -1,7 +1,9 @@
 package host
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,14 +19,51 @@ func opening(a control.Assignment, kind string, tools []builtinTool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s, an agent run by Specter. Your role: %s\n", a.Address, a.Role.Description)
 	fmt.Fprintf(&b, "Your tools: %s. Any other tool is refused.\n", toolNames(tools))
-	if l := limits(a.Role.Budget); l != "" {
+	if l := limits(a.Role.Budget); l != "" && kind != "general" {
 		fmt.Fprintf(&b, "Your limit for this task: %s.\n", l)
 	}
-	b.WriteString("Finish by calling task_complete. Text outside a tool call is not delivered to anyone.\n")
+	if kind == "task" {
+		b.WriteString("Finish by calling task_complete. ")
+	}
+	b.WriteString("Text outside a tool call is not delivered to anyone.\n")
+	b.WriteString(contacts(a))
 	for _, r := range a.RuleSets {
 		b.WriteString("\n" + strings.TrimSpace(r.Text) + "\n")
 	}
 	b.WriteString("\n" + strings.TrimSpace(a.Role.Prompt.Text) + "\n")
+	return b.String()
+}
+
+// contacts says whom an agent may message, when the run started.
+func contacts(a control.Assignment) string {
+	if len(a.Contacts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("You may message:\n")
+	used := map[string]bool{}
+	for _, c := range a.Contacts {
+		var kinds, types []string
+		for _, m := range c.Allowed {
+			kinds = append(kinds, m.Kind)
+			for _, t := range m.Types {
+				if used[t] = true; !slices.Contains(types, t) {
+					types = append(types, t)
+				}
+			}
+		}
+		fmt.Fprintf(&b, "- %s: %s (%s; types: %s)\n", c.Address, c.Description, strings.Join(kinds, ", "), strings.Join(types, ", "))
+	}
+	heading := "The data of these message types must match its JSON Schema:\n"
+	for _, t := range a.Team.MessageTypes {
+		if used[t.Name] {
+			var v any
+			json.Unmarshal(t.Schema, &v) // it was checked when the team was applied
+			schema, _ := json.Marshal(v)
+			fmt.Fprintf(&b, "%s- %s: %s\n", heading, t.Name, schema)
+			heading = ""
+		}
+	}
 	return b.String()
 }
 
@@ -45,7 +84,12 @@ func limits(b spec.Budget) string {
 }
 
 // firstMessage says what a conversation is about. Like the opening, it must not vary.
-func firstMessage(c control.Conversation) model.Message { return taskMessage(*c.Task) }
+func firstMessage(c control.Conversation) model.Message {
+	if c.Kind == "general" {
+		return model.Message{Role: "user", Text: "This is your general conversation. Messages that concern none of your tasks arrive here. When you have dealt with them, stop."}
+	}
+	return taskMessage(*c.Task)
+}
 
 func taskMessage(t control.Task) model.Message {
 	text := "Your task:\n" + t.Input.Text

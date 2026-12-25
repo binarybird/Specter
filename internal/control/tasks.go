@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/policy"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -69,6 +70,8 @@ type Assignment struct {
 	Endpoint spec.ModelEndpoint
 	Team     spec.Team
 	Run      Run
+	Contacts []Contact // whom it may message, without their agents
+	Askable  bool      // somebody may ask it
 }
 
 // AgentRef identifies one start of an agent. Writes from an older start are refused.
@@ -220,6 +223,12 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 	a.Team = p.team()
 	if a.Role, err = p.role(a.Member); err != nil {
 		return a, err
+	}
+	a.Contacts = contactList(&a.Team, a.Member, idx, nil, p.describe, "").Contacts
+	for _, m := range a.Team.Members {
+		for _, k := range policy.Permitted(&a.Team, m.Name, []string{a.Member}) {
+			a.Askable = a.Askable || k.Kind == "ask" && (m.Name != a.Member || m.Count.Initial > 1)
+		}
 	}
 	type named struct {
 		name string

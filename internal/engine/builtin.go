@@ -146,6 +146,10 @@ func (b *builtin) resume(ctx context.Context, m Opened) error {
 		last--
 	}
 	if last < 0 {
+		if m.Kind == "general" { // it begins with a message, which is on its way
+			t.resting = true
+			return nil
+		}
 		return b.callModel(ctx, t, "")
 	}
 	reply := m.History[last]

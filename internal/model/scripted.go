@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +25,7 @@ type Scripted struct {
 }
 
 type scriptReply struct {
-	Match     string `yaml:"match"` // text that the request must contain
+	Match     texts  `yaml:"match"` // text that the request must contain, or a list of texts
 	Text      string `yaml:"text"`
 	ToolCalls []struct {
 		Name string         `yaml:"name"`
@@ -37,6 +39,19 @@ type scriptReply struct {
 	Delay time.Duration `yaml:"delay"`
 	Error string        `yaml:"error"` // temporary or permanent; given once, then the next reply
 }
+
+type texts []string
+
+func (t *texts) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*t = texts{n.Value}
+		return nil
+	}
+	return n.Decode((*[]string)(t))
+}
+
+// newest finds the messages that a request mentions, for $message.
+var newest = regexp.MustCompile(`(?:Message|Sent as) (m\d+)`)
 
 func LoadScript(r io.Reader) (*Scripted, error) {
 	var f struct {
@@ -63,6 +78,9 @@ func (s *Scripted) Call(ctx context.Context, r Request) (Message, *Usage, error)
 	text := r.System
 	for _, m := range r.Messages {
 		text += "\n" + m.Text
+		for _, t := range m.ToolResults {
+			text += "\n" + t.Error + " " + t.Text
+		}
 		if m.Role == "assistant" {
 			n++
 		}
@@ -94,6 +112,9 @@ func (s *Scripted) Call(ctx context.Context, r Request) (Message, *Usage, error)
 				return Message{}, nil, fmt.Errorf("script: arguments of %s: %w", c.Name, err)
 			}
 			args = string(b)
+			if found := newest.FindAllStringSubmatch(text, -1); found != nil {
+				args = strings.ReplaceAll(args, "$message", found[len(found)-1][1])
+			}
 		}
 		m.ToolCalls = append(m.ToolCalls, ToolCall{ID: fmt.Sprintf("call-%d-%d", n+1, i+1), Name: c.Name, Args: args})
 	}
@@ -110,7 +131,7 @@ func (s *Scripted) choose(n int, text string) (scriptReply, error) {
 	defer s.mu.Unlock()
 	position := 0
 	for i, r := range s.replies {
-		if !strings.Contains(text, r.Match) {
+		if slices.ContainsFunc(r.Match, func(m string) bool { return !strings.Contains(text, m) }) {
 			continue
 		}
 		if r.Error != "" {

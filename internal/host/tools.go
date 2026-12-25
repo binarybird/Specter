@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"specter.dev/specter/internal/control"
@@ -13,7 +14,7 @@ import (
 type builtinTool struct {
 	model.Tool
 	AuditActions []string // what a call may record
-	Run          func(ctx context.Context, u use) (outcome, error)
+	Run          func(ctx context.Context, u *use) (outcome, error)
 	// Offered says whether an agent has the tool in a kind of conversation.
 	Offered func(a control.Assignment, kind string) bool
 }
@@ -25,19 +26,20 @@ type use struct {
 	conv  control.Conversation
 	call  model.ToolCall
 	agent control.Assignment
+
+	kept     *model.ToolResult // the result, if it was stored with the effect
+	refused  bool              // the kept result says that nothing was sent
+	consumed []string          // messages that the result contains
 }
 
 // args reads the call's arguments, which fit the tool's schema.
-func (u use) args(into any) error { return json.Unmarshal([]byte(u.call.Args), into) }
+func (u *use) args(into any) error { return json.Unmarshal([]byte(u.call.Args), into) }
 
 // result is the record of the call, stored together with its effect.
-func (u use) result(text string) model.Message {
-	return resultMessage(model.ToolResult{CallID: u.call.ID, Text: text})
-}
+func (u *use) result(text string) model.Message { return u.keep(model.ToolResult{Text: text}) }
 
-// outcome is what a call leads to. Text must be what was stored.
+// outcome is what follows from a call.
 type outcome struct {
-	Text    string
 	Ends    bool // the conversation is over
 	Rest    bool // nothing to do until something is delivered
 	Pending bool // no result yet; run the call again after the next change
@@ -45,7 +47,7 @@ type outcome struct {
 
 func inTask(_ control.Assignment, kind string) bool { return kind == "task" }
 
-var builtinTools = []builtinTool{
+var taskTools = []builtinTool{
 	{
 		Tool: model.Tool{Name: "task_complete", Description: "Finish your task and hand in the result. This ends your work.",
 			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["text"],"properties":{` +
@@ -53,13 +55,12 @@ var builtinTools = []builtinTool{
 				`"data":{"description":"Structured result, if the task asks for one"}}}`)},
 		AuditActions: []string{"task.finished", "run.finished"},
 		Offered:      inTask,
-		Run: func(ctx context.Context, u use) (outcome, error) {
+		Run: func(ctx context.Context, u *use) (outcome, error) {
 			var r control.Result
 			if err := u.args(&r); err != nil {
 				return outcome{}, err
 			}
-			out := outcome{Text: "The task is complete.", Ends: true}
-			return out, u.c.FinishTask(ctx, u.ref, u.conv.UID, r, u.result(out.Text))
+			return outcome{Ends: true}, u.c.FinishTask(ctx, u.ref, u.conv.UID, r, u.result("The task is complete."))
 		},
 	},
 	{
@@ -68,13 +69,12 @@ var builtinTools = []builtinTool{
 				`"reason":{"type":"string","minLength":1,"description":"What is missing"}}}`)},
 		AuditActions: []string{"task.blocked"},
 		Offered:      inTask,
-		Run: func(ctx context.Context, u use) (outcome, error) {
+		Run: func(ctx context.Context, u *use) (outcome, error) {
 			var in struct{ Reason string }
 			if err := u.args(&in); err != nil {
 				return outcome{}, err
 			}
-			out := outcome{Text: "The task is blocked.", Rest: true}
-			return out, u.c.BlockTask(ctx, u.ref, u.conv.UID, in.Reason, nil, u.result(out.Text))
+			return outcome{Rest: true}, u.c.BlockTask(ctx, u.ref, u.conv.UID, in.Reason, nil, u.result("The task is blocked."))
 		},
 	},
 }
@@ -83,7 +83,7 @@ var builtinTools = []builtinTool{
 // only on what the run is pinned to, so it never changes.
 func toolsFor(a control.Assignment, kind string) []builtinTool {
 	var ts []builtinTool
-	for _, t := range builtinTools {
+	for _, t := range slices.Concat(taskTools, messageTools) {
 		if t.Offered(a, kind) {
 			ts = append(ts, t)
 		}

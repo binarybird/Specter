@@ -112,3 +112,9 @@ func (p pinned) role(member string) (spec.Role, error) {
 	}
 	return spec.Role{}, fmt.Errorf("the snapshot has no member %s", member)
 }
+
+// describe gives a member's description from its role.
+func (p pinned) describe(member string) string {
+	role, _ := p.role(member) // it was checked when the team was applied
+	return role.Description
+}

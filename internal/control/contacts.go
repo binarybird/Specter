@@ -174,10 +174,7 @@ func (c *Control) Contacts(ctx context.Context, agent, query string) (l ContactL
 			return err
 		}
 		team := p.team()
-		l = contactList(&team, member, idx, agents, func(m string) string {
-			role, _ := p.role(m) // it was checked when the team was applied
-			return role.Description
-		}, query)
+		l = contactList(&team, member, idx, agents, p.describe, query)
 		return nil
 	})
 	return l, err

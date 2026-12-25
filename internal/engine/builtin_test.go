@@ -245,3 +245,13 @@ func TestFailedCallKeepsMessages(t *testing.T) {
 	r.in <- deliver("b")
 	r.want(readCall("a", "b"))
 }
+
+// A general conversation begins with a message, so after a crash in its first
+// call it waits until that is delivered again.
+func TestGeneralWaitsForMessage(t *testing.T) {
+	r := start(t)
+	r.in <- Opened{Conversation: "t", Kind: "general"}
+	r.quiet()
+	r.in <- deliver("a")
+	r.want(readCall("a"))
+}

@@ -33,19 +33,21 @@ type talk struct {
 	tools   []model.ToolCall
 	pending *model.ToolCall // waits for something outside the conversation
 	missed  bool            // something changed while the call was looking for it
+	taken   map[string]bool // messages that a tool result contained
 }
 
 func newTalk(a *agent, c control.Conversation, history []model.Message) *talk {
 	ctx, cancel := context.WithCancel(a.ctx)
 	tools := toolsFor(a.Assignment, c.Kind)
-	return &talk{Conversation: c, a: a, ctx: ctx, cancel: cancel, history: history,
+	return &talk{Conversation: c, a: a, ctx: ctx, cancel: cancel, history: history, taken: map[string]bool{},
 		allowed: tools, opening: opening(a.Assignment, c.Kind, tools)}
 }
 
 func (t *talk) busy() bool { return t.calling || t.acting || t.next != nil || len(t.tools) > 0 }
 
-// callModel makes one step of the conversation: reserve, call, commit.
-func (t *talk) callModel(m engine.ModelCall) (any, error) {
+// callModel makes one step of the conversation: reserve, call, commit. A
+// general conversation is told which tasks the agent has.
+func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 	a, c := t.a, t.a.h.Control
 	tools := toolList(t.allowed)
 	for start, n := time.Now(), 1; ; n++ {
@@ -62,6 +64,9 @@ func (t *talk) callModel(m engine.ModelCall) (any, error) {
 			return called{talk: t, failed: true, pause: pauseReason(err)}, unlessPaused(err)
 		}
 		add := slices.Clone(m.Append)
+		if t.Kind == "general" && len(m.Read) > 0 && !t.said(tasks) {
+			add = append([]model.Message{{Role: "user", Text: tasks}}, add...)
+		}
 		for _, l := range r.Near {
 			if !t.warned(l) {
 				add = append(add, warning(l))
@@ -106,6 +111,16 @@ func (t *talk) callModel(m engine.ModelCall) (any, error) {
 func (t *talk) block(reason string, over *control.Limit) (any, error) {
 	err := t.a.h.Control.BlockTask(t.ctx, t.a.ref, t.UID, reason, over)
 	return acted{talk: t, silent: true, pause: pauseReason(err)}, unlessPaused(err)
+}
+
+// said reports whether the last summary of the agent's tasks was this one.
+func (t *talk) said(tasks string) bool {
+	for i := len(t.history) - 1; i >= 0; i-- {
+		if m := t.history[i]; m.Role == "user" && strings.HasPrefix(m.Text, tasksPrefix) {
+			return m.Text == tasks
+		}
+	}
+	return false
 }
 
 func (t *talk) warned(l control.Limit) bool {
@@ -160,11 +175,16 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 		r.result.Error, r.result.Text = "ToolInvalidArguments", problem
 		return r, c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
 	}
-	out, err := t.allowed[i].Run(t.ctx, use{c, ref, t.Conversation, call, t.a.Assignment})
+	u := &use{c: c, ref: ref, conv: t.Conversation, call: call, agent: t.a.Assignment}
+	out, err := t.allowed[i].Run(t.ctx, u)
+	r.consumed = u.consumed
 	var e *control.Error
 	switch {
 	case err == nil:
-		r.result.Text, r.ended, r.rest, r.pending = out.Text, out.Ends, out.Rest, out.Pending
+		r.ended, r.rest, r.pending = out.Ends, out.Rest, out.Pending
+		if u.kept != nil {
+			r.result = *u.kept
+		}
 		return r, nil
 	case pauseReason(err) != "":
 		r.pause = pauseReason(err)
@@ -173,11 +193,14 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 		return nil, err
 	}
 	// Anything else is for the model to deal with.
+	if u.refused {
+		r.denied, r.result = true, *u.kept // and it is stored already
+		return r, nil
+	}
 	r.result.Error, r.result.Text = e.Code, e.Message
 	if e.Code == "InvalidResult" {
 		r.result.Error = "ToolInvalidArguments"
 	}
-	r.denied = e.Code == "Denied"
 	return r, c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
 }
 
