@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -166,5 +167,21 @@ func TestDenyTool(t *testing.T) {
 	e := es[len(es)-1]
 	if e.Action != "tool.denied" || e.Outcome != "denied" || e.Target.Name != "fly" || e.Context.ToolCall != "c1" || e.Details["argumentsSize"] != float64(len(long)) {
 		t.Errorf("entry %+v", e)
+	}
+}
+
+// The audit log holds no message bodies, not even of messages never sent.
+func TestDeniedMessageStaysOut(t *testing.T) {
+	c, pool := planned(t, delegating, "")
+	ref, v := at(t, c, "root")
+	for _, name := range []string{"send", "ask", "reply"} {
+		if err := c.DenyTool(ctx, ref, v.UID, model.ToolCall{ID: name, Name: name, Args: `{"text":"private words"}`}, "ToolDenied"); err != nil {
+			t.Fatal(err)
+		}
+		_, e := countOf(t, pool, "tool.denied")
+		b, _ := json.Marshal(e)
+		if strings.Contains(string(b), "private") || !strings.Contains(string(b), "argumentsHash") {
+			t.Errorf("%s: %s", name, b)
+		}
 	}
 }

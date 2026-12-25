@@ -93,7 +93,7 @@ func taskRows(tasks []control.Task) (rows [][]string) {
 	add = func(parent, indent string) {
 		for _, t := range tasks {
 			if t.Parent == parent {
-				rows = append(rows, []string{indent + t.Name, withReason(t.Phase, t.Reason), assignee(t)})
+				rows = append(rows, []string{indent + t.Name, withReason(t.Phase, t.Why()), assignee(t)})
 				add(t.Name, indent+"  ")
 			}
 		}
@@ -111,7 +111,7 @@ func (c *cli) taskShow(run, name string) error {
 		if t.Name != name {
 			continue
 		}
-		rows := [][]string{{"task", t.Name}, {"phase", withReason(t.Phase, t.Reason)}, {"assignee", assignee(t)}}
+		rows := [][]string{{"task", t.Name}, {"phase", withReason(t.Phase, t.Why())}, {"assignee", assignee(t)}}
 		add := func(name, value string) {
 			if value != "" {
 				rows = append(rows, []string{name, value})

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -207,24 +208,49 @@ func reminder(ctx context.Context, q queryer, t talk) (string, error) {
 		if t.kind == "task" && t.task.Phase != "Running" {
 			return "", nil
 		}
-		var expects bool
-		err := q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM timers WHERE conversation_uid = $1)
-			OR EXISTS (SELECT FROM inbox WHERE from_conversation = $1 AND kind = 'ask' AND NOT answered)
-			OR EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted')
-			OR EXISTS (SELECT FROM tasks s WHERE $3 AND s.parent_uid = $2 AND (s.phase IN ('Queued', 'Running', 'InReview') OR s.phase = 'Pending'
-				AND NOT EXISTS (SELECT FROM tasks t WHERE t.uid = ANY(s.depends_on) AND`+unfinished+`)))`, t.uid, t.task.UID, t.kind == "task").Scan(&expects)
-		if err != nil || expects {
+		if wake, err := wakesItself(ctx, q, t.uid); err != nil || wake {
 			return "", err
 		}
 		if t.kind == "review" {
 			return reviewReminder, nil
 		}
-		var blocked string
-		err = q.QueryRow(ctx, `SELECT coalesce(string_agg(name, ', ' ORDER BY position), '') FROM tasks WHERE parent_uid = $1 AND phase = 'Blocked'`, t.task.UID).Scan(&blocked)
-		if err != nil || blocked == "" {
-			return Reminder, err
+		subtasks, err := getTasks(ctx, q, `t.parent_uid = $1 AND`+unfinished+`ORDER BY t.position`, t.task.UID)
+		if err != nil {
+			return "", err
 		}
-		return Reminder + " Blocked subtasks: " + blocked + ". Nothing else is in progress, so they will not go on without you.", nil
+		open := map[string]bool{}
+		for _, s := range subtasks {
+			open[s.Name] = true
+		}
+		var blocked, untaken []string
+		for _, s := range subtasks {
+			switch s.Phase {
+			case "Running", "InReview":
+				return "", nil // if its agent is paused, that is for the operator to end
+			case "Pending":
+				if !slices.ContainsFunc(s.DependsOn, func(d string) bool { return open[d] }) {
+					return "", nil
+				}
+			case "Queued":
+				if ok, err := canBeTaken(ctx, q, s); err != nil || ok {
+					return "", err
+				}
+				untaken = append(untaken, s.Name)
+			case "Blocked":
+				blocked = append(blocked, s.Name)
+			}
+		}
+		text := Reminder
+		if blocked != nil {
+			text += " Blocked subtasks: " + strings.Join(blocked, ", ") + "."
+		}
+		if untaken != nil {
+			text += " Subtasks that no agent can take, because of blocked tasks or failed agents: " + strings.Join(untaken, ", ") + "."
+		}
+		if text != Reminder {
+			text += " Nothing else is in progress, so they will not go on without you."
+		}
+		return text, nil
 	case "general":
 		var owed []string
 		err := q.QueryRow(ctx, `SELECT coalesce(array_agg('m' || number ORDER BY number), '{}') FROM inbox
@@ -232,9 +258,39 @@ func reminder(ctx context.Context, q queryer, t talk) (string, error) {
 		if err != nil || len(owed) == 0 {
 			return "", err
 		}
+		if wake, err := wakesItself(ctx, q, t.uid); err != nil || wake {
+			return "", err
+		}
 		return "Text outside a tool call is not delivered to anyone. Use reply to answer " + strings.Join(owed, ", ") + ", or to decline.", nil
 	}
 	return "", nil
+}
+
+// wakesItself reports whether something other than a subtask will wake a
+// conversation: a timer, an answer or an unread message.
+func wakesItself(ctx context.Context, q queryer, conversation string) (yes bool, err error) {
+	err = q.QueryRow(ctx, `SELECT`+wakes+`FROM conversations v WHERE v.uid = $1`, conversation).Scan(&yes)
+	return yes, err
+}
+
+// canBeTaken reports whether an agent can take a queued task, now or once it
+// has finished other work. Blocked tasks may keep an agent's places for ever.
+func canBeTaken(ctx context.Context, q queryer, t Task) (yes bool, err error) {
+	run, err := getRun(ctx, q, t.runUID, "")
+	if err != nil {
+		return false, err
+	}
+	p, err := loadSnapshot(ctx, q, run.Snapshot)
+	if err != nil {
+		return false, err
+	}
+	role, err := p.role(t.Member)
+	if err != nil {
+		return false, err
+	}
+	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM agents a WHERE a.run_uid = $1 AND a.member = $2 AND ($3::uuid IS NULL OR a.uid = $3) AND a.state NOT IN ('Failed', 'Stopped')
+		AND (SELECT count(*) FROM tasks b WHERE b.agent_uid = a.uid AND b.phase = 'Blocked') < $4)`, t.runUID, t.Member, null(t.agentUID), role.MaxConcurrentTasks).Scan(&yes)
+	return yes, err
 }
 
 // Turns returns a conversation in order.

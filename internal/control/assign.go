@@ -46,6 +46,9 @@ func (c *Control) CreateTask(ctx context.Context, ref AgentRef, conversation str
 		if !team.HasPower(t.task.Member, member, "assign") {
 			return refuse("Denied", "you may not give tasks to %s", member)
 		}
+		if n.Name == spec.RootTask {
+			return refuse("InvalidRequest", "%s is the name of a run's own task. Choose another", n.Name)
+		}
 		if !spec.ValidName(n.Name) {
 			return refuse("InvalidRequest", "a task's name has lowercase letters, digits and hyphens, 63 characters at most")
 		}
@@ -211,6 +214,9 @@ func (w *write) tellCreator(ctx context.Context, run Run, t Task, phase, reason 
 		case reason == agentFailed:
 			text += "is blocked: its agent has failed, and only an operator can restart it. Cancel it, or wait."
 		default:
+			if reason == agentBlocked {
+				reason = t.Note
+			}
 			text += "is blocked: " + reason + "\nIt goes on when its agent gets a message about it."
 		}
 	default:

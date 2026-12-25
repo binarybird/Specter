@@ -94,11 +94,12 @@ var assignTools = []builtinTool{
 				Parent   string `json:"parent,omitempty"`
 				Phase    string `json:"phase"`
 				Reason   string `json:"reason,omitempty"`
+				Note     string `json:"note,omitempty"`
 				Deadline string `json:"deadline"`
 			}
 			lines := []line{}
 			for _, t := range all {
-				l := line{t.Name, t.Member, t.Parent, t.Phase, t.Reason, t.Deadline.UTC().Format("2006-01-02T15:04:05Z")}
+				l := line{t.Name, t.Member, t.Parent, t.Phase, t.Reason, t.Note, t.Deadline.UTC().Format("2006-01-02T15:04:05Z")}
 				if t.Agent != "" {
 					l.Assignee = t.Agent
 				}

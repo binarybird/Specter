@@ -113,7 +113,7 @@ func TestFollowTeam(t *testing.T) {
 	check("r1  Running", "  root  Pending  lead", "  build  Running  r1/writer-0")
 	s.Agents[0].State = "Idle"
 	check()
-	s.Tasks[1].Phase, s.Tasks[1].Reason = "Blocked", "No\n\x1bpen"
+	s.Tasks[1].Phase, s.Tasks[1].Reason, s.Tasks[1].Note = "Blocked", "AgentBlocked", "No\n\x1bpen"
 	check("  build  Blocked: No pen  r1/writer-0")
 	s.Agents[0].State, s.Agents[0].Reason = "Paused", "PausedByOperator"
 	check("  r1/writer-0  Paused: PausedByOperator")
@@ -137,6 +137,8 @@ func TestStuckTeam(t *testing.T) {
 	outer := limited
 	outer.Limit = &control.Limit{Level: "task", Task: "root", Field: "tokens", Max: 500}
 	review := task("a", "writer", "writer-0", "InReview", "")
+	waits := agent("lead-0", "Active", "")
+	waits.Waiting = true
 	for name, tt := range map[string]struct {
 		tasks  []control.Task
 		agents []control.AgentStatus
@@ -155,7 +157,11 @@ func TestStuckTeam(t *testing.T) {
 		"in review":           {[]control.Task{review}, []control.AgentStatus{agent("writer-0", "Idle", ""), agent("checker-0", "Idle", "")}, nil},
 		"role limit":          {[]control.Task{limited}, []control.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a", "role's limit of 10 turns", "specter task cancel r1/a"}},
 		"limit of the parent": {[]control.Task{outer}, []control.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a", "limit of task root, 500 tokens"}},
-		"rejected":            {[]control.Task{task("a", "writer", "writer-0", "Blocked", "ReviewRejected")}, []control.AgentStatus{agent("writer-0", "Idle", "")}, []string{"ReviewRejected", "specter task resume r1/a"}},
+		"lead waits for a paused agent": {[]control.Task{task("root", "lead", "lead-0", "Running", ""), task("a", "writer", "writer-0", "Running", "")},
+			[]control.AgentStatus{waits, agent("writer-0", "Paused", "ModelError")}, []string{"r1/writer-0", "ModelError"}},
+		"lead waits for a busy agent": {[]control.Task{task("root", "lead", "lead-0", "Running", ""), task("a", "writer", "writer-0", "Running", "")},
+			[]control.AgentStatus{waits, agent("writer-0", "Active", "")}, nil},
+		"rejected": {[]control.Task{task("a", "writer", "writer-0", "Blocked", "ReviewRejected")}, []control.AgentStatus{agent("writer-0", "Idle", "")}, []string{"ReviewRejected", "specter task resume r1/a"}},
 	} {
 		err := cannotGoOn(&control.RunStatus{Run: control.Run{Name: "r1", Phase: "Running"}, Tasks: tt.tasks, Agents: tt.agents})
 		if (err != nil) != (tt.want != nil) {
@@ -167,6 +173,11 @@ func TestStuckTeam(t *testing.T) {
 				t.Errorf("%s: no %q in %v", name, w, err)
 			}
 		}
+	}
+	forged := task("a", "writer", "writer-0", "Blocked", "AgentBlocked")
+	forged.Note = "x\nspecter: r1 succeeded"
+	if err := cannotGoOn(&control.RunStatus{Run: control.Run{Name: "r1"}, Tasks: []control.Task{forged}}); strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "x specter:") {
+		t.Errorf("%q", err)
 	}
 	root := limited
 	root.Name = "root"

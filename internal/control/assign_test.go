@@ -251,3 +251,164 @@ func TestBudgetStaysBlocked(t *testing.T) {
 		t.Errorf("%d task.blocked entries", n)
 	}
 }
+
+const twoPlans = crew + openRules + "  hierarchy:\n    - {supervisor: lead, over: [writer, checker], powers: [assign, cancel]}\n" +
+	"  plan:\n    - {name: main, assignee: lead, input: Lead}\n    - {name: other, assignee: checker, input: Other}\n"
+
+// A lead must not wait for a subtask that no agent can take.
+func TestQueuedBehindBlocked(t *testing.T) {
+	limit := &Limit{Level: "role", Field: "turns", Used: 10, Max: 10}
+	for name, block := range map[string]func(*Control, AgentRef, string) error{
+		"help": func(c *Control, ref AgentRef, v string) error { return c.BlockTask(ctx, ref, v, "Help", nil) },
+		"limit": func(c *Control, ref AgentRef, v string) error {
+			return c.BlockTask(ctx, ref, v, "BudgetExceeded", limit)
+		},
+		"crash": func(c *Control, ref AgentRef, _ string) error {
+			return c.SetAgentState(ctx, ref, "Failed", "CrashLimit")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := planned(t, delegating, "")
+			create(t, c, NewTask{Name: "a", Assignee: "checker", Text: "a"})
+			create(t, c, NewTask{Name: "b", Assignee: "checker", Text: "b"})
+			ref, v := at(t, c, "root")
+			if n := readAll(t, c, ref, v.UID); n != "" {
+				t.Fatalf("reminded too early: %q", n)
+			}
+			kref, k := at(t, c, "a")
+			if err := block(c, kref, k.UID); err != nil {
+				t.Fatal(err)
+			}
+			tick(t, c)
+			if n := readAll(t, c, ref, v.UID); !strings.Contains(n, "Blocked subtasks: a.") || !strings.Contains(n, "no agent can take") || !strings.Contains(n, " b.") {
+				t.Errorf("reminder %q", n)
+			}
+		})
+	}
+}
+
+// The lead rests already when its subtask gets stuck, and nothing else tells it.
+func TestStuckWhileResting(t *testing.T) {
+	c, _ := planned(t, twoPlans, "")
+	ref, v := at(t, c, "main")
+	if err := c.CreateTask(ctx, ref, v.UID, NewTask{Name: "b", Assignee: "checker", Text: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	tick(t, c)
+	if n := readAll(t, c, ref, v.UID); n != "" {
+		t.Fatalf("reminded too early: %q", n)
+	}
+	tick(t, c)
+	if got := notices(t, c, "main"); got != "" {
+		t.Fatalf("told too early: %s", got)
+	}
+	kref, k := at(t, c, "other")
+	if err := c.BlockTask(ctx, kref, k.UID, "Help", nil); err != nil {
+		t.Fatal(err)
+	}
+	tick(t, c)
+	tick(t, c)
+	if got := notices(t, c, "main"); strings.Count(got, "no agent can take") != 1 {
+		t.Errorf("told %q", got)
+	}
+}
+
+func TestWaitingAgents(t *testing.T) {
+	c, _ := planned(t, delegating, "")
+	waiting := func() bool {
+		for _, a := range status(t, c, "r1").Agents {
+			if a.Address == "r1/lead-0" {
+				return a.State == "Active" && a.Waiting
+			}
+		}
+		return false
+	}
+	create(t, c, NewTask{Name: "a", Assignee: "writer", Text: "a"})
+	if waiting() {
+		t.Error("waiting before it rests")
+	}
+	ref, v := at(t, c, "root")
+	readAll(t, c, ref, v.UID)
+	if !waiting() {
+		t.Error("not waiting for its subtask")
+	}
+	if err := c.SetTimer(ctx, ref, v.UID, time.Minute, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if waiting() {
+		t.Error("its timer will wake it")
+	}
+}
+
+// What a model writes as its reason must not be taken for one of Specter's.
+func TestReasonIsOnlyText(t *testing.T) {
+	for _, word := range []string{agentFailed, "BudgetExceeded", reviewRejected, reviewStalled} {
+		t.Run(word, func(t *testing.T) {
+			c, _ := planned(t, delegating, "")
+			create(t, c, NewTask{Name: "a", Assignee: "writer", Text: "a"})
+			ref, v := at(t, c, "a")
+			if err := c.BlockTask(ctx, ref, v.UID, word, nil); err != nil {
+				t.Fatal(err)
+			}
+			tick(t, c)
+			if a := taskOf(t, c, "a"); a.Phase != "Blocked" || a.Reason != "AgentBlocked" || a.Note != word {
+				t.Errorf("task %+v", a)
+			}
+			if got := notices(t, c, "root"); !strings.Contains(got, "is blocked: "+word+"\n") {
+				t.Errorf("the lead was told %q", got)
+			}
+			if err := c.ResumeTask(ctx, by("r"), runKey("r1"), "a", "Go on."); err != nil {
+				t.Fatal(err)
+			}
+			if a := taskOf(t, c, "a"); a.Phase != "Running" || a.Note != "" {
+				t.Errorf("task %+v", a)
+			}
+		})
+	}
+}
+
+// A team without an entrypoint has no root task, but its name is still taken.
+func TestNoSubtaskNamedRoot(t *testing.T) {
+	c, _ := planned(t, twoPlans, "")
+	ref, v := at(t, c, "main")
+	wantCode(t, c.CreateTask(ctx, ref, v.UID, NewTask{Name: "root", Assignee: "writer", Text: "x"}), "InvalidRequest")
+}
+
+// Nobody can answer in a task that reached a fixed limit.
+func TestAsksToTaskAtItsLimit(t *testing.T) {
+	c, _ := planned(t, delegating, "")
+	create(t, c, NewTask{Name: "a", Assignee: "writer-0", Text: "a"})
+	ref, v := at(t, c, "root")
+	wref, w := at(t, c, "a")
+	read := mustSend(t, c, ref, v.UID, Outgoing{To: "writer-0", Kind: "ask", Text: "One?"})
+	readAll(t, c, wref, w.UID)
+	mustSend(t, c, ref, v.UID, Outgoing{To: "writer-0", Kind: "ask", Text: "Two?"})
+	if err := c.BlockTask(ctx, wref, w.UID, "BudgetExceeded", &Limit{Level: "role", Field: "turns", Used: 10, Max: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if got, done := answers(t, c, ref, v.UID, read.Number); !done || got[0].Error != "RecipientFailed" {
+		t.Errorf("%+v %v", got, done)
+	}
+	gref, g := general(t, c, "r1/writer-0")
+	if u := unreadIn(t, c, gref, g); len(u) != 1 || !strings.Contains(u[0].Text, "Two?") {
+		t.Errorf("unread %+v", u)
+	}
+}
+
+// An agent may wait for something of its own before it answers.
+func TestGeneralMayWait(t *testing.T) {
+	c, _ := planned(t, everyone, "")
+	lref, l := at(t, c, "l")
+	finish(t, c, "w0", Result{Text: "x"})
+	mustSend(t, c, lref, l.UID, Outgoing{To: "writer-0", Kind: "ask", Text: "When?"})
+	ref, g := general(t, c, "r1/writer-0")
+	if n := readAll(t, c, ref, g); !strings.Contains(n, "Use reply") {
+		t.Errorf("reminder %q", n)
+	}
+	if err := c.SetTimer(ctx, ref, g, time.Minute, "look"); err != nil {
+		t.Fatal(err)
+	}
+	if n := readAll(t, c, ref, g); n != "" {
+		t.Errorf("reminded while a timer is set: %q", n)
+	}
+}

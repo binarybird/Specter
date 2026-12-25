@@ -25,15 +25,16 @@ type talk struct {
 	opening string
 	allowed []builtinTool // what it may call; fixed, like the opening
 
-	history []model.Message
-	caching bool // the provider reported cached input last time
-	calling bool
-	acting  bool
-	next    *engine.ModelCall
-	tools   []model.ToolCall
-	pending *model.ToolCall // waits for something outside the conversation
-	missed  bool            // something changed while the call was looking for it
-	taken   map[string]bool // messages that a tool result contained
+	history  []model.Message
+	caching  bool // the provider reported cached input last time
+	calling  bool
+	acting   bool
+	blocking bool // what it is doing is to record that it cannot go on
+	next     *engine.ModelCall
+	tools    []model.ToolCall
+	pending  *model.ToolCall // waits for something outside the conversation
+	missed   bool            // something changed while the call was looking for it
+	taken    map[string]bool // messages that a tool result contained
 
 	// While its result is under review, a task's conversation makes no model
 	// call. Rounds tell an old view of the task from a new one.

@@ -44,6 +44,7 @@ type AgentStatus struct {
 	Limit    *Limit `json:"limit,omitempty"` // set when the reason is BudgetExceeded
 	Epoch    int64  `json:"epoch"`
 	Restarts int    `json:"restarts"`
+	Waiting  bool   `json:"waiting,omitempty"` // it is active only because it waits for subtasks
 }
 
 var systemActor = audit.Actor{Kind: "system", ID: "controller", Name: "controller"}
@@ -269,7 +270,7 @@ func (c *Control) ResumeRun(ctx context.Context, by Caller, k spec.Key) error {
 		if tag.RowsAffected() == 0 {
 			t, err := getTask(ctx, w, `t.run_uid = $1 AND t.phase = 'Blocked' ORDER BY t.position`, run.UID)
 			if err == nil {
-				return refuse("InvalidRequest", "task %s is blocked: %s. Use `specter task resume %s/%s` with what it needs", t.Name, t.Reason, run.Name, t.Name)
+				return refuse("InvalidRequest", "task %s is blocked: %s. Use `specter task resume %s/%s` with what it needs", t.Name, t.Why(), run.Name, t.Name)
 			}
 			if Code(err) == "NotFound" {
 				err = nil

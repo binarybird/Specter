@@ -51,7 +51,7 @@ func TestBlockedSubtaskSurfaces(t *testing.T) {
 	s := r.until("both are blocked", func(s *control.RunStatus) bool {
 		return root(s).Phase == "Blocked" && len(s.Tasks) == 2 && s.Tasks[1].Phase == "Blocked"
 	})
-	if root(s).Reason != "NoProgress" || s.Tasks[1].Reason != "No pen" {
+	if root(s).Reason != "NoProgress" || s.Tasks[1].Note != "No pen" {
 		t.Errorf("tasks %+v", s.Tasks)
 	}
 	lead := r.asked("r1/lead-0")

@@ -126,7 +126,7 @@ The root task comes from the `TeamRun`. Agents create the rest. Users may add ta
 | Field | Default | Meaning |
 |---|---|---|
 | `run` | required | The run it belongs to |
-| `name` | required | Unique in the run. `root` is the run's own task |
+| `name` | required | Unique in the run. `root` is the run's own task; no other may have that name, even in a team without an entrypoint |
 | `assignee` | the entrypoint | `{member}` or `{agent}` |
 | `input` | required | `{text, data, files}`; `files` are workspace references |
 | `dependsOn[]` | `[]` | Tasks in the same run that must succeed first; their results are added to the input |
@@ -148,6 +148,7 @@ Any unfinished state ─▶ Failed | Cancelled
 
 - `InReview` and `Merging` are skipped when they do not apply. `Merging` is described in [Workspaces](06-workspaces.md#merging).
 - `Blocked` means that the task cannot go on without help, an approval, or its failed agent. A task that only waits for its subtasks stays `Running`.
+- `status.reason` is always one of Specter's own words. What an agent says when it blocks its task is untrusted text, so it is kept apart in `status.note`, with the reason `AgentBlocked`.
 - A message to the task's conversation resumes it, as does `specter task resume RUN/TASK "text"`. The exceptions are a limit that is fixed for the run, where only cancelling helps, and a failed agent, which must be resumed itself.
 - Whoever created a task is told when it succeeds, fails, is cancelled by someone else, or blocks.
 - Dependency cycles are rejected.

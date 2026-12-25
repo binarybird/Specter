@@ -42,7 +42,7 @@ func (w *write) advance(ctx context.Context, runUID string, now time.Time) error
 	actor := w.actor
 	w.actor = systemActor
 	defer func() { w.actor = actor }()
-	for _, step := range []func(context.Context, Run, time.Time) error{w.expire, w.release, w.followAgents, w.settleMessages, w.placeReviews, w.placeTasks, w.finishPlan} {
+	for _, step := range []func(context.Context, Run, time.Time) error{w.expire, w.release, w.followAgents, w.settleMessages, w.placeReviews, w.placeTasks, w.wakeStuck, w.finishPlan} {
 		run, err := w.lockRun(ctx, runUID)
 		if err != nil || ended(run.Phase) {
 			return err
@@ -200,6 +200,38 @@ func (w *write) placeTasks(ctx context.Context, run Run, _ time.Time) error {
 		best.busy++
 		if err := w.place(ctx, run, t.UID, best.uid); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// wakeStuck tells conversations that rest until a subtask goes on when none can
+// any more. Often nothing else tells them, for example if another's blocked
+// task keeps the only agent.
+func (w *write) wakeStuck(ctx context.Context, run Run, _ time.Time) error {
+	rows, err := w.Query(ctx, `SELECT v.uid, t.uid FROM conversations v JOIN tasks t ON t.uid = v.task_uid
+		WHERE v.run_uid = $1 AND v.open AND v.resting AND v.kind = 'task' AND t.phase = 'Running' ORDER BY t.position`, run.UID)
+	if err != nil {
+		return err
+	}
+	type pair struct{ Conversation, Task string }
+	resting, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pair])
+	if err != nil {
+		return err
+	}
+	for _, r := range resting {
+		t, err := getTask(ctx, w, `t.uid = $1`, r.Task)
+		if err != nil {
+			return err
+		}
+		text, err := reminder(ctx, w, talk{uid: r.Conversation, kind: "task", task: t})
+		if err != nil {
+			return err
+		}
+		if text != "" {
+			if err := w.notify(ctx, run, r.Conversation, text); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -199,7 +199,7 @@ func stuckTask(run string, t control.Task) string {
 		}
 		return fmt.Sprintf("task %s has reached %s, which is fixed for this run. Cancel it with `%s`, raise the limit, and start another run", t.Name, limitText(*t.Limit), cancel)
 	}
-	return fmt.Sprintf("task %s is blocked: %s. Help it with `specter task resume %s/%s \"what it needs\"`", t.Name, t.Reason, run, t.Name)
+	return fmt.Sprintf("task %s is blocked: %s. Help it with `specter task resume %s/%s \"what it needs\"`", t.Name, t.Why(), run, t.Name)
 }
 
 // cannotGoOn explains why nothing in a run will move without help. It returns
@@ -221,17 +221,17 @@ func cannotGoOn(s *control.RunStatus) error {
 		}
 		return false
 	}
-	halt := map[string]bool{}
+	halt, waiting := map[string]bool{}, map[string]bool{}
 	for _, a := range s.Agents {
-		if a.State == "Active" || a.State == "Pending" {
+		if a.State == "Active" && !a.Waiting || a.State == "Pending" {
 			return nil
 		}
-		halt[a.Address] = halted(a)
+		halt[a.Address], waiting[a.Address] = halted(a), a.Waiting
 	}
 	blockedPart := map[string]bool{} // tasks with a blocked subtask
 	for _, t := range s.Tasks {
 		switch {
-		case t.Phase == "Running" && !halt[t.Agent],
+		case t.Phase == "Running" && !halt[t.Agent] && !waiting[t.Agent], // what waits goes on with its subtasks
 			t.Phase == "Queued" && t.Agent == "" && anyone(t.Member, true),
 			t.Phase == "Queued" && t.Agent != "" && !halt[t.Agent] && !occupied[t.Agent],
 			t.Phase == "InReview" && (t.Review == nil || anyone(t.Review.By, false)):
@@ -277,7 +277,7 @@ func (p progress) changes(s *control.RunStatus) (lines []string) {
 	}
 	show("run", s.Name+"  "+flat(state))
 	for _, t := range s.Tasks {
-		show("task "+t.Name, fmt.Sprintf("  %s  %s  %s", t.Name, flat(withReason(t.Phase, t.Reason)), assignee(t)))
+		show("task "+t.Name, fmt.Sprintf("  %s  %s  %s", t.Name, flat(withReason(t.Phase, t.Why())), assignee(t)))
 	}
 	for _, a := range s.Agents {
 		key := "agent " + a.Address

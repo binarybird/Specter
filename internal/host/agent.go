@@ -316,7 +316,7 @@ func (a *agent) acted(m acted) error {
 	if a.over[t.UID] {
 		return nil
 	}
-	t.acting = false
+	t.acting, t.blocking = false, false
 	switch {
 	case m.pause != "":
 		a.pause(m.pause)
@@ -399,7 +399,8 @@ func (a *agent) request(m engine.FromEngine) error {
 		if t == nil {
 			return err
 		}
-		if t.busy() || t.pending != nil {
+		// While a block is stored, something new may arrive. The call then waits.
+		if t.busy() && !(t.blocking && t.next == nil) || t.pending != nil {
 			return errors.New("the engine asked for a model call out of turn")
 		}
 		if len(m.Append) < len(m.Read) {
@@ -432,7 +433,7 @@ func (a *agent) request(m engine.FromEngine) error {
 		if t.busy() || t.pending != nil {
 			return errors.New("the engine blocked a task out of turn")
 		}
-		t.acting = true
+		t.acting, t.blocking = true, true
 		a.do(t, func() (any, error) { return t.block(m.Reason, nil) })
 	}
 	return nil

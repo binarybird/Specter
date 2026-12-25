@@ -301,7 +301,7 @@ func TestBlockTask(t *testing.T) {
 	if err := c.BlockTask(ctx, ref, a.Conv, "No subject given", nil); err != nil {
 		t.Fatal(err)
 	}
-	if s := status(t, c, "r1"); s.Phase != "Running" || root(s).Phase != "Blocked" || root(s).Reason != "No subject given" || s.Agents[0].State != "Idle" {
+	if s := status(t, c, "r1"); s.Phase != "Running" || root(s).Phase != "Blocked" || root(s).Note != "No subject given" || s.Agents[0].State != "Idle" {
 		t.Errorf("status %+v", s)
 	}
 	wantCode(t, c.ResumeRun(ctx, by("r"), runKey("r1")), "InvalidRequest")
@@ -410,5 +410,16 @@ func TestRunOutcomesAudited(t *testing.T) {
 	}
 	if started != 1 {
 		t.Errorf("%d agent.started entries", started)
+	}
+}
+
+func TestMigrateBlockedTask(t *testing.T) {
+	sql, err := os.ReadFile("testdata/m1.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := dbtest.Upgraded(t, "0002_agent_limit.sql", string(sql)+"\nUPDATE tasks SET phase = 'Blocked', reason = 'No pen' WHERE phase IN ('Queued', 'Running');")
+	if k := root(status(t, New(pool), "r2")); k.Reason != "AgentBlocked" || k.Note != "No pen" {
+		t.Errorf("task %+v", k)
 	}
 }

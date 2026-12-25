@@ -653,8 +653,14 @@ func (w *write) closeConversation(ctx context.Context, run Run, uid string) erro
 			return err
 		}
 	}
+	return w.passOn(ctx, run, agent, uid)
+}
+
+// passOn moves what others sent a conversation, and it has not read, to its
+// agent's general conversation.
+func (w *write) passOn(ctx context.Context, run Run, agent, uid string) error {
 	var unread bool
-	if err := w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted')`, uid).Scan(&unread); err != nil {
+	if err := w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted' AND kind IN ('tell', 'ask'))`, uid).Scan(&unread); err != nil {
 		return err
 	}
 	if unread {
@@ -667,7 +673,7 @@ func (w *write) closeConversation(ctx context.Context, run Run, uid string) erro
 				return err
 			}
 		}
-		if _, err := w.Exec(ctx, `UPDATE inbox SET conversation = $2 WHERE conversation = $1 AND state = 'accepted'`, uid, general); err != nil {
+		if _, err := w.Exec(ctx, `UPDATE inbox SET conversation = $2 WHERE conversation = $1 AND state = 'accepted' AND kind IN ('tell', 'ask')`, uid, general); err != nil {
 			return err
 		}
 	}

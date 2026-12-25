@@ -50,7 +50,7 @@ An address may be an agent (`coder-0`), a member (`coder`) or a group (`builders
 - **Blocking** (`wait: true`): the conversation enters `Waiting`. Its other messages queue. The reply, the deadline, or a control action ends the wait.
 - **Non-blocking** (`wait: false`): the agent gets a handle and continues. The reply arrives in the same conversation, or it may later call `await` on one or more handles.
 
-Only `reply` answers a question. Text that the model writes without calling it is not delivered. The agent is reminded once, and if it still does not reply, the asker gets `RecipientFailed` at once. `reply` with `refuse` declines, which gives the asker `Refused`.
+Only `reply` answers a question. Text that the model writes without calling it is not delivered. The agent is reminded once, and if it still does not reply, the asker gets `RecipientFailed` at once. It may first wait for a timer or an answer of its own. When a task reaches a fixed limit, questions it has read fail in the same way, and unread ones go to the agent's general conversation. `reply` with `refuse` declines, which gives the asker `Refused`.
 
 Models see short numbers, such as `m12`, in place of message IDs. They count up within a run.
 

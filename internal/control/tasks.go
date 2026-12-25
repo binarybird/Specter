@@ -26,6 +26,7 @@ type Task struct {
 	Parent       string          `json:"parent,omitempty"` // the name of the task it belongs to
 	Phase        string          `json:"phase"`            // Pending, Queued, Running, InReview, Blocked, Succeeded, Failed or Cancelled
 	Reason       string          `json:"reason,omitempty"`
+	Note         string          `json:"note,omitempty"`  // what the agent says is missing, when the reason is AgentBlocked
 	Limit        *Limit          `json:"limit,omitempty"` // set when the reason is BudgetExceeded
 	Input        Input           `json:"input"`
 	DependsOn    []string        `json:"dependsOn,omitempty"`
@@ -38,6 +39,14 @@ type Task struct {
 
 	runUID, agentUID, parentUID, creator string
 	runAnyway                            bool // even if a dependency failed
+}
+
+// Why is the reason for a task's phase in one line. It may be the agent's words.
+func (t Task) Why() string {
+	if t.Note != "" {
+		return strings.Join(strings.Fields(t.Note), " ")
+	}
+	return t.Reason
 }
 
 type Input struct {
@@ -142,6 +151,7 @@ func (r Run) taskEntry(action, outcome, task, name string) audit.Entry {
 
 const selectTask = `SELECT t.uid, t.run_uid, coalesce(t.agent_uid::text, ''), coalesce(t.parent_uid::text, ''), coalesce(t.creator::text, ''),
 	t.name, t.member, coalesce(o.name || '/' || a.member || '-' || a.idx, ''), coalesce(p.name, ''), t.phase, t.reason,
+	CASE WHEN t.reason = 'AgentBlocked' THEN t.note ELSE '' END,
 	CASE WHEN t.reason = 'BudgetExceeded' THEN t.limit_reached END, t.input,
 	ARRAY(SELECT d.name FROM tasks d WHERE d.uid = ANY(t.depends_on) ORDER BY d.position),
 	t.result_schema, t.result, t.review, t.round, t.budget, t.deadline, t.run_anyway
@@ -155,7 +165,7 @@ func getTasks(ctx context.Context, q queryer, where string, args ...any) ([]Task
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (t Task, err error) {
 		err = row.Scan(&t.UID, &t.runUID, &t.agentUID, &t.parentUID, &t.creator, &t.Name, &t.Member, &t.Agent, &t.Parent, &t.Phase, &t.Reason,
-			&t.Limit, &t.Input, &t.DependsOn, &t.ResultSchema, &t.Result, &t.Review, &t.Round, &t.Budget, &t.Deadline, &t.runAnyway)
+			&t.Note, &t.Limit, &t.Input, &t.DependsOn, &t.ResultSchema, &t.Result, &t.Review, &t.Round, &t.Budget, &t.Deadline, &t.runAnyway)
 		return t, err
 	})
 }
@@ -176,9 +186,19 @@ func getTask(ctx context.Context, q queryer, where string, args ...any) (Task, e
 const busy = `EXISTS (SELECT FROM conversations v LEFT JOIN tasks t ON t.uid = v.task_uid WHERE v.agent_uid = a.uid AND v.open
 	AND CASE v.kind WHEN 'general' THEN NOT v.resting WHEN 'task' THEN t.phase = 'Running' ELSE true END)`
 
+// wakes is true for a conversation that something other than a subtask will wake.
+const wakes = ` (EXISTS (SELECT FROM timers WHERE conversation_uid = v.uid)
+	OR EXISTS (SELECT FROM inbox WHERE from_conversation = v.uid AND kind = 'ask' AND NOT answered)
+	OR EXISTS (SELECT FROM inbox WHERE conversation = v.uid AND state = 'accepted')) `
+
+// waiting is true for an agent that is busy only with tasks that rest until
+// their subtasks go on.
+const waiting = busy + ` AND NOT EXISTS (SELECT FROM conversations v LEFT JOIN tasks t ON t.uid = v.task_uid WHERE v.agent_uid = a.uid AND v.open
+	AND CASE v.kind WHEN 'general' THEN NOT v.resting WHEN 'task' THEN t.phase = 'Running' AND (NOT v.resting OR` + wakes + `) ELSE true END)`
+
 func getAgents(ctx context.Context, q queryer, where, uid string) ([]AgentStatus, error) {
 	rows, err := q.Query(ctx, `SELECT a.uid, o.name, a.member, a.idx, CASE WHEN a.state = 'Active' AND NOT `+busy+` THEN 'Idle' ELSE a.state END, a.reason, a.epoch, a.restarts,
-			CASE WHEN a.reason = 'BudgetExceeded' THEN a.limit_reached END
+			CASE WHEN a.reason = 'BudgetExceeded' THEN a.limit_reached END, a.state = 'Active' AND `+waiting+`
 		FROM agents a JOIN objects o ON o.uid = a.run_uid WHERE `+where, uid)
 	if err != nil {
 		return nil, err
@@ -187,7 +207,7 @@ func getAgents(ctx context.Context, q queryer, where, uid string) ([]AgentStatus
 		var a AgentStatus
 		var run, member string
 		var idx int
-		err := row.Scan(&a.UID, &run, &member, &idx, &a.State, &a.Reason, &a.Epoch, &a.Restarts, &a.Limit)
+		err := row.Scan(&a.UID, &run, &member, &idx, &a.State, &a.Reason, &a.Epoch, &a.Restarts, &a.Limit, &a.Waiting)
 		a.Address = address(run, member, idx)
 		return a, err
 	})
@@ -471,7 +491,7 @@ func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason stri
 	if err := w.tellCreator(ctx, run, t, phase, reason, r, nil); err != nil {
 		return err
 	}
-	if t.Name == spec.RootTask {
+	if t.Name == spec.RootTask && t.parentUID == "" {
 		return w.endRun(ctx, run, phase, reason, r)
 	}
 	return nil
@@ -498,12 +518,25 @@ func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Re
 	return w.audit(ctx, e)
 }
 
+const (
+	agentBlocked = "AgentBlocked"
+	noProgress   = "NoProgress"
+)
+
 // BlockTask records that a conversation's work cannot go on, and the limit it
-// reached if that is why.
+// reached if that is why. Any other reason than NoProgress is the agent's own
+// text, which must never be taken for one of Specter's reasons.
 func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, reason string, over *Limit, record ...model.Message) error {
 	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
 		if err := t.handedIn(); err != nil {
 			return err
+		}
+		reason, note := reason, ""
+		switch {
+		case over != nil:
+			reason = "BudgetExceeded"
+		case reason != noProgress:
+			reason, note = agentBlocked, strings.ReplaceAll(reason, "\x00", "")
 		}
 		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
@@ -524,7 +557,7 @@ func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, rea
 				return w.wake(ctx, ref.UID)
 			}
 		}
-		if t.kind == "task" && t.task.Phase == "Blocked" && t.task.Reason == reason {
+		if t.kind == "task" && t.task.Phase == "Blocked" && t.task.Reason == reason && t.task.Note == note {
 			return w.rest(ctx, conversation) // it is known already
 		}
 		if err := w.rest(ctx, conversation); err != nil {
@@ -533,16 +566,25 @@ func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, rea
 		if t.kind == "general" {
 			return w.abandon(ctx, run, conversation)
 		}
-		return w.block(ctx, run, t.task, strings.ReplaceAll(reason, "\x00", ""), over)
+		t.task.Note = note
+		if err := w.block(ctx, run, t.task, reason, over); err != nil || over == nil {
+			return err
+		}
+		// A limit is fixed, so nobody will answer here any more.
+		if err := w.abandon(ctx, run, conversation); err != nil {
+			return err
+		}
+		return w.passOn(ctx, run, ref.UID, conversation)
 	})
 }
 
+// block blocks a task. Its Note is stored with the reason AgentBlocked.
 func (w *write) block(ctx context.Context, run Run, t Task, reason string, over *Limit) error {
 	w.changed = true
-	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2, limit_reached = $3 WHERE uid = $1`, t.UID, reason, over); err != nil {
+	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2, limit_reached = $3, note = $4 WHERE uid = $1`, t.UID, reason, over, t.Note); err != nil {
 		return err
 	}
-	e := run.taskEntry("task.blocked", "succeeded", t.UID, t.Name) // the reason may be model output, so it stays out
+	e := run.taskEntry("task.blocked", "succeeded", t.UID, t.Name) // what the agent wrote stays out
 	if over != nil {
 		e.Details = map[string]any{"limit": over}
 	}
@@ -564,8 +606,10 @@ func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation strin
 		e.Reason = &audit.Reason{Code: code}
 		sum := sha256.Sum256([]byte(call.Args))
 		const kept = 4 << 10
-		e.Details = map[string]any{"arguments": call.Args[:min(len(call.Args), kept)], "argumentsSize": len(call.Args),
-			"argumentsHash": "sha256:" + hex.EncodeToString(sum[:])}
+		e.Details = map[string]any{"argumentsSize": len(call.Args), "argumentsHash": "sha256:" + hex.EncodeToString(sum[:])}
+		if !slices.Contains([]string{"send", "ask", "reply"}, call.Name) { // the log holds no message bodies
+			e.Details["arguments"] = call.Args[:min(len(call.Args), kept)]
+		}
 		return w.audit(ctx, e)
 	})
 }

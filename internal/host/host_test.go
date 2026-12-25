@@ -386,7 +386,7 @@ func TestBlocked(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			r := start(t, script, nil)
 			s := r.until("Blocked", func(s *control.RunStatus) bool { return root(s).Phase == "Blocked" })
-			if root(s).Reason != reason || s.Agents[0].State != "Idle" {
+			if root(s).Reason != reason && root(s).Note != reason || s.Agents[0].State != "Idle" {
 				t.Errorf("status %+v", s)
 			}
 			if n := r.host.running(); n != 1 {

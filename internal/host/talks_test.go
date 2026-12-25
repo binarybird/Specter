@@ -175,3 +175,31 @@ func TestCancelIsNoCrash(t *testing.T) {
 		t.Error(log.text())
 	}
 }
+
+// late reports a stored block only after something new has come.
+type late struct {
+	*control.Control
+	once sync.Once
+	then func()
+}
+
+func (l *late) BlockTask(ctx context.Context, ref control.AgentRef, conversation, reason string, over *control.Limit, record ...model.Message) error {
+	err := l.Control.BlockTask(ctx, ref, conversation, reason, over, record...)
+	l.once.Do(l.then)
+	return err
+}
+
+func TestMessageWhileBlocking(t *testing.T) {
+	r := startWith(t, "  - {text: Hm.}\n  - {text: Hm.}\n"+done, "", func(o *Options) {
+		c := o.Control.(*control.Control)
+		o.Control = &late{Control: c, then: func() {
+			if err := c.ResumeTask(ctx, by("resume"), run1, "root", "Go on."); err != nil {
+				t.Error(err)
+			}
+			time.Sleep(300 * time.Millisecond)
+		}}
+	})
+	if a := r.succeeds().Agents[0]; a.Restarts != 0 || a.Epoch != 1 {
+		t.Errorf("the agent crashed: %+v", a)
+	}
+}
