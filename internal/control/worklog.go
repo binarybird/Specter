@@ -212,22 +212,23 @@ func (c *Control) ListWork(ctx context.Context, ref AgentRef, conversation, work
 	err = c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
 		sp, err := c.enter(ctx, w, run, ref, workspace, policy.WorkLog, "read")
 		if err == nil {
-			all, more, err = listWork(ctx, w, sp, t.task.UID, prefix, state)
+			all, more, err = listWork(ctx, w, sp, t.task.UID, prefix, state, "")
 		}
 		return err
 	})
 	return all, more, err
 }
 
-func listWork(ctx context.Context, q queryer, sp space, task, prefix, state string) ([]WorkItem, bool, error) {
+// listWork lists items by name, those that follow one if it is given.
+func listWork(ctx context.Context, q queryer, sp space, task, prefix, state, after string) ([]WorkItem, bool, error) {
 	if state != "" && state != "claimed" && state != "done" {
 		return nil, false, refuse("InvalidRequest", "state must be claimed or done, not %q", state)
 	}
-	if !utf8.ValidString(prefix) || strings.Contains(prefix, "\x00") {
-		return nil, false, refuse("InvalidRequest", "the prefix is not text")
+	if !utf8.ValidString(prefix+after) || strings.Contains(prefix+after, "\x00") {
+		return nil, false, refuse("InvalidRequest", "a name must be text")
 	}
-	all, err := collectWork(ctx, q, task, selectWork+`AND starts_with(key, $3) AND ($4 = '' OR state = $4) ORDER BY key COLLATE "C" LIMIT $5`,
-		sp.uid, sp.scope, strings.ToLower(strings.TrimSpace(prefix)), state, workPage+1)
+	all, err := collectWork(ctx, q, task, selectWork+`AND starts_with(key, $3) AND ($4 = '' OR state = $4) AND key COLLATE "C" > $6 ORDER BY key COLLATE "C" LIMIT $5`,
+		sp.uid, sp.scope, strings.ToLower(strings.TrimSpace(prefix)), state, workPage+1, strings.ToLower(after))
 	if err != nil {
 		return nil, false, err
 	}

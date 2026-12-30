@@ -57,6 +57,9 @@ type File struct {
 	hash string
 }
 
+// Is reports whether the file has the content that Git gives this name.
+func (f File) Is(hash string) bool { return f.hash == hash }
+
 type Match struct {
 	Path string `json:"path"`
 	Line int    `json:"line"`
@@ -549,6 +552,19 @@ func (r *Repo) History(ctx context.Context, commit string, prefixes []string, ma
 		all = append(all, e)
 	}
 	return all, nil
+}
+
+// Fork finds the last commit that two histories share, or "" if there is none.
+func (r *Repo) Fork(ctx context.Context, a, b string) (string, error) {
+	if a == "" || b == "" {
+		return "", nil
+	}
+	out, err := r.run(ctx, command{}, "merge-base", a, b)
+	var f *failure
+	if errors.As(err, &f) && f.code() == 1 && f.output == "" {
+		return "", nil
+	}
+	return strings.TrimSpace(out), err
 }
 
 // Diff shows what changed from one commit to another, up to a size, and

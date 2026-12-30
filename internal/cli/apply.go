@@ -259,7 +259,8 @@ func (c *cli) printYAML(raw []byte) error {
 }
 
 func (c *cli) delete(args []string) error {
-	rest, err := c.parse(args, "a kind and a name", 2, 2, nil)
+	var data bool
+	rest, err := c.parse(args, "a kind and a name", 2, 2, func(f *flag.FlagSet) { f.BoolVar(&data, "delete-data", false, "") })
 	if err != nil {
 		return err
 	}
@@ -271,7 +272,11 @@ func (c *cli) delete(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.call("DELETE", path+"/"+n, nil, nil); err != nil {
+	query := ""
+	if data {
+		query = "?data=true"
+	}
+	if err := c.call("DELETE", path+"/"+n+query, nil, nil); err != nil {
 		return err
 	}
 	fmt.Fprintln(c.out, n, "deleted")

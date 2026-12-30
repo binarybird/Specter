@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -100,11 +102,16 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	if r.Method != http.MethodGet {
 		s.wake()
 	}
+	if f, ok := out.(raw); ok {
+		f.send(w)
+		return
+	}
 	write(w, http.StatusOK, out)
 }
 
 var statuses = map[string]int{
 	"InvalidRequest": 400, "Unauthenticated": 401, "Forbidden": 403, "NotFound": 404,
+	"InvalidPath": 400, "FileTooLarge": 413, "WorkspaceFull": 413, "HasData": 409, "MergeConflict": 409, "Conflict": 409,
 	"StillReferenced": 409, "IdempotencyConflict": 409, "RevisionConflict": 412,
 	"ValidationFailed": 422, "AuditUnavailable": 503, "Unavailable": 503,
 }
@@ -126,6 +133,24 @@ func fail(w http.ResponseWriter, id string, err error) {
 		*control.Error
 		Request string `json:"request"`
 	}{e, id})
+}
+
+// raw is an answer that is not JSON: the bytes of a file.
+type raw struct {
+	io.ReadCloser
+	size int64
+}
+
+func (f raw) send(w http.ResponseWriter) {
+	defer f.Close()
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Length", strconv.FormatInt(f.size, 10)) // so that the caller notices if it is cut off
+	if _, err := io.Copy(w, f); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func write(w http.ResponseWriter, status int, v any) {

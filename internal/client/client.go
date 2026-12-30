@@ -28,14 +28,17 @@ type Client struct {
 	Server string
 	Token  string
 	http   http.Client
+	slow   http.Client // for content of any size
 }
+
+// Folder is what `specterd dev` writes, with the token in it.
+const Folder = ".specter"
 
 // FromEnv finds the server and token in SPECTER_SERVER and SPECTER_TOKEN, or
 // in the folder that `specterd dev` writes.
 func FromEnv() (*Client, error) {
-	const folder = ".specter"
 	read := func(name string) string {
-		b, _ := os.ReadFile(filepath.Join(folder, name))
+		b, _ := os.ReadFile(filepath.Join(Folder, name))
 		return strings.TrimSpace(string(b))
 	}
 	local := read("address")
@@ -51,10 +54,11 @@ func FromEnv() (*Client, error) {
 		c.Token = read("token")
 	}
 	if c.Token == "" {
-		return nil, fmt.Errorf("there is no token for %s: set SPECTER_TOKEN, or run this in the folder where `specterd dev` keeps its %s folder", c.Server, folder)
+		return nil, fmt.Errorf("there is no token for %s: set SPECTER_TOKEN, or run this in the folder where `specterd dev` keeps its %s folder", c.Server, Folder)
 	}
 	c.http.Timeout = time.Minute
 	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c.slow.CheckRedirect = c.http.CheckRedirect
 	return c, nil
 }
 
@@ -84,6 +88,58 @@ func (c *Client) Do(ctx context.Context, method, path string, body, into any) er
 		}
 	}
 	return err
+}
+
+// Send sends content of any size, once.
+func (c *Client) Send(ctx context.Context, path string, content io.Reader, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Server+path, content)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-tar")
+	res, err := c.answer(&c.slow, req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	return json.NewDecoder(res.Body).Decode(into)
+}
+
+// Fetch writes content of any size.
+func (c *Client) Fetch(ctx context.Context, path string, into io.Writer) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Server+path, nil)
+	if err != nil {
+		return err
+	}
+	res, err := c.answer(&c.slow, req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	_, err = io.Copy(into, res.Body)
+	return err
+}
+
+// answer sends a request, and turns a refusal into an error.
+func (c *Client) answer(by *http.Client, req *http.Request) (*http.Response, error) {
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	res, err := by.Do(req)
+	if err != nil {
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return nil, fmt.Errorf("Cannot reach Specter at %s. Is `specterd dev` running?", c.Server)
+		}
+		return nil, fmt.Errorf("no answer from Specter at %s: %w", c.Server, err)
+	}
+	if res.StatusCode == http.StatusOK {
+		return res, nil
+	}
+	defer res.Body.Close()
+	var e control.Error
+	if json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&e) != nil || e.Code == "" {
+		return nil, fmt.Errorf("%s answered with status %d. Is it Specter?", c.Server, res.StatusCode)
+	}
+	return nil, &e
 }
 
 func (c *Client) once(ctx context.Context, method, path, key string, body []byte, into any) (again bool, err error) {

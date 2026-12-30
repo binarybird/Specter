@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,15 +27,17 @@ type rig struct {
 	url     string
 	control *control.Control
 	pool    *pgxpool.Pool
+	data    string
 	log     bytes.Buffer
-	woken   int
+	woken   atomic.Int32
 }
 
 func start(t *testing.T) *rig {
 	t.Helper()
 	pool := dbtest.New(t)
-	r := &rig{T: t, control: control.New(pool, t.TempDir()), pool: pool}
-	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken++ }, slog.New(slog.NewTextHandler(&r.log, nil))))
+	data := t.TempDir()
+	r := &rig{T: t, control: control.New(pool, data), pool: pool, data: data}
+	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken.Add(1) }, slog.New(slog.NewTextHandler(&r.log, nil))))
 	t.Cleanup(s.Close)
 	r.url = s.URL
 	return r
@@ -141,8 +144,8 @@ func TestMissingKey(t *testing.T) {
 func TestRunLifecycle(t *testing.T) {
 	r := start(t)
 	r.want(r.do("POST", "/v1/apply", "1", applyBody(t)), 200, `"created"`)
-	if r.woken != 1 {
-		t.Errorf("woken %d times", r.woken)
+	if r.woken.Load() != 1 {
+		t.Errorf("woken %d times", r.woken.Load())
 	}
 	run := "/v1/projects/default/teamruns/r1"
 	r.want(r.do("GET", run, "", ""), 200, `"phase":"Running"`, `"address":"r1/writer-0"`, `"tokens":10000`)

@@ -36,7 +36,10 @@ var kindOf = func() map[string]string {
 	return m
 }()
 
-const project = "/v1/projects/{project}"
+const (
+	project   = "/v1/projects/{project}"
+	workspace = project + "/workspaces/{name}"
+)
 
 var routes = []route{
 	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged"}, apply},
@@ -54,6 +57,16 @@ var routes = []route{
 	{"POST " + project + "/teamruns/{name}/agents/{agent}/resume", []string{"agent.resumed"}, onPart("agent", (*control.Control).ResumeAgent)},
 	{"POST " + project + "/teamruns/{name}/tasks/{task}/cancel", []string{"task.finished", "run.finished"}, onPart("task", (*control.Control).CancelTaskAs)},
 	{"POST " + project + "/teamruns/{name}/tasks/{task}/resume", []string{"task.resumed"}, resumeTask},
+	{"GET " + workspace + "/files", nil, files},
+	{"POST " + workspace + "/files", []string{"workspace.pushed"}, push},
+	{"GET " + workspace + "/file", []string{"workspace.read"}, readFile},
+	{"GET " + workspace + "/history", []string{"workspace.read"}, history},
+	{"GET " + workspace + "/diff", []string{"workspace.read"}, diff},
+	{"GET " + workspace + "/records", []string{"workspace.read"}, records},
+	{"GET " + workspace + "/artifacts", []string{"workspace.read"}, artifacts},
+	{"GET " + workspace + "/artifacts/{id}", []string{"artifact.read"}, artifact},
+	{"GET " + workspace + "/work", []string{"workspace.read"}, work},
+	{"GET " + workspace + "/usage", nil, usage},
 	{"GET " + project + "/audit", []string{"audit.queried"}, auditList},
 	{"GET " + project + "/audit/{id}", []string{"audit.queried"}, auditGet},
 }

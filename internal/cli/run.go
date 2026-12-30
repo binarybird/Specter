@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -156,6 +157,14 @@ func (c *cli) runShow(args []string) error {
 	c.table(taskRows(s.Tasks))
 	fmt.Fprintln(c.out)
 	c.table(agentRows(s.Agents))
+	if len(s.Activity) > 0 {
+		rows := [][]string{{"AGENT", "WORKSPACE", "COMMITS", "RECORDS", "CHANGED", "ARTIFACTS", "CLAIMED", "DONE"}}
+		for _, a := range s.Activity {
+			rows = append(rows, []string{a.Agent, a.Workspace, fmt.Sprint(a.Commits), fmt.Sprint(a.Records), fmt.Sprint(a.Confirmations), fmt.Sprint(a.Artifacts), fmt.Sprint(a.Claimed), fmt.Sprint(a.Done)})
+		}
+		fmt.Fprintln(c.out)
+		c.table(rows)
+	}
 	c.printResult(s)
 	return nil
 }
@@ -287,6 +296,21 @@ func (p progress) changes(s *control.RunStatus) (lines []string) {
 		case p[key] != "":
 			lines = append(lines, fmt.Sprintf("  %s  %s", a.Address, a.State))
 			delete(p, key)
+		}
+	}
+	for _, a := range s.Activity {
+		agent := strings.TrimPrefix(a.Agent, s.Name+"/")
+		for _, did := range []struct {
+			n                   int
+			verb, one, many, to string
+		}{{a.Commits, "made", "commit", "commits", "in"}, {a.Records, "added", "record", "records", "to"}, {a.Confirmations, "changed", "record", "records", "in"},
+			{a.Artifacts, "saved", "artifact", "artifacts", "in"}, {a.Claimed, "claimed", "item", "items", "in"}, {a.Done, "finished", "item", "items", "in"}} {
+			key := strings.Join([]string{"did", a.Agent, a.Workspace, did.verb, did.one}, " ")
+			before, _ := strconv.Atoi(p[key])
+			p[key] = strconv.Itoa(did.n)
+			if more := did.n - before; more > 0 {
+				lines = append(lines, fmt.Sprintf("  %s  %s %s %s %s", agent, did.verb, pluralOf(int64(more), did.one, did.many), did.to, a.Workspace))
+			}
 		}
 	}
 	return lines

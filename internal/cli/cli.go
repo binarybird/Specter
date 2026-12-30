@@ -22,7 +22,7 @@ import (
 const help = `specter apply -f PATH [--dry-run] [--if-revision N]   show or make changes; PATH is a file, a folder, or - for standard input
 specter lint -f PATH                                 check files without a server
 specter get KIND [NAME] [-o yaml]                    show objects
-specter delete KIND NAME
+specter delete KIND NAME [--delete-data]             --delete-data: also what a workspace holds
 
 specter run TEAM "request" [--param K=V] [--follow]  start a run
 specter run list
@@ -38,6 +38,16 @@ specter agent transcript AGENT [--task NAME]         an agent's conversations
 specter contacts AGENT [WORD]                        whom an agent may message
 specter can-send AGENT TO KIND [TYPE]                whether it may send a message, and by which rule
 specter usage RUN                                    what a run has used
+specter workspace show WS                            what a workspace holds, and its size
+specter workspace ls WS [PATH] [--run RUN]           its files; with --run, as that run sees them
+specter workspace cat WS PATH [--run RUN]
+specter workspace log WS [PATH] [--run RUN]
+specter workspace diff WS [FROM [TO]] [--run RUN]    without FROM, what the run changed
+specter workspace push WS DIR [--message TEXT] [--delete]   put a folder's files in it; --delete removes all others
+specter workspace records WS COLLECTION [--run RUN]
+specter workspace artifacts WS [--run RUN]
+specter workspace artifact WS ID [-o FILE]
+specter workspace work WS [--run RUN]                who has claimed or finished what
 specter audit list [--run RUN] [--task ID] [--action A] [--actor A] [--outcome O] [--since TIME] [--until TIME]
 specter audit show ID
 
@@ -56,6 +66,7 @@ var silent = errors.New("")
 type cli struct {
 	in       io.Reader
 	out, err io.Writer
+	raw      io.Writer // for the bytes of files
 	project  string
 	client   *client.Client
 }
@@ -63,7 +74,7 @@ type cli struct {
 // Main runs a command. It returns 0 for success, 1 if the command or run
 // failed, and 2 if the command is written wrongly.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	c := &cli{in: stdin, out: cleaner{stdout}, err: cleaner{stderr}}
+	c := &cli{in: stdin, out: cleaner{stdout}, err: cleaner{stderr}, raw: stdout}
 	err := c.run(args)
 	var usage usageError
 	var refused *control.Error
@@ -112,6 +123,8 @@ func (c *cli) run(args []string) error {
 		return c.canSend(args[1:])
 	case "usage":
 		return c.usage(args[1:])
+	case "workspace":
+		return c.workspace(args[1:])
 	case "audit":
 		return c.audit(args[1:])
 	}
@@ -154,16 +167,24 @@ func (c *cli) parse(args []string, names string, least, most int, define func(*f
 // call uses the API. Paths that start with a slash are complete; others are
 // within the project.
 func (c *cli) call(method, path string, body, into any) error {
-	if c.client == nil {
-		var err error
-		if c.client, err = client.FromEnv(); err != nil {
-			return err
-		}
+	if err := c.connect(); err != nil {
+		return err
 	}
+	return c.client.Do(context.Background(), method, c.address(path), body, into)
+}
+
+func (c *cli) connect() (err error) {
+	if c.client == nil {
+		c.client, err = client.FromEnv()
+	}
+	return err
+}
+
+func (c *cli) address(path string) string {
 	if !strings.HasPrefix(path, "/") {
 		path = "/v1/projects/" + c.project + "/" + path
 	}
-	return c.client.Do(context.Background(), method, path, body, into)
+	return path
 }
 
 // object is an object as the API shows it.
