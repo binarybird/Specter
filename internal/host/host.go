@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -51,6 +52,8 @@ type Control interface {
 	SearchFiles(ctx context.Context, ref control.AgentRef, conversation, workspace, text string, regex bool, path string) ([]gitrepo.Match, bool, error)
 	FileHistory(ctx context.Context, ref control.AgentRef, conversation, workspace, path string) ([]gitrepo.Entry, error)
 	FileDiff(ctx context.Context, ref control.AgentRef, conversation, workspace, from, to, path string) (string, bool, error)
+	PutArtifact(ctx context.Context, ref control.AgentRef, conversation, workspace, name, typ string, content io.Reader, record func(control.Artifact) model.Message) error
+	ReadArtifact(ctx context.Context, ref control.AgentRef, conversation, workspace, id string, line, lines int) (control.ArtifactText, error)
 
 	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error
 }

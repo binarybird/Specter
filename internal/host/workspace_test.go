@@ -153,3 +153,21 @@ func TestOpeningWorkspaces(t *testing.T) {
 		t.Errorf("the opening changed, or lacks the workspace:\n%s", qs[len(qs)-1].System)
 	}
 }
+
+func TestArtifactTools(t *testing.T) {
+	names := []string{"artifact_put", "artifact_get"}
+	for _, tt := range []struct{ member, kind, want string }{{"reader", "task", "artifact_get artifact_put"}, {"reader", "general", "artifact_get"},
+		{"checker", "task", "artifact_get"}, {"outsider", "task", ""}} {
+		if got := workspaceTools(sharedAgent(t, tt.member), tt.kind, names...); got != tt.want {
+			t.Errorf("%s, %s: %s", tt.member, tt.kind, got)
+		}
+	}
+	r := startShared(t, leadOnly+`[{name: artifact_put, args: {name: Quote, text: "To be,\nor not"}}]}
+`+leadOnly+`[{name: artifact_get, args: {id: a1, line: 2}}, {name: artifact_get, args: {id: a2}}]}
+`+done, "[lead], files: read, collections: read, artifacts: read", "[lead], files: read, collections: read, artifacts: write")
+	r.succeeds()
+	res := r.results("r1/lead-0")
+	if !strings.Contains(res[0].Text, `"id":"a1"`) || !strings.Contains(res[1].Text, `"author":"r1/lead-0"`) || !strings.Contains(res[1].Text, `"text":"or not"`) || res[2].Error != "NotFound" {
+		t.Errorf("%+v", res)
+	}
+}

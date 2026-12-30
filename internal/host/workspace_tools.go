@@ -218,6 +218,41 @@ var fileAccessTools = []builtinTool{
 	},
 }
 
+var artifactTools = []builtinTool{
+	{
+		Tool: model.Tool{Name: "artifact_get", Description: "Read an artifact: a saved text that never changes.",
+			Schema: toolSchema(`"id":{"type":"string","description":"Such as a7"},`+linesField, "id")},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.Artifacts, "read"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct {
+				Workspace, ID string
+				Line, Lines   int
+			}
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			a, err := u.c.ReadArtifact(ctx, u.ref, u.conv.UID, in.Workspace, in.ID, in.Line, in.Lines)
+			return u.answer(ctx, a, err)
+		},
+	},
+	{
+		Tool: model.Tool{Name: "artifact_put", Description: "Save a text as an artifact, which never changes, and get its ID. Use it for evidence and other things to refer to.",
+			Schema: toolSchema(`"name":{"type":"string","minLength":1,"maxLength":200},"text":{"type":"string"},"type":{"type":"string","description":"The media type; text/plain if left out"}`, "name", "text")},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.Artifacts, "write"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct{ Workspace, Name, Text, Type string }
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			return outcome{}, u.c.PutArtifact(ctx, u.ref, u.conv.UID, in.Workspace, in.Name, in.Type, strings.NewReader(in.Text), func(a control.Artifact) model.Message {
+				return u.result(text(a))
+			})
+		},
+	},
+}
+
 // workspaces says which workspaces an agent can use, and what for.
 func workspaces(a control.Assignment, kind string) string {
 	var b strings.Builder
