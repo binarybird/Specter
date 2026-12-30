@@ -29,6 +29,8 @@ func New(e spec.ModelEndpoint) (model.Provider, error) {
 	switch e.Provider {
 	case "anthropic":
 		return newAnthropic(e), nil
+	case "openai-compatible":
+		return newOpenAI(e)
 	}
 	return nil, fmt.Errorf("unknown provider %q", e.Provider)
 }
@@ -130,8 +132,9 @@ type answer struct {
 var statuses = map[string]int{"invalid_request_error": 400, "authentication_error": 401, "billing_error": 402, "permission_error": 403,
 	"not_found_error": 404, "timeout_error": 408, "conflict_error": 409, "request_too_large": 413, "rate_limit_error": 429, "overloaded_error": 529}
 
-// noMoney lists the codes of 429 answers that waiting does not change.
-var noMoney = map[string]bool{"enforced_spend_limit_reached": true, "contract_spend_limit_reached": true, "linked_organization_spend_limit_reached": true, "insufficient_quota": true}
+// noMoney lists the codes and types of answers that waiting does not change.
+var noMoney = map[string]bool{"enforced_spend_limit_reached": true, "contract_spend_limit_reached": true, "linked_organization_spend_limit_reached": true,
+	"insufficient_quota": true, "exceeded_current_quota_error": true, "billing_error": true}
 
 // failure sorts an answer by its status and codes. Texts are never matched,
 // because providers change them.
@@ -147,7 +150,9 @@ func (a answer) failure(err error) *model.Failure {
 		f.Message = strings.TrimSpace(fmt.Sprintf("the provider answered with status %d %s", status, http.StatusText(status)))
 	}
 	switch {
-	case noMoney[a.code] || a.kind == "billing_error" || a.kind == "insufficient_quota":
+	case noMoney[a.code] || noMoney[a.kind]:
+	case a.kind == "content_filter" || a.code == "content_filter":
+		f.Kind = model.Refused
 	case status == 408 || status == 409 || status == 429 || status >= 500:
 		f.Kind, f.After = model.Temporary, retryAfter(a.header)
 	case status == 413 || a.code == "context_length_exceeded" || status == 400 && a.window > 0 && a.size/4 > a.window/2:
