@@ -130,3 +130,27 @@ func TestScriptMatchesAll(t *testing.T) {
 		t.Error("a map was accepted")
 	}
 }
+
+func TestScriptPattern(t *testing.T) {
+	s := load(t, `replies:
+  - {pattern: '"name":"x"[^}]*"yours":true', text: mine}
+  - {match: put, toolCalls: [{name: note, args: {see: "artifact:$artifact"}}]}
+`)
+	ask := func(results ...ToolResult) Message {
+		m, _, err := s.Call(context.Background(), Request{Messages: []Message{{Role: "user", Text: "put"}, {Role: "tool", ToolResults: results}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if m := ask(ToolResult{Text: `{"items":[{"name":"x","holder":"a","yours":true}]}`}); m.Text != "mine" {
+		t.Errorf("%+v", m)
+	}
+	if m := ask(ToolResult{Text: `[{"name":"x","holder":"a"},{"name":"y","yours":true}]`}, ToolResult{Text: `{"id":"a3"}`}, ToolResult{Text: `{"id":"a12"}`}, ToolResult{Text: `{"id":"r7"}`}); m.ToolCalls == nil ||
+		m.ToolCalls[0].Args != `{"see":"artifact:a12"}` {
+		t.Errorf("%+v", m)
+	}
+	if _, err := LoadScript(strings.NewReader("replies:\n  - {pattern: '(', text: a}\n")); err == nil {
+		t.Error("a broken pattern was accepted")
+	}
+}

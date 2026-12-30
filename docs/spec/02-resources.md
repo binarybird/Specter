@@ -175,7 +175,7 @@ A `Blocked` task still counts toward `maxConcurrentTasks`. A task at rest that h
 | `collections[]` | `[]` | `{name, schema, guarded}`; `format: specter-artifact` marks an artifact reference, and `guarded` lists fields only members with `write` may set |
 | `retention` | `{runs: 30d, artifacts: 90d}` | How long finished runs' data is kept |
 
-Behavior is in [Workspaces](06-workspaces.md). Deleting a non-empty workspace needs `--delete-data`.
+Behavior is in [Workspaces](06-workspaces.md). Until phase 3, `files.import`, `files.checks` and any `mergeOn` but `commit` are refused with `NotYetSupported`. Deleting a non-empty workspace needs `--delete-data`.
 
 ## SandboxProfile
 

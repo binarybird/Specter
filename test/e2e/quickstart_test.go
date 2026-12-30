@@ -107,3 +107,32 @@ func TestTeamQuickstart(t *testing.T) {
 		t.Errorf("audited %v\nnot     %v", got, want)
 	}
 }
+
+func TestSharedWorkQuickstart(t *testing.T) {
+	t.Parallel()
+	output := quickstart(t, "examples/shared-work/script.yaml")
+	for command, parts := range map[string][]string{
+		"workspace push": {"4 files sent to notes: 4 added"},
+		"run study":      {"  checker-0  changed ", "  lead-0  made 1 commit in notes", "Succeeded", "four things"},
+		"run show":       {"AGENT", "/lead-0     notes      1 "},
+	} {
+		for _, p := range parts {
+			if !strings.Contains(output[command], p) {
+				t.Errorf("%s lacks %q:\n%s", command, p, output[command])
+			}
+		}
+	}
+	for command, want := range map[string]map[string]int{
+		"workspace work":      {"done": 4, "claimed": 0, "/sources/": 4, "as evidence": 4},
+		"workspace records":   {"changed by": 4, `"confirmed":true`: 4, "revision 2": 4},
+		"workspace artifacts": {"Quotation from": 4, "text/plain": 4},
+		"workspace diff":      {"+++ ": 1, "+++ b/reports/summary.md": 1},
+		"workspace cat":       {"# What the garden needs": 1, "(artifact:a": 4},
+	} {
+		for text, n := range want {
+			if got := strings.Count(output[command], text); got != n {
+				t.Errorf("%s has %q %d times, not %d:\n%s", command, text, got, n, output[command])
+			}
+		}
+	}
+}

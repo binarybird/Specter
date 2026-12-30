@@ -3,6 +3,7 @@ package e2e
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,7 +93,7 @@ func (d *daemon) request(method, path, body string) string {
 	d.Helper()
 	req, _ := http.NewRequest(method, d.url+path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+d.token)
-	req.Header.Set("Idempotency-Key", d.Name()+path)
+	req.Header.Set("Idempotency-Key", fmt.Sprintf("%x", sha256.Sum256([]byte(d.Name()+path+body))))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		d.Fatal(err)

@@ -27,11 +27,12 @@ Each request is checked in this order: TLS, authentication, rate limit, permissi
 
 | HTTP | Codes |
 |---|---|
-| 400, 422 | `InvalidRequest`, `ValidationFailed` with `fields` |
+| 400, 422 | `InvalidRequest`, `InvalidPath`, `ValidationFailed` with `fields` |
 | 401, 403 | `Unauthenticated`, `Forbidden` |
 | 404 | `NotFound` |
-| 409, 412 | `StillReferenced`, `IdempotencyConflict`, `RevisionConflict` |
+| 409, 412 | `StillReferenced`, `HasData`, `IdempotencyConflict`, `MergeConflict`, `Conflict`, `RevisionConflict` |
 | 410 | `RevisionExpired` |
+| 413 | `FileTooLarge`, `WorkspaceFull` |
 | 429 | `RateLimited`, `QuotaExceeded` |
 | 503 | `Unavailable`, `AuditUnavailable` |
 
@@ -44,7 +45,7 @@ specter lint -f DIR                                  check offline, including ri
 specter apply -f DIR --revoke                        also withdraw removed access from live runs
 specter get KIND [NAME] [-o yaml] [--watch]
 specter describe KIND NAME                           status, conditions, recent events
-specter delete KIND NAME
+specter delete KIND NAME [--delete-data]             --delete-data: also what a workspace holds
 
 specter run TEAM "request" [--param K=V] [--follow]  start a run and stream progress
 specter run list | show [--follow] | pause | resume | cancel
@@ -61,7 +62,11 @@ specter can-send FROM TO KIND [TYPE]                 explain which rule decides
 specter inbox                                        questions, approvals, escalations
 specter approve | reject ID
 specter dead-letters list | show | resend | discard
-specter workspace ls | cat | log | diff | clone | push | publish   [--run RUN]
+specter workspace show WS                            size of each part
+specter workspace ls | cat | log | diff | records | artifacts | work   WS ... [--run RUN]
+specter workspace artifact WS ID [-o FILE]
+specter workspace push WS DIR [--message TEXT] [--delete]    put a folder's files on main
+specter workspace clone | publish
 specter tools list | test | accept SERVER            inspect a tool server, accept changes
 specter secret set NAME KEY                          reads standard input, dropping one final line break;
                                                      creates the secret if needed
@@ -85,10 +90,10 @@ $ specter apply -f examples/ux-review-team.yaml
 14 objects created
 $ specter run show ux-review-1 --follow
 ux-review-1  Running
-  first-time-0  added 6 records to ux-reviews/observations
-  mobile-0      added 9 records to ux-reviews/observations
-  checker-0     confirmed 8 of 11 problems
-  lead-0        committed /report.md
+  first-time-0  added 6 records to ux-reviews
+  mobile-0  added 9 records to ux-reviews
+  checker-0  changed 8 records in ux-reviews
+  lead-0  made 1 commit in ux-reviews
 $ specter workspace cat ux-reviews /report.md --run ux-review-1
 ```
 

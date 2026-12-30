@@ -29,9 +29,9 @@ The following events are mandatory. Implementations MUST NOT sample them.
 | Messages | Permission and schema refusals, rate limits, dead letters, resend and discard | Message ID and error; accepted routine messages are only traced |
 | Tools | Every denied call; every `write` or `shell` call; any `read` call requiring approval or a policy hook | Decision, start and result share one call ID |
 | Data sent out | Every other `read` call to a tool server that can reach outside the cluster | One entry when it finishes: server, tool, size and hash of the arguments, not the arguments |
-| Sensitive reads | A user reading a transcript, cloning a workspace, or downloading an artifact or saved tool result | One entry per request, or per session when following live |
+| Sensitive reads | A user reading a transcript, reading or cloning a workspace's content, or downloading an artifact or saved tool result. Listing file names is not one | One entry per request, or per session when following live |
 | Policy hooks | Allow, deny, approval request, timeout and invalid response | Hook revision, decision and latency; no response body |
-| Workspaces | Access refusals, merges, publishing, deletion and retention deletion | Source and target branches, commits and check results |
+| Workspaces | Access refusals, pushes, merges, publishing, deletion and retention deletion | Source and target branches, commits and check results |
 | Hosts and cluster | Join, drain, removal, loss, certificate revocation, backup restore | Actor or system identity and affected host |
 | Audit | Query, export, checkpoint creation and retention deletion | One entry per request or batch, never one per returned entry |
 

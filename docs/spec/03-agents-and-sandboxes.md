@@ -80,7 +80,7 @@ These appear only when the spec permits them. All others come from [tool servers
 | `task_complete`, `task_block` | An assigned task |
 | `task_review` | A review conversation |
 | `agent_spawn`, `agent_pause`, `agent_resume`, `agent_stop` | The matching power |
-| `workspace_*`, `artifact_*`, `work_*` | Workspace access |
+| `workspace_*`, `artifact_*`, `work_*` | Workspace access to that part. Those that change something need a task conversation |
 | `shell`, `file_read`, `file_write` | A sandbox |
 | `contacts` | Always available; see [Finding contacts](05-coordination.md#finding-contacts) |
 | `set_timer` | Always available |
@@ -132,7 +132,7 @@ This is mainly for `service` runs.
 
 ### Shared definitions
 
-- A workspace schema change applies to new writes at once. It is refused if existing records would not fit, so running agents may see `InvalidRecord` with the new schema.
+- A workspace schema change applies to new writes at once, while the agent's instructions keep the schema that its run started with. It is refused if existing records would not fit, so running agents may see `InvalidRecord` with the new schema.
 - Accepting a changed tool definition applies to every run using that `ToolServer` revision. Conversations in progress are told of the new inputs in a message.
 
 ## Sandboxes

@@ -35,7 +35,7 @@ An early, limited prototype comparison found that the tested team did **not** fi
 
 ## Quick start
 
-This runs a one-agent team, and then a larger one, on your machine. You need Go 1.25 or later; PostgreSQL is downloaded and run for you. Calling real models is not built yet, so the agent's replies come from a script, and nothing is spent.
+This runs a one-agent team, and then a larger one, on your machine. You need Go 1.25 or later and Git 2.32 or later; PostgreSQL is downloaded and run for you. Calling real models is not built yet, so the agent's replies come from a script, and nothing is spent.
 
 Build Specter and start it:
 
@@ -86,6 +86,35 @@ $ ./bin/specter audit list --run RUN
 ```
 
 If a task is blocked, `specter task resume RUN/TASK "text"` gives it what it needs.
+
+### Shared work
+
+In the third example, agents share a workspace. Three equal readers divide a folder of documents among themselves with a work log, so that nobody reads one twice. They save quotations as artifacts and record findings, a checker confirms those, and a lead writes a report. Stop `specterd` and start it with the third script:
+
+```console
+$ ./bin/specterd dev --script examples/shared-work/script.yaml
+```
+
+Then, in the second terminal, create the team, put the documents in its workspace, and start a run:
+
+```console
+$ ./bin/specter apply -f examples/shared-work/team.yaml
+$ ./bin/specter workspace push notes examples/shared-work/files
+$ ./bin/specter run study "What does the garden need?" --follow
+```
+
+See who did what, and read the result:
+
+```console
+$ ./bin/specter run show RUN
+$ ./bin/specter workspace work notes --run RUN
+$ ./bin/specter workspace records notes findings --run RUN
+$ ./bin/specter workspace artifacts notes --run RUN
+$ ./bin/specter workspace diff notes --run RUN
+$ ./bin/specter workspace cat notes /reports/summary.md --run RUN
+```
+
+A run works on its own copy. What you push reaches the runs that start after it.
 
 Everything is kept in `.specter/`. If `specterd` is stopped, or killed, during a run, start it again and the run continues.
 

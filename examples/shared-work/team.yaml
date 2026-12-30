@@ -1,0 +1,83 @@
+# A team that shares its work: three equal readers divide some documents among
+# themselves with a work log, save quotations as artifacts and record what they
+# find. A checker confirms the findings, and a lead writes a report.
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: scripted}
+spec:
+  provider: anthropic # not called: specterd dev takes its replies from script.yaml
+  models:
+    - {name: scripted-model}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: reader}
+spec:
+  description: Reads documents and records what they say.
+  prompt:
+    text: |
+      The documents are in /sources. Others read them too, so claim a document in the
+      work log before you read it, and read only those that are yours. Save the sentence
+      that matters as an artifact, record a finding that refers to it, and mark the
+      document as done.
+  model: {endpointRef: scripted, name: scripted-model}
+  budget: {turns: 30}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: fact-checker}
+spec:
+  description: Checks findings against their evidence.
+  prompt: {text: "Compare each finding with the quotation it refers to. Confirm it only if the quotation says the same."}
+  model: {endpointRef: scripted, name: scripted-model}
+  budget: {turns: 20}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: editor}
+spec:
+  description: Writes the report.
+  prompt: {text: "Write a short report from the confirmed findings, with a link to the evidence for each."}
+  model: {endpointRef: scripted, name: scripted-model}
+  budget: {turns: 20}
+---
+apiVersion: specter/v1alpha1
+kind: Workspace
+metadata: {name: notes}
+spec:
+  collections:
+    - name: findings
+      guarded: [confirmed] # only members with write access may set it
+      schema:
+        type: object
+        additionalProperties: false
+        required: [finding, source, evidence]
+        properties:
+          finding: {type: string}
+          source: {type: string}
+          evidence: {type: string, format: specter-artifact}
+          confirmed: {type: boolean}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: study}
+spec:
+  entrypoint: lead # it starts when the plan is done
+  members:
+    - {name: lead, roleRef: editor}
+    - {name: reader, roleRef: reader, count: 3}
+    - {name: checker, roleRef: fact-checker}
+  workspaces:
+    - workspaceRef: notes
+      isolation: run # each run has its own files, records, artifacts and work log
+      access: # anything not allowed here is denied
+        - {members: [reader], files: read, collections: append, artifacts: write, workLog: claim}
+        - {members: [checker], files: read, collections: write, artifacts: read}
+        - {members: [lead], files: read, collections: read, artifacts: read, workLog: read}
+        - {members: [lead], files: write, paths: [/reports]}
+  plan:
+    - {name: read-1, assignee: reader, input: "Share the documents with the other readers: {{run.input}}"}
+    - {name: read-2, assignee: reader, input: "Share the documents with the other readers: {{run.input}}"}
+    - {name: read-3, assignee: reader, input: "Share the documents with the other readers: {{run.input}}"}
+    - {name: check, assignee: checker, input: Check all findings, dependsOn: [read-1, read-2, read-3]}
+  runBudget: {tokens: 50000}

@@ -1,0 +1,125 @@
+# Replies that stand in for a model. A conversation gets the first reply whose
+# texts it contains, then the second such reply, and so on. Each reader begins
+# with a document of its own, and all three want the last one. Whoever gets it
+# has more to do.
+replies:
+
+  # reader-0
+  - match: "/reader-0, an agent"
+    toolCalls: [{name: work_claim, args: {names: [/sources/soil.md, /sources/people.md]}}]
+    delay: 200ms
+    usage: {tokens: 200}
+  - match: "/reader-0, an agent"
+    toolCalls: [{name: workspace_read, args: {path: /sources/soil.md}}, {name: artifact_put, args: {name: Quotation from soil.md, text: "Water stands on the beds for two days after rain."}}]
+    delay: 200ms
+    usage: {tokens: 300}
+  - match: "/reader-0, an agent"
+    toolCalls: [{name: workspace_append, args: {collection: findings, record: {finding: "The soil drains badly.", source: /sources/soil.md, evidence: $artifact}}}]
+    delay: 150ms
+    usage: {tokens: 300}
+  - match: "/reader-0, an agent"
+    toolCalls: [{name: work_done, args: {items: [{name: /sources/soil.md, result: Recorded with $artifact as evidence}]}}]
+    delay: 150ms
+    usage: {tokens: 200}
+
+  # reader-1
+  - match: "/reader-1, an agent"
+    toolCalls: [{name: work_claim, args: {names: [/sources/water.md, /sources/people.md]}}]
+    delay: 300ms
+    usage: {tokens: 200}
+  - match: "/reader-1, an agent"
+    toolCalls: [{name: workspace_read, args: {path: /sources/water.md}}, {name: artifact_put, args: {name: Quotation from water.md, text: "The tap is 60 metres from the furthest bed, and the hose reaches 40."}}]
+    delay: 300ms
+    usage: {tokens: 300}
+  - match: "/reader-1, an agent"
+    toolCalls: [{name: workspace_append, args: {collection: findings, record: {finding: "The hose does not reach every bed.", source: /sources/water.md, evidence: $artifact}}}]
+    delay: 150ms
+    usage: {tokens: 300}
+  - match: "/reader-1, an agent"
+    toolCalls: [{name: work_done, args: {items: [{name: /sources/water.md, result: Recorded with $artifact as evidence}]}}]
+    delay: 150ms
+    usage: {tokens: 200}
+
+  # reader-2
+  - match: "/reader-2, an agent"
+    toolCalls: [{name: work_claim, args: {names: [/sources/light.md, /sources/people.md]}}]
+    delay: 400ms
+    usage: {tokens: 200}
+  - match: "/reader-2, an agent"
+    toolCalls: [{name: workspace_read, args: {path: /sources/light.md}}, {name: artifact_put, args: {name: Quotation from light.md, text: "They get four hours of sun in June."}}]
+    delay: 400ms
+    usage: {tokens: 300}
+  - match: "/reader-2, an agent"
+    toolCalls: [{name: workspace_append, args: {collection: findings, record: {finding: "The north beds have too little sun for beans and tomatoes.", source: /sources/light.md, evidence: $artifact}}}]
+    delay: 150ms
+    usage: {tokens: 300}
+  - match: "/reader-2, an agent"
+    toolCalls: [{name: work_done, args: {items: [{name: /sources/light.md, result: Recorded with $artifact as evidence}]}}]
+    delay: 150ms
+    usage: {tokens: 200}
+
+  # Only the reader that got the last document.
+  - match: "Your role: Reads"
+    pattern: '"name":"/sources/people.md"[^}]*"yours":true'
+    toolCalls: [{name: workspace_read, args: {path: /sources/people.md}}, {name: artifact_put, args: {name: Quotation from people.md, text: "Nobody waters it during the summer holidays."}}]
+    delay: 200ms
+    usage: {tokens: 300}
+  - match: "Your role: Reads"
+    pattern: '"name":"/sources/people.md"[^}]*"yours":true'
+    toolCalls: [{name: workspace_append, args: {collection: findings, record: {finding: "Nobody waters the garden in summer.", source: /sources/people.md, evidence: $artifact}}}]
+    delay: 150ms
+    usage: {tokens: 300}
+  - match: "Your role: Reads"
+    pattern: '"name":"/sources/people.md"[^}]*"yours":true'
+    toolCalls: [{name: work_done, args: {items: [{name: /sources/people.md, result: Recorded with $artifact as evidence}]}}]
+    delay: 150ms
+    usage: {tokens: 200}
+
+  - match: "Your role: Reads"
+    toolCalls: [{name: task_complete, args: {text: All documents that were mine are recorded.}}]
+    delay: 100ms
+    usage: {tokens: 100}
+
+  # The checker reads the findings and their evidence, and confirms them.
+  - match: "Your role: Checks"
+    toolCalls: [{name: workspace_query, args: {collection: findings}}, {name: artifact_get, args: {id: a1}}, {name: artifact_get, args: {id: a2}}, {name: artifact_get, args: {id: a3}}, {name: artifact_get, args: {id: a4}}]
+    delay: 200ms
+    usage: {tokens: 400}
+  - match: "Your role: Checks"
+    toolCalls:
+      - {name: workspace_record_update, args: {id: r1, revision: 1, set: {confirmed: true}}}
+      - {name: workspace_record_update, args: {id: r2, revision: 1, set: {confirmed: true}}}
+      - {name: workspace_record_update, args: {id: r3, revision: 1, set: {confirmed: true}}}
+      - {name: workspace_record_update, args: {id: r4, revision: 1, set: {confirmed: true}}}
+    delay: 200ms
+    usage: {tokens: 400}
+  - match: "Your role: Checks"
+    toolCalls: [{name: task_complete, args: {text: All four findings are confirmed.}}]
+    delay: 100ms
+    usage: {tokens: 100}
+
+  # The lead writes the report.
+  - match: "Your role: Writes"
+    toolCalls: [{name: workspace_query, args: {collection: findings, where: {confirmed: true}}}]
+    delay: 200ms
+    usage: {tokens: 400}
+  - match: "Your role: Writes"
+    toolCalls:
+      - name: workspace_write
+        args:
+          path: /reports/summary.md
+          text: |
+            # What the garden needs
+
+            - Better drainage: the soil holds water for days.
+            - A rain barrel: the hose does not reach every bed.
+            - Lettuce and spinach in the north beds, which have little sun.
+            - Somebody who waters it in summer.
+
+            Evidence: [1](artifact:a1), [2](artifact:a2), [3](artifact:a3), [4](artifact:a4)
+    delay: 200ms
+    usage: {tokens: 600}
+  - match: "Your role: Writes"
+    toolCalls: [{name: task_complete, args: {text: The report is in /reports/summary.md. The garden needs four things.}}]
+    delay: 100ms
+    usage: {tokens: 200}

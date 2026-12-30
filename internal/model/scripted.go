@@ -25,8 +25,9 @@ type Scripted struct {
 }
 
 type scriptReply struct {
-	Match     texts  `yaml:"match"` // text that the request must contain, or a list of texts
-	Text      string `yaml:"text"`
+	Match     texts   `yaml:"match"`   // text that the request must contain, or a list of texts
+	Pattern   pattern `yaml:"pattern"` // a regular expression that it must match too
+	Text      string  `yaml:"text"`
 	ToolCalls []struct {
 		Name string         `yaml:"name"`
 		Args map[string]any `yaml:"args"`
@@ -50,8 +51,18 @@ func (t *texts) UnmarshalYAML(n *yaml.Node) error {
 	return n.Decode((*[]string)(t))
 }
 
-// newest finds the messages that a request mentions, for $message.
-var newest = regexp.MustCompile(`(?:Message|Sent as) (m\d+)`)
+type pattern struct{ *regexp.Regexp }
+
+func (p *pattern) UnmarshalYAML(n *yaml.Node) (err error) {
+	p.Regexp, err = regexp.Compile(n.Value)
+	return err
+}
+
+// newest finds what a request mentions, for words that arguments may hold.
+var newest = map[string]*regexp.Regexp{
+	"$message":  regexp.MustCompile(`(?:Message|Sent as) (m\d+)`),
+	"$artifact": regexp.MustCompile(`"id":"(a\d+)"`),
+}
 
 func LoadScript(r io.Reader) (*Scripted, error) {
 	var f struct {
@@ -112,8 +123,10 @@ func (s *Scripted) Call(ctx context.Context, r Request) (Message, *Usage, error)
 				return Message{}, nil, fmt.Errorf("script: arguments of %s: %w", c.Name, err)
 			}
 			args = string(b)
-			if found := newest.FindAllStringSubmatch(text, -1); found != nil {
-				args = strings.ReplaceAll(args, "$message", found[len(found)-1][1])
+			for word, r := range newest {
+				if found := r.FindAllStringSubmatch(text, -1); found != nil {
+					args = strings.ReplaceAll(args, word, found[len(found)-1][1])
+				}
 			}
 		}
 		m.ToolCalls = append(m.ToolCalls, ToolCall{ID: fmt.Sprintf("call-%d-%d", n+1, i+1), Name: c.Name, Args: args})
@@ -131,7 +144,7 @@ func (s *Scripted) choose(n int, text string) (scriptReply, error) {
 	defer s.mu.Unlock()
 	position := 0
 	for i, r := range s.replies {
-		if slices.ContainsFunc(r.Match, func(m string) bool { return !strings.Contains(text, m) }) {
+		if slices.ContainsFunc(r.Match, func(m string) bool { return !strings.Contains(text, m) }) || r.Pattern.Regexp != nil && !r.Pattern.MatchString(text) {
 			continue
 		}
 		if r.Error != "" {

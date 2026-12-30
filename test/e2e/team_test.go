@@ -24,8 +24,12 @@ const r1 = "/v1/projects/default/teamruns/r1"
 // applyRun applies definitions and starts a run of a team, named r1.
 func (d *daemon) applyRun(definitions, team string) {
 	d.Helper()
-	objs, problems := spec.Decode("x", strings.NewReader(definitions+
-		"\n---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: "+team+", task: {input: {text: A marine clock}}}\n"))
+	d.apply(definitions + "\n---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: " + team + ", task: {input: {text: A marine clock}}}\n")
+}
+
+func (d *daemon) apply(definitions string) {
+	d.Helper()
+	objs, problems := spec.Decode("x", strings.NewReader(definitions))
 	if len(problems) != 0 {
 		d.Fatal(problems)
 	}

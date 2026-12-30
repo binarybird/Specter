@@ -9,6 +9,8 @@ A workspace is durable shared storage for a team's work. Messages say that somet
 | **Artifacts** | Screenshots, reports, downloads | Adding only; never edited |
 | **Work log** | Who is doing what, and what is already done | Claiming and finishing items |
 
+**Phase 1 has no task branches yet.** Until merging and publishing arrive in phase 3, each commit goes straight to the run's branch, or to `main` with `isolation: none`, which is what `mergeOn: commit` amounts to. Task branches, `workspace_update`, `workspace_merge`, checks, publishing, mounts, `files.import`, `clone` and change events are refused or not offered until then.
+
 ## Isolation between runs
 
 `Team.spec.workspaces[].isolation` decides what a run sees:
@@ -54,6 +56,16 @@ main ───────────────●─────────
 - History is never rewritten.
 
 Committing never conflicts with other agents. Conflicts appear when merging, where they can be handled deliberately.
+
+### Changing a file that others change too
+
+Reading a file gives its `revision`, which depends only on its content. Changing or deleting an existing file needs that revision. If the file is no longer as the agent last read it, nothing is written, and the agent gets `MergeConflict` with the current text and revision. Changes to different files never conflict.
+
+Only work on a task can change a workspace. General and review conversations can read.
+
+### Putting files in
+
+`specter workspace push WORKSPACE DIR` commits a folder's files to `main`, and runs that start afterwards begin with them. With `--delete`, files that are not in the folder are removed. It sends regular files only: links, `.git` and `.specter`, which holds the access token, are named and skipped. Pushing the same files again changes nothing.
 
 ### Merging
 
@@ -120,7 +132,7 @@ With only `read` access, commits are refused.
 | `workspace_query` | Filter by field values, sort and page |
 | `workspace_record_update`, `workspace_record_delete` | Require `write` and the record's current revision; otherwise `RecordConflict` |
 
-Records are checked against the collection's schema. Each carries its author, task, time and revision. Schema changes that would invalidate existing records are refused. Collections are not branched: a record is visible at once to the run, or to everyone with `isolation: none`.
+Records have short IDs such as `r12`, counted within the workspace. In a query, `null` finds records that do not have the field. Records are checked against the collection's schema, and a field with `format: specter-artifact` must name an artifact that the run can see. Each carries its author, task, time and revision. Schema changes that would invalidate existing records are refused. Collections are not branched: a record is visible at once to the run, or to everyone with `isolation: none`.
 
 Use a collection rather than a file when many agents add items at once.
 
@@ -132,6 +144,8 @@ collections:
     guarded: [confirmed]
     schema: {...}
 ```
+
+A guarded field cannot also be required, because then members with `append` could add nothing.
 
 A member with `write` can still confirm a record of its own. Where that matters, give `write` only to members that do not report.
 
@@ -165,7 +179,7 @@ Choose by who divides the work:
 
 ## Artifacts
 
-An artifact is a file that never changes, stored by its hash with a name, type, author and task. Agents add them with `artifact_put` and fetch them with `artifact_get`. Local tool servers can add them [automatically](04-tools.md#files-in-and-out). They keep large binary files out of Git.
+An artifact is a file that never changes, stored by its hash with a name, type, author and task. It has a short ID such as `a7`, counted within the workspace. `artifact_get` returns text, and only describes anything else. Agents add them with `artifact_put` and fetch them with `artifact_get`. Local tool servers can add them [automatically](04-tools.md#files-in-and-out). They keep large binary files out of Git.
 
 ## Change events
 
@@ -173,13 +187,17 @@ Merges, records, artifacts and work log changes publish to `workspace:<name>`. A
 
 ## Limits and retention
 
-At `files.maxSize` or `maxFileSize`, writes fail with `WorkspaceFull` or `FileTooLarge`. After `retention.runs`, a finished run's branches, records and work log are deleted. `main` and its history never expire. Artifacts are deleted after `retention.artifacts`, unless something still refers to them.
+At `files.maxSize` or `maxFileSize`, writes fail with `WorkspaceFull` or `FileTooLarge`. `maxSize` applies to the repository on disk, with its history, and separately to all artifacts together. After `retention.runs`, a finished run's branches, records and work log are deleted. `main` and its history never expire. Artifacts are deleted after `retention.artifacts`, unless something still refers to them.
 
-A reference counts only if Specter can recognize it: a record field with `format: specter-artifact`, a task's input or result files, or a `artifact:<id>` link in a Markdown file on `main`. Other text that happens to contain an ID does not. `specter workspace show` reports the size of each part, including `main`'s history.
+A reference counts only if Specter can recognize it: a record field with `format: specter-artifact`, a task's input or result files, or a `artifact:<id>` link in a Markdown file on `main`. Other text that happens to contain an ID does not. An artifact also stays while the run that made it is unfinished. Retention runs every hour and records what it deleted from a workspace in one audit entry.
+
+A workspace cannot be deleted while a team or an unfinished run uses it. If it holds anything, that needs `--delete-data`; otherwise the answer is `HasData`.
+
+`specter workspace show` reports the size of each part, including `main`'s history.
 
 ## Storage
 
-The **workspace service**, part of the control plane, owns the repositories on durable disk and performs all merges. PostgreSQL holds records, metadata and the current commit of each branch, and is the [authority for all of them](01-architecture.md#changes-that-span-stores). The blob store holds artifacts. In v1 the service is a single instance: if it is down, file operations fail and are retried, while messages and collections continue.
+The **workspace service**, part of the control plane, owns the repositories on durable disk and performs all merges. PostgreSQL holds records, metadata and the current commit of each branch, and is the [authority for all of them](01-architecture.md#changes-that-span-stores). The blob store holds artifacts. Content that no row refers to is deleted, so a data folder belongs to one database, and Specter refuses to start with another. In v1 the service is a single instance: if it is down, file operations fail and are retried, while messages and collections continue.
 
 ## Trust
 
