@@ -37,6 +37,7 @@ type helper struct {
 	control *net.UnixConn
 	in      *json.Decoder
 	exited  chan error
+	pid     int
 }
 
 func (h *helper) accept(use byte) *net.UnixConn {
@@ -66,7 +67,7 @@ func startHelper(t *testing.T) *helper {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	h := &helper{t: t, l: l, exited: make(chan error, 1)}
+	h := &helper{t: t, l: l, exited: make(chan error, 1), pid: cmd.Process.Pid}
 	go func() { h.exited <- cmd.Wait() }()
 	t.Cleanup(func() { cmd.Process.Kill() })
 	h.control = h.accept(forControl)
@@ -123,6 +124,14 @@ func TestInside(t *testing.T) {
 	}
 	if i, err := os.Stat(secret); err != nil || i.Mode() != 0o400 {
 		t.Errorf("%v %v", i.Mode(), err)
+	}
+
+	// The command has the same user as the first process, and must not read or change it.
+	for _, f := range []string{"mem", "environ"} {
+		if c, err := os.Open(fmt.Sprintf("/proc/%d/%s", h.pid, f)); err == nil && os.Getuid() != 0 {
+			c.Close()
+			t.Errorf("the first process's %s can be read", f)
+		}
 	}
 
 	big := strings.Repeat("0123456789abcdef", 200_000)

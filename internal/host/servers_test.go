@@ -294,6 +294,16 @@ func TestToolFailures(t *testing.T) {
 			}
 			return ok, nil
 		}},
+		"read refused": {"look", "ToolTimeout", "may not reach a1.example:443, a2.example:443, a3.example:443.", 3, "unknown", func(x *stood, _ string, n int) (mcp.Result, error) {
+			x.events.Denied = []string{fmt.Sprintf("a%d.example:443", n)}
+			return ok, lose(true)
+		}},
+		"read refused once": {"look", "", "may not reach a.example:443.", 2, "succeeded", func(x *stood, _ string, n int) (mcp.Result, error) {
+			if x.events.Denied = []string{"a.example:443"}; n == 1 {
+				return ok, lose(true)
+			}
+			return ok, nil
+		}},
 		"out of memory": {"look", "OutOfMemory", "ran out of memory", 1, "unknown", func(x *stood, _ string, _ int) (mcp.Result, error) {
 			x.events.OutOfMemory = true
 			return ok, lose(true)
@@ -450,7 +460,9 @@ func TestToolChanged(t *testing.T) {
 		return mcp.Result{Text: "fine"}, nil
 	}
 	r := startTools(t, s, use1("look")+use1("look")+done, nil)
-	r.one("ToolChanged", "accepted")
+	if got := r.one("ToolChanged", "new tasks"); strings.Contains(got.Text, "used again") {
+		t.Error("it promises too much: " + got.Text)
+	}
 	if _, _, calls := s.count(); calls != 1 {
 		t.Errorf("%d calls", calls)
 	}
@@ -639,5 +651,20 @@ func TestReviewHasNoServerTools(t *testing.T) {
 	r.succeeds()
 	if q := r.asked("r1/checker-0"); len(q) != 2 || strings.Contains(q[0].System, "srv__") || !strings.Contains(textOf(q[1]), "ToolDenied") {
 		t.Errorf("%d calls", len(q))
+	}
+}
+
+// File names are chosen in the sandbox, and must not fill the agent's context.
+func TestToolLongFileNames(t *testing.T) {
+	s := &stand{call: func(_ context.Context, x *stood, _, _ string) (mcp.Result, error) {
+		x.files = map[string]string{}
+		for i := range maxListed {
+			x.files[fmt.Sprint(i, strings.Repeat("/long-folder", 330))] = "x"
+		}
+		return mcp.Result{Text: "Saved."}, nil
+	}}
+	r := startTools(t, s, use1("look")+done, nil)
+	if got := r.one("", "not saved"); len(got.Text) > 10<<10 || strings.Contains(got.Text, "long-folder") {
+		t.Errorf("%d bytes: %.300s", len(got.Text), got.Text)
 	}
 }

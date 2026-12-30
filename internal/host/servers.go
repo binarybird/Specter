@@ -414,7 +414,7 @@ func (t *talk) callServer(ctx context.Context, u *use, b builtinTool) (outcome, 
 		case err == nil && server.Spec.Pinned() && x.hashes[b.tool] != "" && x.hashes[b.tool] != b.hash:
 			t.servers.release(b.server, x)
 			return nil, func() (outcome, error) {
-				return refuse("ToolChanged", "The server now describes this tool differently. It can be used again once a person has accepted that.")
+				return refuse("ToolChanged", "The server now describes this tool differently. You cannot use it any more in this task. Once a person has accepted the change, new tasks can.")
 			}, nil
 		case err == nil && x.hashes[b.tool] == "":
 			t.servers.release(b.server, x)
@@ -430,7 +430,8 @@ func (t *talk) callServer(ctx context.Context, u *use, b builtinTool) (outcome, 
 			return refuse("ToolUnavailable", fmt.Sprintf("The tool server %s cannot be used: %v", b.server, err))
 		}, nil
 	}
-	for n := 1; ; n++ {
+	var denied []string // in all tries
+	for {
 		x, stop, err := ready()
 		if err != nil {
 			return outcome{}, err
@@ -445,7 +446,7 @@ func (t *talk) callServer(ctx context.Context, u *use, b builtinTool) (outcome, 
 		}
 		if !s.Go {
 			t.servers.release(b.server, x)
-			return finish(control.Finish{Outcome: "unknown", Code: "ToolTimeout"}, model.ToolResult{Text: fmt.Sprintf("No answer came in %d tries of up to %s each.", s.Attempts, what.Timeout)})
+			return finish(control.Finish{Outcome: "unknown", Code: "ToolTimeout"}, model.ToolResult{Text: fmt.Sprintf("No answer came in %d tries of up to %s each.", s.Attempts, what.Timeout) + unreachable("\n", denied)})
 		}
 		started = true
 		call := func() (mcp.Result, *mcp.Error) {
@@ -481,6 +482,12 @@ func (t *talk) callServer(ctx context.Context, u *use, b builtinTool) (outcome, 
 			return outcome{}, ctx.Err()
 		}
 		e := t.events(ctx, x)
+		for _, h := range e.Denied {
+			if !slices.Contains(denied, h) {
+				denied = append(denied, h)
+			}
+		}
+		e.Denied = denied
 		dead := lost != nil && !errors.Is(lost, context.DeadlineExceeded)
 		if lost != nil && lost.Sent && what.OnUncertain == "retry" && !e.OutOfMemory && !e.DiskFull {
 			if dead {
@@ -517,6 +524,7 @@ const (
 	keptText    = 24 << 10 // of each end of a longer text
 	maxListed   = 30       // files named in one result
 	maxHosts    = 10
+	maxFileName = 300 // bytes, of a file that was not saved
 )
 
 // conclude turns what a server did into a result for the agent.
@@ -572,11 +580,7 @@ func (t *talk) conclude(ctx context.Context, b builtinTool, s control.Started, x
 		}
 	}
 	if len(hosts) > 0 {
-		more := ""
-		if len(hosts) > maxHosts {
-			hosts, more = hosts[:maxHosts], fmt.Sprintf(" and %d more", len(hosts)-maxHosts)
-		}
-		lines = append(lines, "The sandbox may not reach "+strings.Join(hosts, ", ")+more+".")
+		lines = append(lines, unreachable("", hosts))
 	}
 	if s.Used && !x.called && a.Servers[b.server].Spec.Local != nil {
 		text = "(The server was started again since your last call, so its earlier state is gone.)\n" + text
@@ -588,13 +592,26 @@ func (t *talk) conclude(ctx context.Context, b builtinTool, s control.Started, x
 	return f, r
 }
 
-// lastLines gives the end of a server's log, without a first line that may be
-// cut in the middle of a secret.
+// unreachable names refused destinations, if there are any.
+func unreachable(before string, hosts []string) string {
+	if len(hosts) == 0 {
+		return ""
+	}
+	more := ""
+	if len(hosts) > maxHosts {
+		hosts, more = hosts[:maxHosts], fmt.Sprintf(" and %d more", len(hosts)-maxHosts)
+	}
+	return before + "The sandbox may not reach " + strings.Join(hosts, ", ") + more + "."
+}
+
+// lastLines gives the end of a server's log, which holds no secrets.
 func lastLines(log string) string {
 	const kept = 2 << 10
 	if len(log) > kept {
 		log = log[len(log)-kept:]
-		_, log, _ = strings.Cut(log, "\n")
+		if _, rest, found := strings.Cut(log, "\n"); found && rest != "" {
+			log = rest // whole lines
+		}
 	}
 	return strings.TrimSpace(strings.ToValidUTF8(log, "?"))
 }
@@ -656,6 +673,10 @@ func (t *talk) collect(ctx context.Context, x *session, lines *[]string) (saved 
 			say("saved %s: %s", kept.ID, kept.Name)
 			return nil
 		case errors.As(err, &refused):
+			if len(name) > maxFileName { // not cut, since it could hold a secret
+				say("not saved: a file whose name has %d bytes: %s", len(name), refused.Message)
+				return nil
+			}
 			say("not saved: %q: %s", name, refused.Message)
 			return nil
 		}

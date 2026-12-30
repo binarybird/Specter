@@ -139,6 +139,6 @@ An `approve` call waits in the operator inbox with its exact arguments. Approval
 | `ToolTimeout` | Over the tool's `timeout`; default 2 minutes. Used when the request was never sent, or when `onUncertain` is `retry` and repeats also failed |
 | `ToolFailed` | The tool itself reported a failure |
 | `ToolUnavailable` | Server cannot start or be reached |
-| `ToolChanged` | Definition changed and has not been accepted |
+| `ToolChanged` | The definition is not the one that the conversation began with. Conversations that start after it is accepted can use the tool |
 | `ToolOutcomeUnknown` | Sent, but the result was lost or did not arrive in time |
 | `AuditUnavailable` | The required audit entry could not be written; the call was not started. See [Audit](07a-audit.md#atomicity-and-failure) |

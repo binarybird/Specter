@@ -63,6 +63,21 @@ func TestStartRemote(t *testing.T) {
 	default:
 	}
 
+	// A server may show its key in an error, just where that is cut.
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m struct{ ID json.RawMessage }
+		json.NewDecoder(r.Body).Decode(&m)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(m.ID)+`,"error":{"code":-32000,"message":"`+strings.Repeat("x", 1900)+strings.Repeat("pass word", 40)+`"}}`)
+	}))
+	defer echo.Close()
+	bad := o
+	remote := *o.Server.Spec.Remote
+	remote.URL, bad.Server.Spec.Remote = echo.URL, &remote
+	if _, err := NewStarter(nil, nil).Start(t.Context(), bad); err == nil || strings.Contains(err.Error(), "pass") || !strings.Contains(err.Error(), "[secret") {
+		t.Errorf("got %v", err)
+	}
+
 	h.Close()
 	if _, err := NewStarter(nil, nil).Start(t.Context(), o); err == nil || !strings.Contains(err.Error(), "cannot be reached") {
 		t.Errorf("got %v", err)
@@ -134,6 +149,10 @@ func TestStartLocal(t *testing.T) {
 	}
 	r.Close()
 
+	o.Server.Spec.Local.Command = []string{"/testmcp", "-complain", "TOKEN"}
+	if _, err := NewStarter(rt, nil).Start(t.Context(), o); err == nil || strings.Contains(err.Error(), "word") || !strings.Contains(err.Error(), "[secret:tool-key]") {
+		t.Errorf("got %v", err)
+	}
 	o.Server.Spec.Local.Command = []string{"/none"}
 	if _, err := NewStarter(rt, nil).Start(t.Context(), o); err == nil || !strings.Contains(err.Error(), "none") {
 		t.Errorf("got %v", err)

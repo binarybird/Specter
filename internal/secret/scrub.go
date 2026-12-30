@@ -146,6 +146,14 @@ func matches(in string, i int, text string) (end int, ok bool) {
 	return i, true
 }
 
+// Longest is how many bytes a known value can take up, in any form.
+func (s *Scrubber) Longest() int {
+	if s == nil {
+		return 0
+	}
+	return s.longest
+}
+
 // Find names the secret of the first known value in a text.
 func (s *Scrubber) Find(in string) (name string, found bool) {
 	_, _, name, found = s.next(in, 0)

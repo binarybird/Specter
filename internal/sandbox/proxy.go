@@ -45,7 +45,10 @@ func public(a netip.Addr) bool {
 	return !slices.ContainsFunc(notPublic, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
-const maxDenied = 1000
+const (
+	maxDenied = 1000
+	maxHost   = 254 // the longest name in DNS, with a dot at the end
+)
 
 // deniedError means that the network settings forbid a connection.
 type deniedError struct{ host, why string }
@@ -78,6 +81,9 @@ func (p *Proxy) dial(ctx context.Context, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
+	}
+	if len(host) > maxHost {
+		return nil, errors.New("the name of the host is too long")
 	}
 	number, err := strconv.ParseUint(port, 10, 16)
 	if err != nil {
@@ -126,7 +132,9 @@ func (p *Proxy) dial(ctx context.Context, address string) (net.Conn, error) {
 
 // Serve answers connections until the listener closes.
 func (p *Proxy) Serve(l net.Listener) error {
-	s := &http.Server{Handler: http.HandlerFunc(p.serve), ReadHeaderTimeout: 30 * time.Second, MaxHeaderBytes: 64 << 10}
+	ctx, cancel := context.WithCancel(context.Background()) // tunnels are not the server's any more, so this ends them
+	defer cancel()
+	s := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.serve(ctx, w, r) }), ReadHeaderTimeout: 30 * time.Second, MaxHeaderBytes: 64 << 10}
 	defer s.Close()
 	return s.Serve(l)
 }
@@ -142,7 +150,9 @@ func refuseWith(w http.ResponseWriter, err error) {
 // ofTheHop are headers that concern one connection only.
 var ofTheHop = []string{"Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Proxy-Connection", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
 
-func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
+// serve answers one request. ctx ends with the sandbox. The request's own ends
+// as soon as the client has nothing more to send.
+func (p *Proxy) serve(ctx context.Context, w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
 		if r.URL.Scheme != "http" || r.URL.Host == "" {
 			http.Error(w, "this is a proxy", http.StatusBadRequest)
@@ -188,6 +198,10 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.Close()
+	defer context.AfterFunc(ctx, func() {
+		c.Close()
+		up.Close()
+	})()
 	io.WriteString(c, "HTTP/1.1 200 OK\r\n\r\n")
 	go func() {
 		io.Copy(up, in)

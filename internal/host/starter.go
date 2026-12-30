@@ -9,6 +9,7 @@ import (
 	"specter.dev/specter/internal/mcp"
 	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/sandbox"
+	"specter.dev/specter/internal/secret"
 )
 
 type starter struct {
@@ -29,6 +30,11 @@ type running struct {
 func (s starter) Start(ctx context.Context, o StartOptions) (Running, error) {
 	server := o.Server.Spec
 	limit := time.Duration(server.StartTimeout)
+	var all []secret.Known
+	for ref, value := range o.Secrets {
+		all = append(all, secret.Known{Name: ref.Name, Value: value.Value()})
+	}
+	known := secret.NewScrubber(all) // what the server could show
 	if server.Remote != nil {
 		headers := map[string]model.Key{}
 		if auth := server.Remote.Auth; auth != nil {
@@ -41,7 +47,7 @@ func (s starter) Start(ctx context.Context, o StartOptions) (Running, error) {
 		}
 		limited, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
-		session, err := mcp.Remote(limited, server.Remote.URL, headers)
+		session, err := mcp.Remote(limited, server.Remote.URL, headers, known)
 		if err != nil {
 			return nil, fmt.Errorf("it cannot be reached: %w", err)
 		}
@@ -77,7 +83,7 @@ func (s starter) Start(ctx context.Context, o StartOptions) (Running, error) {
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	local := server.Local
-	options := sandbox.Options{Profile: *o.Server.Profile, Image: image, Command: local.Command, Args: local.Args, Artifacts: local.Artifacts,
+	options := sandbox.Options{Profile: *o.Server.Profile, Image: image, Command: local.Command, Args: local.Args, Artifacts: local.Artifacts, Known: known,
 		Env: map[string]string{}, Files: map[string][]byte{}}
 	for _, e := range local.Secrets {
 		value := o.Secrets[e.SecretRef].Value()
@@ -92,7 +98,7 @@ func (s starter) Start(ctx context.Context, o StartOptions) (Running, error) {
 		return nil, err
 	}
 	out, in := box.Stdio()
-	session, err := mcp.Local(limited, out, in)
+	session, err := mcp.Local(limited, out, in, known)
 	if err != nil {
 		time.Sleep(50 * time.Millisecond) // its last words may still be on their way
 		log := lastLines(box.Log())

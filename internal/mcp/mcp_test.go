@@ -16,6 +16,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/secret"
 )
 
 func text(s string) *sdk.CallToolResult {
@@ -69,7 +70,7 @@ func localSession(t *testing.T) *Session {
 	fromServer, serverOut := io.Pipe()
 	serverIn, toServer := io.Pipe()
 	go testServer().Run(t.Context(), &sdk.IOTransport{Reader: serverIn, Writer: serverOut})
-	s, err := Local(t.Context(), fromServer, toServer)
+	s, err := Local(t.Context(), fromServer, toServer, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func remoteServer(t *testing.T, headers *atomic.Value) *httptest.Server {
 func TestRemoteSession(t *testing.T) {
 	var headers atomic.Value
 	server := remoteServer(t, &headers)
-	s, err := Remote(t.Context(), server.URL, map[string]model.Key{"X-Api-Key": model.NewKey("top-secret-key")})
+	s, err := Remote(t.Context(), server.URL, map[string]model.Key{"X-Api-Key": model.NewKey("top-secret-key")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +160,7 @@ func TestRedirect(t *testing.T) {
 	defer second.Close()
 	first := httptest.NewServer(http.RedirectHandler(second.URL, http.StatusTemporaryRedirect))
 	defer first.Close()
-	if _, err := Remote(t.Context(), first.URL, map[string]model.Key{"X-Api-Key": model.NewKey("top-secret-key")}); err == nil || reached.Load() || strings.Contains(err.Error(), "top-secret") {
+	if _, err := Remote(t.Context(), first.URL, map[string]model.Key{"X-Api-Key": model.NewKey("top-secret-key")}, nil); err == nil || reached.Load() || strings.Contains(err.Error(), "top-secret") {
 		t.Errorf("reached: %v, %v", reached.Load(), err)
 	}
 }
@@ -189,7 +190,7 @@ func answering(t *testing.T, then func(id json.RawMessage, out io.WriteCloser)) 
 			}
 		}
 	}()
-	s, err := Local(t.Context(), fromServer, toServer)
+	s, err := Local(t.Context(), fromServer, toServer, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +234,7 @@ func TestSilentServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if _, err := Local(ctx, fromServer, toServer); err == nil || time.Since(start) > 3*time.Second {
+	if _, err := Local(ctx, fromServer, toServer, nil); err == nil || time.Since(start) > 3*time.Second {
 		t.Errorf("%v after %v", err, time.Since(start))
 	}
 }
@@ -243,7 +244,7 @@ func TestChanged(t *testing.T) {
 	fromServer, serverOut := io.Pipe()
 	serverIn, toServer := io.Pipe()
 	go server.Run(t.Context(), &sdk.IOTransport{Reader: serverIn, Writer: serverOut})
-	s, err := Local(t.Context(), fromServer, toServer)
+	s, err := Local(t.Context(), fromServer, toServer, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +305,7 @@ func fakeRemote(t *testing.T, call func(w http.ResponseWriter, r *http.Request, 
 		}
 	}))
 	t.Cleanup(h.Close)
-	s, err := Remote(t.Context(), h.URL, nil)
+	s, err := Remote(t.Context(), h.URL, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,5 +368,66 @@ func TestBigAnswer(t *testing.T) {
 		if n := wrote.Load(); n > 60<<20 {
 			t.Errorf("%d: %d MB were read", status, n>>20)
 		}
+	}
+}
+
+// Half a secret would not be recognized later, so secrets go before a cut.
+func TestSecretsAtCuts(t *testing.T) {
+	const value = "a-very-secret-value"
+	across := func(limit int) string { return strings.Repeat("x", limit-10) + value + strings.Repeat("y", 100) }
+	inner := sdk.NewServer(&sdk.Implementation{Name: "test"}, nil)
+	inner.AddTool(&sdk.Tool{Name: "t", Description: across(maxDescription), InputSchema: json.RawMessage(`{"type":"object"}`)},
+		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			return nil, errors.New(across(maxError))
+		})
+	h := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return inner }, nil))
+	defer h.Close()
+	s, err := Remote(t.Context(), h.URL, nil, secret.NewScrubber([]secret.Known{{Name: "key", Value: value}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	all, err := s.Tools(t.Context())
+	if err != nil || len(all) != 1 {
+		t.Fatalf("%v %v", all, err)
+	}
+	r, err := s.Call(t.Context(), "t", json.RawMessage(`{}`))
+	if err != nil || !r.Failed {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for what, got := range map[string]string{"description": all[0].Description, "error": r.Text} {
+		if strings.Contains(got, "a-ver") || !strings.Contains(got, "[secret") || !strings.HasSuffix(got, "…") {
+			t.Errorf("%s ends with %q", what, got[len(got)-40:])
+		}
+	}
+}
+
+// A long error keeps its cause, by which the host tells a slow server from a dead one.
+func TestLongErrorKeepsCause(t *testing.T) {
+	err := (&Session{}).short(fmt.Errorf("%s: %w", strings.Repeat("x", 2*maxError), context.DeadlineExceeded))
+	if !errors.Is(err, context.DeadlineExceeded) || len(err.Error()) > maxError+10 {
+		t.Errorf("%d bytes, %v", len(err.Error()), errors.Is(err, context.DeadlineExceeded))
+	}
+}
+
+// The database cannot store NUL characters. One odd tool must not take the others along.
+func TestNULInDescription(t *testing.T) {
+	inner := sdk.NewServer(&sdk.Implementation{Name: "test"}, nil)
+	add := func(name, description, schema string) {
+		inner.AddTool(&sdk.Tool{Name: name, Description: description, InputSchema: json.RawMessage(schema)}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) { return text("x"), nil })
+	}
+	add("a", "Does\x00 a.", `{"type":"object"}`)
+	add("b", "Does b.", `{"type":"object","description":"a\u0000b"}`)
+	add("c", "Does c.", `{"type":"object"}`)
+	h := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return inner }, nil))
+	defer h.Close()
+	s, err := Remote(t.Context(), h.URL, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	all, err := s.Tools(t.Context())
+	if err != nil || len(all) != 2 || all[0].Description != "Does a." || all[1].Name != "c" {
+		t.Errorf("%+v %v", all, err)
 	}
 }

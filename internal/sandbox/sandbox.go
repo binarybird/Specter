@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"specter.dev/specter/internal/secret"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -32,6 +33,7 @@ type Options struct {
 	Env       map[string]string // secrets; never seen by the container runtime
 	Files     map[string][]byte // secrets by path; held in memory
 	Artifacts string            // the folder to collect from, or empty
+	Known     *secret.Scrubber  // what must not show in logs and errors; may be nil
 }
 
 // Events are things that went wrong since they were last asked for.
@@ -44,7 +46,9 @@ type Events struct {
 type Sandbox struct {
 	r      *Runtime
 	memory int64
-	id     string // of the container
+	id     string        // of the container
+	cancel func()        // the start
+	ready  chan struct{} // closed when the start has ended, well or not. Before, only the start uses the fields
 	dir    string
 	l      *net.UnixListener
 	proxy  *Proxy
@@ -71,6 +75,7 @@ const (
 	connectTime = 30 * time.Second // for the first process to appear
 	maxProxied  = 512              // connections of one sandbox
 	maxFiles    = 1000             // in one collection
+	maxAnswer   = 64 << 10
 )
 
 // Start runs a command in a new container, after the container has shown that
@@ -95,7 +100,9 @@ func (r *Runtime) Start(ctx context.Context, o Options) (_ *Sandbox, err error) 
 	rand.Read(b)
 	s := &Sandbox{r: r, memory: int64(o.Profile.Resources.Memory), dir: filepath.Join(r.Dir, hex.EncodeToString(b)),
 		proxy: &Proxy{Network: o.Profile.Network}, routed: &routed{next: make(chan net.Conn), done: make(chan struct{})},
-		expected: make(chan *net.UnixConn), answers: make(chan answer, 1), files: make(chan *net.UnixConn, 1), done: make(chan struct{})}
+		expected: make(chan *net.UnixConn), ready: make(chan struct{}), log: tail{known: o.Known}, answers: make(chan answer, 1), files: make(chan *net.UnixConn, 1), done: make(chan struct{})}
+	ctx, s.cancel = context.WithCancel(ctx)
+	defer s.cancel()
 	if err := r.reserve(s); err != nil {
 		return nil, err
 	}
@@ -103,7 +110,11 @@ func (r *Runtime) Start(ctx context.Context, o Options) (_ *Sandbox, err error) 
 		if err != nil {
 			s.Close()
 		}
+		close(s.ready)
 	}()
+	if err := r.prepare(); err != nil {
+		return nil, err
+	}
 	if err := os.Mkdir(s.dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -170,7 +181,8 @@ func (r *Runtime) Start(ctx context.Context, o Options) (_ *Sandbox, err error) 
 		if err != nil {
 			select {
 			case a := <-s.answers:
-				return nil, fmt.Errorf("cannot run the command: %s", clip(a.Problem))
+				problem, _ := o.Known.Text(a.Problem)
+				return nil, fmt.Errorf("cannot run the command: %s", clip(problem))
 			default:
 				return nil, fmt.Errorf("cannot run the command: %w", err)
 			}
@@ -334,8 +346,10 @@ func (s *Sandbox) expect(ctx context.Context) (*net.UnixConn, error) {
 // read passes on answers until the sandbox ends.
 func (s *Sandbox) read() {
 	defer s.end()
-	in := json.NewDecoder(s.control)
+	limited := &io.LimitedReader{R: s.control}
+	in := json.NewDecoder(limited)
 	for {
+		limited.N = maxAnswer
 		var a answer
 		if in.Decode(&a) != nil {
 			return
@@ -470,10 +484,12 @@ func (s *Sandbox) Close() error {
 	return s.err
 }
 
-// tail keeps the end of a text.
+// tail keeps the end of a text, and shows it without secrets.
 type tail struct {
-	mu sync.Mutex
-	b  []byte
+	known *secret.Scrubber
+	mu    sync.Mutex
+	b     []byte
+	cut   bool // at the beginning
 }
 
 const maxLog = 4 << 10
@@ -481,15 +497,21 @@ const maxLog = 4 << 10
 func (t *tail) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.b = append(t.b, p[max(0, len(p)-maxLog):]...)
-	t.b = slices.Clone(t.b[max(0, len(t.b)-maxLog):])
+	kept := maxLog + t.known.Longest()
+	t.cut = t.cut || len(t.b)+len(p) > kept
+	t.b = append(t.b, p[max(0, len(p)-kept):]...)
+	t.b = slices.Clone(t.b[max(0, len(t.b)-kept):])
 	return len(p), nil
 }
 
 func (t *tail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return strings.ToValidUTF8(string(t.b), "?")
+	text, _ := t.known.Text(string(t.b))
+	if t.cut { // the first bytes may be the rest of a secret
+		text = text[min(len(text), t.known.Longest()):]
+	}
+	return strings.ToValidUTF8(text[max(0, len(text)-maxLog):], "?")
 }
 
 // routed is a listener for connections that were accepted elsewhere.

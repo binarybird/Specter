@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"specter.dev/specter/internal/spec"
 )
@@ -37,6 +38,8 @@ type Runtime struct {
 	instance string // tells its sandboxes from those of an earlier process
 	http     *http.Client
 	alter    func(map[string]any) // for tests: weakens a container's settings
+
+	preparing sync.Mutex
 
 	mu       sync.Mutex
 	reserved int64
@@ -92,19 +95,43 @@ func Open(ctx context.Context, c Config) (*Runtime, error) {
 	if r.Dir == "" {
 		r.Dir = filepath.Join(os.TempDir(), "sandbox-"+c.Owner)
 	}
-	// An earlier process may have left it. Only its owner can remove it, and
-	// Mkdir fails if somebody else has made it.
+	// An earlier process may have left it. Only its owner can remove it.
 	if err := os.RemoveAll(r.Dir); err != nil {
 		return nil, err
 	}
-	if err := os.Mkdir(r.Dir, 0o700); err != nil {
-		return nil, err
-	}
-	// Mounts show where they come from, so a copy with a dull name is mounted.
-	if err := copyFile(filepath.Join(r.Dir, "init"), r.Helper); err != nil {
+	if err := r.prepare(); err != nil {
 		return nil, err
 	}
 	return r, nil
+}
+
+// prepare makes the folder and the helper in it, if they are missing. Programs
+// that clean up temporary files may have removed them.
+func (r *Runtime) prepare() error {
+	r.preparing.Lock()
+	defer r.preparing.Unlock()
+	i, err := os.Lstat(r.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		if err = os.Mkdir(r.Dir, 0o700); err == nil {
+			i, err = os.Lstat(r.Dir)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if !i.IsDir() || !own(i) || i.Mode().Perm() != 0o700 {
+		return fmt.Errorf("the folder %s is not Specter's own", r.Dir)
+	}
+	// Mounts show where they come from, so a copy with a dull name is mounted.
+	name := filepath.Join(r.Dir, "init")
+	if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	os.Remove(name + ".new")
+	if err := copyFile(name+".new", r.Helper); err != nil {
+		return err
+	}
+	return os.Rename(name+".new", name)
 }
 
 func machineMemory() (int64, error) {
@@ -340,6 +367,9 @@ func (r *Runtime) release(s *Sandbox) {
 	}
 }
 
+// closeTime is how long Close waits for sandboxes that are being started.
+const closeTime = 15 * time.Second
+
 // Close ends all sandboxes.
 func (r *Runtime) Close() error {
 	r.mu.Lock()
@@ -352,7 +382,15 @@ func (r *Runtime) Close() error {
 	var wg sync.WaitGroup
 	errs := make([]error, len(all))
 	for i, s := range all {
-		wg.Go(func() { errs[i] = s.Close() })
+		wg.Go(func() {
+			s.cancel()
+			select {
+			case <-s.ready:
+				errs[i] = s.Close()
+			case <-time.After(closeTime):
+				errs[i] = errors.New("a sandbox is still being started; the next start of specterd removes it")
+			}
+		})
 	}
 	wg.Wait()
 	return errors.Join(append(errs, os.RemoveAll(r.Dir))...)

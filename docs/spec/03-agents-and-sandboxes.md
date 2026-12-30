@@ -117,12 +117,13 @@ A tool call recorded as started but without a result may or may not have taken e
 
 ## Configuration changes
 
-Some configuration is fixed for a run and some is always live:
+Some configuration is fixed for a run, some for a conversation, and some is always live:
 
 | | Applies |
 |---|---|
 | **Pinned**: `Team`, `Role`, `RuleSet`, `ToolServer`, `SandboxProfile`, `ModelEndpoint` models, workspace access | From the run's start until `specter run update` |
-| **Live**: secret values and templates, `ModelEndpoint.limits`, policy hooks, project quotas and budgets, accepted tool definitions, workspace checks and schemas, revocations | From the next checked action |
+| **Per conversation**: accepted tool definitions | From the next conversation, without `run update` |
+| **Live**: secret values and templates, `ModelEndpoint.limits`, policy hooks, project quotas and budgets, workspace checks and schemas, revocations | From the next checked action |
 
 Live settings are those that protect the system or belong to something shared. Hosts learn of changes within seconds, but API servers and the tool gateway check current values at each action.
 
@@ -145,7 +146,7 @@ This is mainly for `service` runs.
 ### Shared definitions
 
 - A workspace schema change applies to new writes at once, while the agent's instructions keep the schema that its run started with. It is refused if existing records would not fit, so running agents may see `InvalidRecord` with the new schema.
-- Accepting a changed tool definition applies to every run using that `ToolServer` revision. Conversations in progress are told of the new inputs in a message.
+- Accepting a changed tool definition applies to every run using that `ToolServer` revision, from its next conversation on. Conversations in progress keep the tools they began with, and calls to the changed one end with `ToolChanged`.
 
 ## Sandboxes
 

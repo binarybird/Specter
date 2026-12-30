@@ -17,9 +17,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"specter.dev/specter/internal/secret"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -127,6 +129,164 @@ func TestRuntimeErrors(t *testing.T) {
 		if _, err := Open(t.Context(), Config{Address: "unix://" + strings.TrimPrefix(r.Address, "unix://"), Helper: buildHelper(t, "1"), Dir: filepath.Join(dir, "y")}); err == nil || !strings.Contains(err.Error(), "CGO_ENABLED=0") {
 			t.Errorf("a program that needs libraries: %v", err)
 		}
+	}
+}
+
+// A log is cut at its beginning, where half a secret must not stay.
+func TestLogHoldsNoPartOfSecret(t *testing.T) {
+	value := "first-line-of-key\nsecond-line-of-key\nthird-line-of-key"
+	for _, after := range []int{0, 10, maxLog - 60, maxLog - 30, maxLog - 10, maxLog} {
+		l := tail{known: secret.NewScrubber([]secret.Known{{Name: "key", Value: value}})}
+		for _, part := range []string{strings.Repeat("a", 5000), "\n" + value[:20], value[20:] + "\n", strings.Repeat("b", after), "end"} {
+			io.WriteString(&l, part)
+		}
+		if got := l.String(); strings.Contains(got, "-of-key") || !strings.HasSuffix(got, "end") || len(got) > maxLog || len(got) < maxLog/2 {
+			t.Errorf("%d after it: %d bytes, %.60q", after, len(got), got)
+		}
+	}
+	var l tail
+	if io.WriteString(&l, "short"); l.String() != "short" {
+		t.Error(l.String())
+	}
+}
+
+// fakeDocker answers like a container runtime. Containers are made when create returns.
+func fakeDocker(t *testing.T, create func()) (r *Runtime, left func() int) {
+	t.Helper()
+	var made, gone atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"ApiVersion":"1.44"}`) })
+	mux.HandleFunc("GET /images/", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"Id":"sha256:1","Config":{"Cmd":["x"]}}`)
+	})
+	mux.HandleFunc("POST /containers/create", func(w http.ResponseWriter, _ *http.Request) {
+		create()
+		made.Add(1)
+		io.WriteString(w, `{"Id":"c1"}`)
+	})
+	mux.HandleFunc("POST /containers/c1/start", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(500)
+		io.WriteString(w, `{"message":"no"}`)
+	})
+	mux.HandleFunc("DELETE /containers/c1", func(http.ResponseWriter, *http.Request) { gone.Add(1) })
+	l, err := net.Listen("unix", filepath.Join(t.TempDir(), "d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &http.Server{Handler: mux}
+	go s.Serve(l)
+	t.Cleanup(func() { s.Close() })
+	r, err = Open(t.Context(), Config{Address: "unix://" + l.Addr().String(), Owner: "test", Helper: buildHelper(t, "0"), Dir: filepath.Join(t.TempDir(), "x"), Memory: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, func() int { return int(made.Load() - gone.Load()) }
+}
+
+// Closing waits until a container that is being made can be removed.
+func TestCloseDuringCreate(t *testing.T) {
+	creating := make(chan struct{})
+	r, left := fakeDocker(t, func() {
+		close(creating)
+		time.Sleep(300 * time.Millisecond)
+	})
+	failed := make(chan error, 1)
+	go func() {
+		_, err := r.Start(t.Context(), Options{Profile: box(), Image: "a@sha256:1"})
+		failed <- err
+	}()
+	<-creating
+	if err := r.Close(); err != nil {
+		t.Error(err)
+	}
+	if n := left(); n != 0 {
+		t.Errorf("%d containers are left", n)
+	}
+	if err := <-failed; err == nil {
+		t.Error("it started")
+	}
+	if n := left(); n != 0 {
+		t.Errorf("%d containers are left after the start has ended", n)
+	}
+}
+
+// Programs that clean up temporary files may remove what sandboxes need.
+func TestHelperComesBack(t *testing.T) {
+	var r *Runtime
+	present := false
+	r, _ = fakeDocker(t, func() {
+		i, err := os.Stat(filepath.Join(r.Dir, "init"))
+		present = err == nil && i.Size() > 0 && i.Mode() == 0o755
+	})
+	for what, remove := range map[string]func() error{
+		"nothing": func() error { return nil }, "helper": func() error { return os.Remove(filepath.Join(r.Dir, "init")) }, "folder": func() error { return os.RemoveAll(r.Dir) },
+	} {
+		if err := remove(); err != nil {
+			t.Fatal(err)
+		}
+		present = false
+		if _, err := r.Start(t.Context(), Options{Profile: box(), Image: "a@sha256:1"}); err == nil || !present {
+			t.Errorf("%s removed: helper there: %v; %v", what, present, err)
+		}
+	}
+	// Somebody else may have taken the name.
+	other := t.TempDir()
+	os.RemoveAll(r.Dir)
+	if err := os.Symlink(other, r.Dir); err != nil {
+		t.Fatal(err)
+	}
+	present = false
+	if _, err := r.Start(t.Context(), Options{Profile: box(), Image: "a@sha256:1"}); err == nil || present {
+		t.Errorf("it uses a folder that is not its own: %v", err)
+	}
+	if all, _ := os.ReadDir(other); len(all) > 0 {
+		t.Errorf("it wrote %v", all)
+	}
+}
+
+// A program that took over the first process could send anything.
+func TestEndlessAnswer(t *testing.T) {
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "s"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	inside, err := net.DialUnix("unix", nil, l.Addr().(*net.UnixAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inside.Close()
+	s := &Sandbox{answers: make(chan answer, 1), done: make(chan struct{})}
+	if s.control, err = l.AcceptUnix(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.control.Close()
+	go s.read()
+	for range 100_000 { // ordinary answers may go on forever
+		if _, err := io.WriteString(inside, "{\"diskFull\":true}\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a := <-s.answers; !a.DiskFull {
+		t.Errorf("%+v", a)
+	}
+	inside.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	io.WriteString(inside, `{"problem":"`)
+	sent := 0
+	for chunk := strings.Repeat("a", 64<<10); sent < 50<<20; sent += len(chunk) {
+		select {
+		case <-s.done:
+			return
+		default:
+		}
+		if _, err := io.WriteString(inside, chunk); err != nil {
+			break
+		}
+	}
+	select {
+	case <-s.done:
+	case <-time.After(time.Second):
+		t.Errorf("it still listens after %d MB", sent>>20)
 	}
 }
 

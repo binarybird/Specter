@@ -3,6 +3,7 @@
 package mcp
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -24,6 +25,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/secret"
 )
 
 const (
@@ -78,15 +80,16 @@ func (e *Error) Unwrap() error { return e.Err }
 type Session struct {
 	s       *sdk.ClientSession
 	changed chan struct{}
+	known   *secret.Scrubber
 	close   func()
 	remote  bool
 	once    sync.Once
 }
 
 // Local connects to a server over its standard output and input. ctx limits
-// only the start.
-func Local(ctx context.Context, out io.ReadCloser, in io.WriteCloser) (*Session, error) {
-	return connect(ctx, &sdk.IOTransport{Reader: out, Writer: in, MaxLineLength: maxMessage}, func() {
+// only the start. Known secrets are taken out of errors and descriptions.
+func Local(ctx context.Context, out io.ReadCloser, in io.WriteCloser, known *secret.Scrubber) (*Session, error) {
+	return connect(ctx, &sdk.IOTransport{Reader: out, Writer: in, MaxLineLength: maxMessage}, known, func() {
 		in.Close()
 		out.Close()
 	})
@@ -94,13 +97,13 @@ func Local(ctx context.Context, out io.ReadCloser, in io.WriteCloser) (*Session,
 
 // Remote connects to a server by address, and sends the headers with every
 // request. It follows no redirects, since headers may hold secrets.
-func Remote(ctx context.Context, url string, headers map[string]model.Key) (*Session, error) {
+func Remote(ctx context.Context, url string, headers map[string]model.Key, known *secret.Scrubber) (*Session, error) {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
 	c := &http.Client{Transport: withHeaders{t, headers}, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
 		return errors.New("the server redirects, which is not followed; use the final address")
 	}}
-	s, err := connect(ctx, &sdk.StreamableClientTransport{Endpoint: url, HTTPClient: c, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: maxMessage}, t.CloseIdleConnections)
+	s, err := connect(ctx, &sdk.StreamableClientTransport{Endpoint: url, HTTPClient: c, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: maxMessage}, known, t.CloseIdleConnections)
 	if err != nil {
 		return nil, err
 	}
@@ -161,8 +164,8 @@ func isCall(r *http.Request) bool {
 	return json.NewDecoder(b).Decode(&m) != nil || m.Method == "tools/call"
 }
 
-func connect(ctx context.Context, t sdk.Transport, end func()) (*Session, error) {
-	s := &Session{changed: make(chan struct{}, 1), close: end}
+func connect(ctx context.Context, t sdk.Transport, known *secret.Scrubber, end func()) (*Session, error) {
+	s := &Session{known: known, changed: make(chan struct{}, 1), close: end}
 	// Without capabilities and handlers, a server's requests for model output,
 	// user input or files are refused.
 	c := sdk.NewClient(&sdk.Implementation{Name: "specter", Version: "v1alpha1"}, &sdk.ClientOptions{
@@ -187,39 +190,54 @@ func connect(ctx context.Context, t sdk.Transport, end func()) (*Session, error)
 			go s.s.Close()
 		}
 		end()
-		return nil, short(err)
+		return nil, s.short(err)
 	}
 	return s, nil
 }
 
-// short makes an error fit to show.
-func short(err error) error {
-	if text := err.Error(); len(text) > maxError {
-		return errors.New(strings.ToValidUTF8(text[:maxError], "") + "…")
+// short makes an error fit to show. Secrets go first, because half of one would
+// not be recognized later.
+func (s *Session) short(err error) error {
+	text, changed := s.known.Text(err.Error())
+	if len(text) > maxError {
+		text, changed = strings.ToValidUTF8(text[:maxError], "")+"…", true
 	}
-	return err
+	if !changed {
+		return err
+	}
+	return shown{text, err}
 }
 
-// Tools lists all tools, by name. Those that no model could be given are left out.
+// shown is an error with another text.
+type shown struct {
+	text  string
+	cause error
+}
+
+func (e shown) Error() string { return e.text }
+func (e shown) Unwrap() error { return e.cause }
+
+// Tools lists all tools, by name. Those that no model could be given, or that
+// the database cannot hold, are left out.
 func (s *Session) Tools(ctx context.Context) ([]Definition, error) {
 	var all []Definition
 	seen := map[string]bool{}
 	for t, err := range s.s.Tools(ctx, nil) {
 		if err != nil {
-			return nil, short(err)
+			return nil, s.short(err)
 		}
 		if len(seen) == maxTools {
 			return nil, fmt.Errorf("the server has more than %d tools", maxTools)
 		}
 		schema, err := json.Marshal(t.InputSchema)
 		if err != nil || seen[t.Name] {
-			return nil, fmt.Errorf("the server describes the tool %.100q badly", t.Name)
+			return nil, s.short(fmt.Errorf("the server describes the tool %q badly", t.Name))
 		}
 		seen[t.Name] = true
-		if len(schema) > maxSchema || string(schema) == "null" {
+		if len(schema) > maxSchema || string(schema) == "null" || strings.Contains(t.Name, "\x00") || bytes.Contains(schema, []byte(`\u0000`)) {
 			continue
 		}
-		description := t.Description
+		description, _ := s.known.Text(strings.ReplaceAll(t.Description, "\x00", ""))
 		if len(description) > maxDescription {
 			description = strings.ToValidUTF8(description[:maxDescription], "") + "…"
 		}
@@ -242,9 +260,9 @@ func (s *Session) Call(ctx context.Context, tool string, args json.RawMessage) (
 	r, err := s.s.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
 		if answered := (*jsonrpc.Error)(nil); errors.As(err, &answered) && answered.Code != notDelivered && ctx.Err() == nil && !errors.Is(err, sdk.ErrConnectionClosed) {
-			return Result{Text: short(errors.New(answered.Message)).Error(), Failed: true}, nil
+			return Result{Text: s.short(errors.New(answered.Message)).Error(), Failed: true}, nil
 		}
-		return Result{}, &Error{Sent: d == nil || d.reached.Load(), Err: short(err)}
+		return Result{}, &Error{Sent: d == nil || d.reached.Load(), Err: s.short(err)}
 	}
 	if r.NeedsInput() {
 		return Result{Text: "The tool asks for input from a person or a model, which is not supported.", Failed: true}, nil

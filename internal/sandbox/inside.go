@@ -49,6 +49,12 @@ func inside(socket string, r report) error {
 		return err
 	}
 	defer control.Close()
+	// The command will have the same user. Without this it could, on some
+	// machines, take over this process, or read the secrets out of it.
+	const setDumpable = 4
+	if _, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, setDumpable, 0, 0); e != 0 {
+		return e
+	}
 	out, in := json.NewEncoder(control), json.NewDecoder(control)
 	if err := out.Encode(r); err != nil {
 		return err
@@ -331,6 +337,12 @@ func findOut() report {
 	r.CPU, r.Memory, r.Pids = text(filepath.Join(cgroup, "cpu.max")), text(filepath.Join(cgroup, "memory.max")), text(filepath.Join(cgroup, "pids.max"))
 	r.Swap = text(filepath.Join(cgroup, "memory.swap.max"))
 	return r
+}
+
+// own reports whether a file belongs to this user.
+func own(i os.FileInfo) bool {
+	s, ok := i.Sys().(*syscall.Stat_t)
+	return ok && int(s.Uid) == os.Getuid()
 }
 
 // peerUID is the user at the other end of a socket, as this process sees it.

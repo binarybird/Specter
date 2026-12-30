@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"specter.dev/specter/internal/spec"
 )
@@ -145,5 +146,65 @@ func TestProxyTunnel(t *testing.T) {
 	}
 	if got := fetch(viaProxy(t, p), "http://"+l.Addr().String()); !strings.HasSuffix(got, "EOF") {
 		t.Error(got)
+	}
+}
+
+// Some servers go on after the client has ended. Tunnels to them end with the
+// sandbox.
+func TestTunnelEndsWithSandbox(t *testing.T) {
+	up, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	ended := make(chan struct{})
+	go func() {
+		c, err := up.Accept()
+		if err != nil {
+			return
+		}
+		io.Copy(io.Discard, c) // until the client is done; then it stays
+		for {
+			if _, err := c.Write([]byte("x")); err != nil {
+				close(ended)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	a := up.Addr().(*net.TCPAddr)
+	p := &Proxy{Network: spec.Network{Default: "deny", Allow: []spec.Destination{{Host: "127.0.0.1", Port: a.Port}}}}
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	served := make(chan struct{})
+	go func() { p.Serve(l); close(served) }()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", a, a)
+	if line, _ := bufio.NewReader(c).ReadString('\n'); !strings.Contains(line, "200") {
+		t.Fatal(line)
+	}
+	l.Close()
+	<-served
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Error("the tunnel is still open")
+	}
+}
+
+func TestProxyLongName(t *testing.T) {
+	p := &Proxy{Network: spec.Network{Default: "deny"}}
+	if _, err := p.dial(t.Context(), strings.Repeat("a.", 5000)+"test:80"); err == nil || len(err.Error()) > 300 {
+		t.Errorf("%.100v", err)
+	}
+	if got := p.Denied(); len(got) != 0 {
+		t.Errorf("%d names", len(got))
+	}
+	p.dial(t.Context(), "long-but-fine.test:80")
+	if got := p.Denied(); len(got) != 1 {
+		t.Errorf("%v", got)
 	}
 }
