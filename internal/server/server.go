@@ -112,7 +112,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 var statuses = map[string]int{
 	"InvalidRequest": 400, "Unauthenticated": 401, "Forbidden": 403, "NotFound": 404,
 	"InvalidPath": 400, "FileTooLarge": 413, "WorkspaceFull": 413, "HasData": 409, "MergeConflict": 409, "Conflict": 409,
-	"StillReferenced": 409, "SecretTooShort": 400, "SecretTooLarge": 400, "IdempotencyConflict": 409, "RevisionConflict": 412,
+	"StillReferenced": 409, "SecretTooShort": 400, "SecretDetected": 400, "SecretTooLarge": 400, "IdempotencyConflict": 409, "RevisionConflict": 412,
 	"ValidationFailed": 422, "AuditUnavailable": 503, "Unavailable": 503,
 }
 

@@ -178,6 +178,9 @@ func (c *Control) AppendRecord(ctx context.Context, ref AgentRef, conversation, 
 		if err != nil {
 			return err
 		}
+		if err := w.cleanJSON(ctx, run.Project, &data); err != nil {
+			return err
+		}
 		fields, err := decodeFields(data)
 		if err != nil {
 			return invalidRecord(col, err)
@@ -238,7 +241,18 @@ func (c *Control) UpdateRecord(ctx context.Context, ref AgentRef, conversation, 
 	if len(set) == 0 {
 		return refuse("InvalidRequest", "name at least one field to set")
 	}
-	return c.changeRecords(ctx, ref, conversation, workspace, "write", func(w *write, _ Run, _ talk, sp space) error {
+	return c.changeRecords(ctx, ref, conversation, workspace, "write", func(w *write, run Run, _ talk, sp space) error {
+		b, err := json.Marshal(set)
+		if err != nil {
+			return refuse("InvalidRequest", "the fields are not JSON: %v", err)
+		}
+		if err := w.cleanJSON(ctx, run.Project, (*json.RawMessage)(&b)); err != nil {
+			return err
+		}
+		set, err := decodeFields(b)
+		if err != nil {
+			return err
+		}
 		r, col, err := w.findRecord(ctx, sp, id, revision)
 		if err != nil {
 			return err
@@ -254,7 +268,7 @@ func (c *Control) UpdateRecord(ctx context.Context, ref AgentRef, conversation, 
 				fields[name] = v
 			}
 		}
-		b, err := w.checkRecord(ctx, sp, col, fields)
+		b, err = w.checkRecord(ctx, sp, col, fields)
 		if err != nil {
 			return err
 		}

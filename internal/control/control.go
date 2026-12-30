@@ -31,7 +31,8 @@ type Control struct {
 	blobs func() (*blob.Store, error)
 	turns turnstile // for changes to files
 
-	master *secret.Master // set by Open
+	master    *secret.Master // set by Open
+	scrubbers scrubbers
 
 	shrunk sync.Map // workspaces with branches that went since Retain last looked
 
@@ -63,10 +64,18 @@ func (c *Control) signal() {
 
 // transact runs one transaction, and signals its changes once they are committed.
 func (c *Control) transact(ctx context.Context, w *write, fn func() error) error {
+	w.c = c
 	err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
 		w.Tx = tx
 		return fn()
 	})
+	if err == nil {
+		for _, project := range w.secrets { // so that the log knows them too
+			if _, err := c.scrubber(context.WithoutCancel(ctx), c.db, project, true); err != nil {
+				c.Log.Error("cannot prepare the known values for the log", "project", project, "error", err)
+			}
+		}
+	}
 	if err == nil && w.changed {
 		c.signal()
 	}
@@ -114,14 +123,22 @@ type Caller struct {
 // write is one transaction, with what its audit entries share.
 type write struct {
 	pgx.Tx
+	c         *Control
 	actor     audit.Actor
 	operation string
 	request   string
 	changed   bool // someone may have work now
+
+	project   string   // of the agent that acts
+	secrets   []string // projects whose secrets this changes
+	scrubbers map[string]*secret.Scrubber
 }
 
 func (w *write) audit(ctx context.Context, e audit.Entry) error {
 	e.Actor, e.Operation, e.Context.Request = w.actor, w.operation, w.request
+	if err := w.scrubEntry(ctx, &e); err != nil {
+		return err
+	}
 	_, err := audit.Append(ctx, w.Tx, e)
 	return err
 }

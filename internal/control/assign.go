@@ -63,6 +63,9 @@ func (c *Control) CreateTask(ctx context.Context, ref AgentRef, conversation str
 				return refuse("InvalidRequest", "maxRounds must be at least 1")
 			}
 		}
+		if err := w.cleanJSON(ctx, run.Project, &n.ResultSchema); err != nil {
+			return err
+		}
 		if n.ResultSchema != nil {
 			if _, err := spec.ResolveSchema(n.ResultSchema); err != nil {
 				return refuse("InvalidRequest", "resultSchema: %v", err)

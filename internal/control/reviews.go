@@ -68,6 +68,9 @@ func (c *Control) DecideReview(ctx context.Context, ref AgentRef, conversation s
 		if !approve && strings.TrimSpace(reasons) == "" {
 			return refuse("InvalidRequest", "say what is wrong with the result, in reasons")
 		}
+		if err := w.clean(ctx, run.Project, &reasons); err != nil {
+			return err
+		}
 		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
 		}

@@ -17,10 +17,6 @@ import (
 	"specter.dev/specter/internal/spec"
 )
 
-// Values under this many bytes would match ordinary text, so they cannot be
-// looked for.
-const minSecret = 8
-
 // openMaster reads the master key at start. A new one is made only if nothing
 // was ever encrypted with another.
 func (c *Control) openMaster(ctx context.Context) error {
@@ -44,7 +40,7 @@ func (c *Control) openMaster(ctx context.Context) error {
 		return fmt.Errorf("the stored secrets were encrypted with another master key than the one in %s: put the right file back", path)
 	}
 	c.master = m
-	return nil
+	return c.loadScrubbers(ctx)
 }
 
 type SecretStatus struct {
@@ -156,6 +152,10 @@ func (c *Control) openKey(ctx context.Context, q queryer, k spec.Key, key string
 // secretsChanged tells everything that remembers a project's secrets to read them again.
 func (w *write) secretsChanged(ctx context.Context, project string) error {
 	w.changed = true
+	w.scrubbers = nil
+	if !slices.Contains(w.secrets, project) {
+		w.secrets = append(w.secrets, project)
+	}
 	_, err := w.Exec(ctx, `INSERT INTO secret_versions VALUES ($1, 1) ON CONFLICT (project) DO UPDATE SET version = secret_versions.version + 1`, project)
 	return err
 }
@@ -204,8 +204,8 @@ func (c *Control) SetSecret(ctx context.Context, by Caller, k spec.Key, key stri
 		return refuse("InvalidRequest", "the value is over 64 KiB")
 	case !utf8.Valid(value) || slices.Contains(value, 0):
 		return refuse("InvalidRequest", "the value must be UTF-8 text without NUL characters; encode binary values, for example as base64")
-	case len(value) < minSecret && !allowShort:
-		return refuse("SecretTooShort", "the value has under %d characters, so it could not be removed from logs and transcripts; use --allow-short to store it all the same, or put it in values if it is not sensitive", minSecret)
+	case len(value) < secret.MinLength && !allowShort:
+		return refuse("SecretTooShort", "the value has under %d characters, so it could not be removed from logs and transcripts; use --allow-short to store it all the same, or put it in values if it is not sensitive", secret.MinLength)
 	}
 	_, err := change(ctx, c, by, "setSecret", []any{k, key, c.master.Tag(value), allowShort}, false, func(w *write) (struct{}, error) {
 		var none struct{}
@@ -246,7 +246,7 @@ func (c *Control) SetSecret(ctx context.Context, by Caller, k spec.Key, key stri
 		sealed := c.master.Seal(value, bound(o.UID, key))
 		if _, err := w.Exec(ctx, `INSERT INTO secret_values (uid, key, master, value_key, value, short, updated_at) VALUES ($1, $2, $3, $4, $5, $6, now())
 			ON CONFLICT (uid, key) DO UPDATE SET master = $3, value_key = $4, value = $5, short = $6, updated_at = now()`,
-			o.UID, key, sealed.Master, sealed.Key, sealed.Value, len(value) < minSecret); err != nil {
+			o.UID, key, sealed.Master, sealed.Key, sealed.Value, len(value) < secret.MinLength); err != nil {
 			return none, err
 		}
 		if err := w.secretsChanged(ctx, k.Project); err != nil {

@@ -67,6 +67,11 @@ func (c *Control) Apply(ctx context.Context, by Caller, objs []*spec.Object, o A
 			if problems, err = w.checkSecretUsers(ctx, objs); err != nil {
 				return nil, err
 			}
+			held, err := w.findSecrets(ctx, objs)
+			if err != nil {
+				return nil, err
+			}
+			problems = append(problems, held...)
 		}
 		if len(problems) != 0 {
 			e := refuse("ValidationFailed", "%s", problems[0])

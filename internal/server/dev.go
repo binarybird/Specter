@@ -71,8 +71,8 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 		return fmt.Errorf("open the database: %w", err)
 	}
 	defer pool.Close()
-	log := slog.New(slog.NewTextHandler(o.Log, nil))
 	c := control.New(pool, o.Data)
+	log := slog.New(c.LogHandler(slog.NewTextHandler(o.Log, nil)))
 	c.Log = log
 	if err := c.Open(ctx); err != nil {
 		return err

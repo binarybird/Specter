@@ -123,6 +123,10 @@ func (w *write) createTask(ctx context.Context, run Run, t newTask) error {
 	} else {
 		t.dependsOn = []string{}
 	}
+	// Even planned input may hold a value, put together from parameters.
+	if err := errors.Join(w.clean(ctx, run.Project, &t.input.Text), w.cleanJSON(ctx, run.Project, &t.input.Data, &t.schema)); err != nil {
+		return err
+	}
 	if _, err := w.Exec(ctx, `INSERT INTO tasks (uid, run_uid, name, position, member, parent_uid, phase, input, result_schema,
 			depends_on, run_anyway, review, budget, deadline, agent_uid, creator, created_at)
 		VALUES ($1, $2, $3, (SELECT count(*) FROM tasks WHERE run_uid = $2), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())`,
@@ -339,6 +343,7 @@ func (c *Control) asAgent(ctx context.Context, ref AgentRef, fn func(*write, Run
 		if err != nil {
 			return err
 		}
+		w.project = run.Project
 		var epoch int64
 		if err := w.QueryRow(ctx, `SELECT epoch FROM agents WHERE uid = $1`, ref.UID).Scan(&epoch); err != nil {
 			return err
@@ -418,6 +423,9 @@ func (c *Control) FinishTask(ctx context.Context, ref AgentRef, conversation str
 				names = append(names, s.Name)
 			}
 			return refuse("SubtasksOpen", "these subtasks have not ended: %s. You will be told when they do. Stop until then, or cancel them", strings.Join(names, ", "))
+		}
+		if err := errors.Join(w.clean(ctx, run.Project, &r.Text), w.cleanJSON(ctx, run.Project, &r.Data)); err != nil {
+			return err
 		}
 		if t.task.ResultSchema != nil {
 			if err := checkResult(t.task.ResultSchema, r.Data); err != nil {
@@ -542,6 +550,9 @@ func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, rea
 		if err := t.handedIn(); err != nil {
 			return err
 		}
+		if err := w.clean(ctx, run.Project, &reason); err != nil {
+			return err
+		}
 		reason, note := reason, ""
 		switch {
 		case over != nil:
@@ -611,6 +622,11 @@ func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation strin
 		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
 		}
+		s, err := w.scrub(ctx, run.Project)
+		if err != nil {
+			return err
+		}
+		call.Args, _ = scrubDocument(s, call.Args) // before it is cut
 		e := run.entry("tool.denied", "denied")
 		e.Target = audit.Target{Kind: "ToolCall", ID: conversation + "/" + call.ID, Name: call.Name}
 		e.Context.Task, e.Context.ToolCall = t.task.UID, call.ID

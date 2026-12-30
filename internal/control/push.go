@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/gitrepo"
+	"specter.dev/specter/internal/secret"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -61,7 +62,12 @@ func (c *Control) PushFiles(ctx context.Context, by Caller, k spec.Key, content 
 		return p, err
 	}
 	defer os.RemoveAll(tmp)
-	files, err := receive(tmp, content, sp.spec.Files)
+	known, err := c.scrubber(ctx, c.db, k.Project, true)
+	if err != nil {
+		return p, err
+	}
+	message, _ = known.Text(message)
+	files, err := receive(tmp, content, sp.spec.Files, known)
 	if err != nil {
 		return p, err
 	}
@@ -97,7 +103,7 @@ func (c *Control) PushFiles(ctx context.Context, by Caller, k spec.Key, content 
 
 // receive stores the files of a tar stream in a folder. It takes regular files
 // only, and none of their names from the stream.
-func receive(dir string, content io.Reader, limits spec.Files) ([]sentFile, error) {
+func receive(dir string, content io.Reader, limits spec.Files, known *secret.Scrubber) ([]sentFile, error) {
 	var files []sentFile
 	var total int64
 	for r := tar.NewReader(content); ; {
@@ -107,6 +113,9 @@ func receive(dir string, content io.Reader, limits spec.Files) ([]sentFile, erro
 		}
 		if err != nil {
 			return nil, refuse("InvalidRequest", "the files are not a complete tar stream: %v", err)
+		}
+		if name, found := known.Find(h.Name); found {
+			return nil, SecretDetected("the path of a file", name)
 		}
 		if h.Typeflag == tar.TypeDir {
 			continue
@@ -128,7 +137,10 @@ func receive(dir string, content io.Reader, limits spec.Files) ([]sentFile, erro
 			return nil, refuse("WorkspaceFull", "one push has %d files at most", maxPushed)
 		}
 		f := sentFile{path: path, name: filepath.Join(dir, fmt.Sprint(len(files)))}
-		if f.hash, err = store(f.name, r, h.Size); err != nil {
+		if f.hash, err = store(f.name, known.Reader(r), h.Size); err != nil {
+			if errors.Is(err, secret.ErrFound) {
+				err = refuse("SecretDetected", "%s holds %v. Nothing was stored", path, err)
+			}
 			return nil, err
 		}
 		files = append(files, f)
@@ -149,7 +161,7 @@ func store(name string, content io.Reader, size int64) (string, error) {
 	fmt.Fprintf(sum, "blob %d\x00", size)
 	_, err = io.Copy(io.MultiWriter(f, sum), content)
 	var ours *fs.PathError
-	if err != nil && !errors.As(err, &ours) {
+	if err != nil && !errors.As(err, &ours) && !errors.Is(err, secret.ErrFound) {
 		err = refuse("InvalidRequest", "the files were cut off: %v", err)
 	}
 	return hex.EncodeToString(sum.Sum(nil)), errors.Join(err, f.Close())

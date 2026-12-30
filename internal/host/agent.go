@@ -63,7 +63,8 @@ type (
 	}
 	called struct { // a model call ended
 		talk     *talk
-		added    []model.Message
+		history  []model.Message // with the reply
+		edits    int64
 		read     []string
 		reply    model.Message
 		reminder string
@@ -303,7 +304,7 @@ func (a *agent) called(m called) error {
 	if m.failed {
 		return a.tell(engine.ModelResult{Conversation: t.UID, Err: &engine.Error{Code: "Stopped"}})
 	}
-	t.history = append(append(t.history, m.added...), m.reply)
+	t.history, t.edits = m.history, m.edits
 	t.caching = m.cached
 	if len(m.read) > 0 { // there may have been too many to deliver at once
 		a.look()

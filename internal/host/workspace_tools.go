@@ -3,7 +3,9 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -63,7 +65,23 @@ type saved struct {
 	Files  []gitrepo.File `json:"files"`
 }
 
+var marker = regexp.MustCompile(`\[secret:([a-z0-9-]+)\]`)
+
+// intact refuses content whose secret was replaced when the call was stored. A
+// file must not hold the replacement in place of what the model wrote.
+func (u *use) intact(what, content string) error {
+	if m := marker.FindStringSubmatch(content); m != nil && u.call.Redacted {
+		return control.SecretDetected(what, m[1])
+	}
+	return nil
+}
+
 func (u *use) saveFiles(ctx context.Context, workspace, message string, changes []control.FileChange) (outcome, error) {
+	for _, c := range changes {
+		if err := errors.Join(u.intact("the path of a file", c.Path), u.intact(c.Path, c.Text)); err != nil {
+			return outcome{}, err
+		}
+	}
 	return outcome{}, u.c.CommitFiles(ctx, u.ref, u.conv.UID, workspace, changes, message, func(commit string, files []gitrepo.File) model.Message {
 		return u.result(text(saved{commit, list(files)}))
 	})
@@ -244,6 +262,9 @@ var artifactTools = []builtinTool{
 		Run: func(ctx context.Context, u *use) (outcome, error) {
 			var in struct{ Workspace, Name, Text, Type string }
 			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			if err := u.intact("the artifact", in.Text); err != nil {
 				return outcome{}, err
 			}
 			return outcome{}, u.c.PutArtifact(ctx, u.ref, u.conv.UID, in.Workspace, in.Name, in.Type, strings.NewReader(in.Text), func(a control.Artifact) model.Message {

@@ -25,8 +25,9 @@ type talk struct {
 	opening string
 	allowed []builtinTool // what it may call; fixed, like the opening
 
-	history  []model.Message
-	caching  bool // the provider reported cached input last time
+	history  []model.Message // as it is stored
+	edits    int64           // stored turns that differed from what was sent, as far as history has them
+	caching  bool            // the provider reported cached input last time
 	calling  bool
 	acting   bool
 	blocking bool // what it is doing is to record that it cannot go on
@@ -45,7 +46,7 @@ type talk struct {
 func newTalk(a *agent, c control.Conversation, history []model.Message) *talk {
 	ctx, cancel := context.WithCancel(a.ctx)
 	tools := toolsFor(a.Assignment, c.Kind)
-	return &talk{inReview: c.Kind == "task" && c.Task.Phase == "InReview", round: roundOf(c), Conversation: c, a: a, ctx: ctx, cancel: cancel, history: history, taken: map[string]bool{},
+	return &talk{inReview: c.Kind == "task" && c.Task.Phase == "InReview", round: roundOf(c), Conversation: c, a: a, ctx: ctx, cancel: cancel, history: history, edits: c.Edits, taken: map[string]bool{},
 		allowed: tools, opening: opening(a.Assignment, c.Kind, tools)}
 }
 
@@ -70,6 +71,7 @@ func (t *talk) busy() bool { return t.calling || t.acting || t.next != nil || le
 func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 	a, c := t.a, t.a.h.Control
 	tools := toolList(t.allowed)
+	history, edits := t.history, t.edits
 	for start, n := time.Now(), 1; ; n++ {
 		r, err := c.Reserve(t.ctx, a.ref, t.UID, t.estimate(m.Append))
 		if err != nil {
@@ -83,6 +85,12 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			err := c.BlockTask(t.ctx, a.ref, t.UID, "BudgetExceeded", r.Over)
 			return called{talk: t, failed: true, pause: pauseReason(err)}, unlessPaused(err)
 		}
+		if r.Edits != edits {
+			if history, err = c.Turns(t.ctx, t.UID); err != nil {
+				return nil, err
+			}
+			edits = r.Edits
+		}
 		add := slices.Clone(m.Append)
 		if t.Kind == "general" && len(m.Read) > 0 && !t.said(tasks) {
 			add = append([]model.Message{{Role: "user", Text: tasks}}, add...)
@@ -93,14 +101,14 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			}
 		}
 		req := model.Request{Model: a.Role.Model.Name, Effort: a.Role.Model.Effort, System: t.opening, Tools: tools,
-			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, t.history, add)}
+			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, history, add)}
 		began := time.Now()
 		reply, usage, err := a.h.Provider.Call(t.ctx, req)
 		active := time.Since(began)
 		if err == nil {
 			reply.Role = "assistant"
-			reminder, err := c.CommitReply(t.ctx, a.ref, r.ID, add, m.Read, reply, usage, active)
-			return called{talk: t, added: add, read: m.Read, reply: reply, reminder: reminder, cached: usage != nil && usage.CachedTokens > 0}, err
+			out, err := c.CommitReply(t.ctx, a.ref, r.ID, add, m.Read, reply, usage, active)
+			return called{talk: t, history: append(append(history, out.Added...), out.Reply), edits: out.Edits, read: m.Read, reply: out.Reply, reminder: out.Reminder, cached: usage != nil && usage.CachedTokens > 0}, err
 		}
 		if t.ctx.Err() != nil {
 			// Its answer is lost. If the agent goes on, nothing else would settle this.

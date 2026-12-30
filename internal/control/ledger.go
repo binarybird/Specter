@@ -57,6 +57,16 @@ type Reservation struct {
 	ID   string
 	Over *Limit
 	Near []Limit
+
+	Edits int64 // of the conversation; if the host counts fewer, it reads the turns again
+}
+
+// Committed is what became of a reply. The turns are as they are stored.
+type Committed struct {
+	Reminder string // what to tell the model if it stops here
+	Added    []model.Message
+	Reply    model.Message
+	Edits    int64 // of the conversation, with those that these turns needed
 }
 
 // node is a task in the tree that budgets are counted over.
@@ -187,6 +197,9 @@ func (c *Control) Reserve(ctx context.Context, ref AgentRef, conversation string
 		if _, err := w.Exec(ctx, `UPDATE conversations SET resting = false WHERE uid = $1 AND resting`, conversation); err != nil {
 			return err
 		}
+		if err := w.QueryRow(ctx, `SELECT edits FROM conversations WHERE uid = $1`, conversation).Scan(&r.Edits); err != nil {
+			return err
+		}
 		r.ID = uuid.NewString()
 		f := fields(estimate)
 		_, err = w.Exec(ctx, `INSERT INTO ledger (id, project, run_uid, conversation_uid, task_uid, agent_uid, endpoint, model, state,
@@ -198,14 +211,19 @@ func (c *Control) Reserve(ctx context.Context, ref AgentRef, conversation string
 }
 
 // CommitReply stores a model's reply together with what it used and which
-// messages it read. It returns what to tell the model if it stops here.
-func (c *Control) CommitReply(ctx context.Context, ref AgentRef, reservation string, appended []model.Message, read []string, reply model.Message, u *model.Usage, active time.Duration) (nudge string, err error) {
+// messages it read.
+func (c *Control) CommitReply(ctx context.Context, ref AgentRef, reservation string, appended []model.Message, read []string, reply model.Message, u *model.Usage, active time.Duration) (out Committed, err error) {
 	err = c.asAgent(ctx, ref, func(w *write, _ Run) error {
 		conversation, err := w.settle(ctx, ref, reservation, u, active)
 		if err != nil {
 			return err
 		}
-		if err := w.addTurns(ctx, ref, conversation, append(append([]model.Message{}, appended...), reply)...); err != nil {
+		stored, err := w.storeTurns(ctx, ref, conversation, append(append([]model.Message{}, appended...), reply))
+		if err != nil {
+			return err
+		}
+		out.Added, out.Reply = stored[:len(appended)], stored[len(appended)]
+		if err := w.QueryRow(ctx, `SELECT edits FROM conversations WHERE uid = $1`, conversation).Scan(&out.Edits); err != nil {
 			return err
 		}
 		if len(read) > 0 {
@@ -226,12 +244,12 @@ func (c *Control) CommitReply(ctx context.Context, ref AgentRef, reservation str
 				return err
 			}
 		}
-		if nudge, err = reminder(ctx, w, t); err != nil || nudge != "" {
+		if out.Reminder, err = reminder(ctx, w, t); err != nil || out.Reminder != "" {
 			return err
 		}
 		return w.rest(ctx, conversation)
 	})
-	return nudge, err
+	return out, err
 }
 
 // CommitFailure closes the reservation of a call that gave no reply. If the

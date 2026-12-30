@@ -11,6 +11,8 @@ type ToolCall struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Args string `json:"args"` // as the model wrote it, so possibly not valid JSON
+
+	Redacted bool `json:"redacted,omitempty"` // a secret's value in Args was replaced
 }
 
 type ToolResult struct {
@@ -25,6 +27,9 @@ type Message struct {
 	Text        string       `json:"text,omitempty"`
 	ToolCalls   []ToolCall   `json:"toolCalls,omitempty"`
 	ToolResults []ToolResult `json:"toolResults,omitempty"`
+
+	Raw       json.RawMessage `json:"raw,omitempty"`       // the provider's own form of a reply, sent back as it is
+	Reasoning string          `json:"reasoning,omitempty"` // reasoning that the provider wants back as text
 }
 
 type Tool struct {

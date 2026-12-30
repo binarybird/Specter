@@ -88,11 +88,11 @@ func readAll(t *testing.T, c *Control, ref AgentRef, conversation string) (nudge
 	if err != nil || r.Over != nil {
 		t.Fatalf("%+v %v", r, err)
 	}
-	nudge, err = c.CommitReply(ctx, ref, r.ID, nil, ids, reply("ok"), nil, 0)
+	out, err := c.CommitReply(ctx, ref, r.ID, nil, ids, reply("ok"), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return nudge
+	return out.Reminder
 }
 
 func answers(t *testing.T, c *Control, ref AgentRef, conversation string, numbers ...int64) (got []Answer, done bool) {

@@ -18,6 +18,7 @@ type Conversation struct {
 	Kind     string      // task, review or general
 	Task     *Task       // for a review, the task under review
 	Resting  bool        // it waits for a message
+	Edits    int64       // how many stored turns differ from what the host sent
 	Reminder string      // what to tell a model that stops now; empty if it may
 	Review   *ReviewWork // only for a review
 }
@@ -118,7 +119,7 @@ func (c *Control) Work(ctx context.Context, ref AgentRef) (Work, error) {
 		if epoch != ref.Epoch {
 			return refuse("StaleEpoch", "the agent was started again")
 		}
-		rows, err := tx.Query(ctx, `SELECT uid, kind, coalesce(task_uid::text, ''), resting FROM conversations
+		rows, err := tx.Query(ctx, `SELECT uid, kind, coalesce(task_uid::text, ''), resting, edits FROM conversations
 			WHERE agent_uid = $1 AND open ORDER BY created_at, uid`, ref.UID)
 		if err != nil {
 			return err
@@ -126,7 +127,7 @@ func (c *Control) Work(ctx context.Context, ref AgentRef) (Work, error) {
 		var tasks []string
 		out.Conversations, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (v Conversation, err error) {
 			var task string
-			err = row.Scan(&v.UID, &v.Kind, &task, &v.Resting)
+			err = row.Scan(&v.UID, &v.Kind, &task, &v.Resting, &v.Edits)
 			tasks = append(tasks, task)
 			return v, err
 		})
@@ -302,14 +303,36 @@ func (c *Control) Turns(ctx context.Context, conversation string) ([]model.Messa
 	return pgx.CollectRows(rows, pgx.RowTo[model.Message])
 }
 
+// addTurns stores turns without the values of secrets. The conversation's
+// edits tell its host that what is stored differs from what it sent.
 func (w *write) addTurns(ctx context.Context, ref AgentRef, conversation string, ms ...model.Message) error {
-	for _, m := range ms {
+	_, err := w.storeTurns(ctx, ref, conversation, ms)
+	return err
+}
+
+// storeTurns returns the turns as they are stored.
+func (w *write) storeTurns(ctx context.Context, ref AgentRef, conversation string, ms []model.Message) ([]model.Message, error) {
+	s, err := w.scrub(ctx, w.project)
+	if err != nil {
+		return nil, err
+	}
+	stored := make([]model.Message, len(ms))
+	edits := 0
+	for i, m := range ms {
+		m, edited := scrubMessage(s, m)
+		if edited {
+			edits++
+		}
+		stored[i] = m
 		if _, err := w.Exec(ctx, `INSERT INTO turns (conversation_uid, seq, epoch, body)
 			SELECT $1, coalesce(max(seq), 0) + 1, $2, $3 FROM turns WHERE conversation_uid = $1`, conversation, ref.Epoch, m); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	if edits > 0 {
+		_, err = w.Exec(ctx, `UPDATE conversations SET edits = edits + $2 WHERE uid = $1`, conversation, edits)
+	}
+	return stored, err
 }
 
 // CommitResult adds the results of tool calls.

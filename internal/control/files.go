@@ -87,6 +87,19 @@ func (c *Control) CommitFiles(ctx context.Context, ref AgentRef, conversation, w
 	}
 	var by gitrepo.Author
 	err := c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
+		s, err := w.scrub(ctx, run.Project)
+		if err != nil {
+			return err
+		}
+		for _, ch := range changes {
+			if name, found := s.Find(ch.Path); found {
+				return SecretDetected("the path of a file", name)
+			}
+			if name, found := s.Find(ch.Text); found {
+				return SecretDetected(ch.Path, name)
+			}
+		}
+		message, _ = s.Text(message)
 		by = gitrepo.Author{Name: w.actor.Name, Task: t.task.UID}
 		return enter(w, run, t)
 	})

@@ -42,7 +42,7 @@ func (r *rig) phase(task string) (phase string) {
 }
 
 func TestTwoConversationsAtOnce(t *testing.T) {
-	r := start(t, "  - {match: Say hello, text: a, delay: 300ms}\n  - {match: Second task, toolCalls: [{name: task_complete, args: {text: Two.}}]}\n"+
+	r := start(t, "  - {match: Say hello, text: a, delay: 1500ms}\n  - {match: Second task, toolCalls: [{name: task_complete, args: {text: Two.}}]}\n"+
 		"  - {match: Say hello, toolCalls: [{name: task_complete, args: {text: One.}}]}\n", nil)
 	r.calls(1)
 	r.second()

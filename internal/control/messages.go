@@ -144,6 +144,9 @@ func (w *write) recordRefusal(ctx context.Context, run Run, ref AgentRef, t talk
 func (c *Control) SendMessage(ctx context.Context, ref AgentRef, conversation string, m Outgoing, record Record) (out Accepted, err error) {
 	var refused *Error
 	err = c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
+		if err := w.cleanOutgoing(ctx, run, &m); err != nil {
+			return err
+		}
 		details := map[string]any{"kind": m.Kind}
 		var err error
 		if out, err = w.send(ctx, run, ref, t, m, details); errors.As(err, &refused) {
@@ -161,6 +164,10 @@ func (c *Control) SendMessage(ctx context.Context, ref AgentRef, conversation st
 		err = refused
 	}
 	return out, err
+}
+
+func (w *write) cleanOutgoing(ctx context.Context, run Run, m *Outgoing) error {
+	return errors.Join(w.clean(ctx, run.Project, &m.Text), w.cleanJSON(ctx, run.Project, &m.Data))
 }
 
 // send makes every check before it changes anything.
@@ -440,6 +447,9 @@ func (w *write) bury(ctx context.Context, run Run, id, kind, code string) error 
 func (c *Control) Reply(ctx context.Context, ref AgentRef, conversation string, number int64, m Outgoing, decline bool, record Record) error {
 	var refused *Error
 	err := c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
+		if err := w.cleanOutgoing(ctx, run, &m); err != nil {
+			return err
+		}
 		err := w.reply(ctx, run, ref, number, m, decline)
 		if errors.As(err, &refused) {
 			return w.recordRefusal(ctx, run, ref, t, m.ID, map[string]any{"kind": "reply"}, refused, record)
@@ -542,7 +552,10 @@ func (c *Control) Answers(ctx context.Context, ref AgentRef, conversation string
 
 // SetTimer has a conversation told something later.
 func (c *Control) SetTimer(ctx context.Context, ref AgentRef, conversation string, after time.Duration, note string, record ...model.Message) error {
-	return c.inConversation(ctx, ref, conversation, func(w *write, _ Run, _ talk) error {
+	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, _ talk) error {
+		if err := w.clean(ctx, run.Project, &note); err != nil {
+			return err
+		}
 		if after < time.Second || after > maxTimer {
 			return refuse("InvalidRequest", "a timer is between 1 second and 24 hours")
 		}

@@ -293,7 +293,7 @@ spec:
 `
 
 func TestKeyStillUsed(t *testing.T) {
-	c, _ := setup(t)
+	c, _ := opened(t)
 	ctx := t.Context()
 	if _, err := c.Apply(ctx, by("1"), decode(t, keyed), ApplyOptions{}); err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func TestKeyStillUsed(t *testing.T) {
 }
 
 func TestSecretNotPinned(t *testing.T) {
-	c, pool := setup(t)
+	c, pool := opened(t)
 	objs := example(t)
 	for i, o := range objs {
 		if o.Kind == "ModelEndpoint" {

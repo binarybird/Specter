@@ -15,6 +15,7 @@ import (
 	"specter.dev/specter/internal/blob"
 	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/policy"
+	"specter.dev/specter/internal/secret"
 )
 
 // Artifact is a file that never changes.
@@ -72,6 +73,7 @@ func (c *Control) PutArtifact(ctx context.Context, ref AgentRef, conversation, w
 	if _, _, err := mime.ParseMediaType(typ); err != nil || len(typ) > maxName || !strings.Contains(typ, "/") {
 		return refuse("InvalidRequest", "%q is not a media type such as text/plain", typ)
 	}
+	var known *secret.Scrubber
 	var sp space
 	enter := func(w *write, run Run, t talk) (err error) {
 		if err := t.changing(); err != nil {
@@ -80,16 +82,32 @@ func (c *Control) PutArtifact(ctx context.Context, ref AgentRef, conversation, w
 		sp, err = c.enter(ctx, w, run, ref, workspace, policy.Artifacts, "write")
 		return err
 	}
-	if err := c.inConversation(ctx, ref, conversation, enter); err != nil {
+	err = c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) (err error) {
+		if known, err = w.scrub(ctx, run.Project); err != nil {
+			return err
+		}
+		return enter(w, run, t)
+	})
+	if err != nil {
 		return err
+	}
+	name, _ = known.Text(name)
+	if name, err = cleanName("an artifact", name); err != nil { // it may have become longer
+		return err
+	}
+	if secret, found := known.Find(typ); found {
+		return SecretDetected("the type of an artifact", secret)
 	}
 	store, err := c.blobs()
 	if err != nil {
 		return err
 	}
-	hash, size, err := store.Put(content, int64(sp.spec.Files.MaxFileSize))
+	hash, size, err := store.Put(known.Reader(content), int64(sp.spec.Files.MaxFileSize))
 	if errors.Is(err, blob.ErrTooLarge) {
 		return refuse("FileTooLarge", "an artifact may have %s at most", sp.spec.Files.MaxFileSize)
+	}
+	if errors.Is(err, secret.ErrFound) {
+		return refuse("SecretDetected", "the artifact holds %v. Nothing was stored", err)
 	}
 	if err != nil {
 		return err

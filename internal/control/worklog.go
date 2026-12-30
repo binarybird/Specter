@@ -39,11 +39,14 @@ type Finished struct {
 }
 
 // workKeys checks names. It returns each item's key once, with its name.
-func workKeys(names []string) (keys, clean []string, err error) {
+func (w *write) workKeys(ctx context.Context, run Run, names []string) (keys, clean []string, err error) {
 	if len(names) == 0 || len(names) > maxWorkItems {
 		return nil, nil, refuse("InvalidRequest", "name 1 to %d items", maxWorkItems)
 	}
 	for _, name := range names {
+		if err := w.clean(ctx, run.Project, &name); err != nil {
+			return nil, nil, err
+		}
 		name, err := cleanName("a work item", name)
 		if err != nil {
 			return nil, nil, err
@@ -98,11 +101,11 @@ func (c *Control) changeWork(ctx context.Context, ref AgentRef, conversation, wo
 
 // ClaimWork claims the items that nobody has, and tells who has the others.
 func (c *Control) ClaimWork(ctx context.Context, ref AgentRef, conversation, workspace string, names []string, record func([]WorkItem) model.Message) error {
-	keys, clean, err := workKeys(names)
-	if err != nil {
-		return err
-	}
 	return c.changeWork(ctx, ref, conversation, workspace, func(w *write, run Run, t talk, sp space) error {
+		keys, clean, err := w.workKeys(ctx, run, names)
+		if err != nil {
+			return err
+		}
 		var found map[string]WorkItem
 		// A task that ends frees its claims without the workspace's lock, so an
 		// item can vanish between the two statements. Then it is free to claim.
@@ -160,18 +163,21 @@ func (c *Control) FinishWork(ctx context.Context, ref AgentRef, conversation, wo
 		}
 		names = append(names, d.Name)
 	}
-	keys, clean, err := workKeys(names)
-	if err != nil {
-		return err
-	}
-	if len(keys) != len(done) {
-		return refuse("InvalidRequest", "name each item once")
-	}
-	results := make([]string, len(done))
-	for i, d := range done {
-		results[i] = d.Result
-	}
-	return c.changeWork(ctx, ref, conversation, workspace, func(w *write, _ Run, t talk, sp space) error {
+	return c.changeWork(ctx, ref, conversation, workspace, func(w *write, run Run, t talk, sp space) error {
+		keys, clean, err := w.workKeys(ctx, run, names)
+		if err != nil {
+			return err
+		}
+		if len(keys) != len(done) {
+			return refuse("InvalidRequest", "name each item once")
+		}
+		results := make([]string, len(done))
+		for i, d := range done {
+			results[i] = d.Result
+			if err := w.clean(ctx, run.Project, &results[i]); err != nil {
+				return err
+			}
+		}
 		if err := w.held(ctx, sp, t.task.UID, keys, clean); err != nil {
 			return err
 		}
@@ -185,11 +191,11 @@ func (c *Control) FinishWork(ctx context.Context, ref AgentRef, conversation, wo
 
 // ReleaseWork gives up claims.
 func (c *Control) ReleaseWork(ctx context.Context, ref AgentRef, conversation, workspace string, names []string, record ...model.Message) error {
-	keys, clean, err := workKeys(names)
-	if err != nil {
-		return err
-	}
-	return c.changeWork(ctx, ref, conversation, workspace, func(w *write, _ Run, t talk, sp space) error {
+	return c.changeWork(ctx, ref, conversation, workspace, func(w *write, run Run, t talk, sp space) error {
+		keys, clean, err := w.workKeys(ctx, run, names)
+		if err != nil {
+			return err
+		}
 		if err := w.held(ctx, sp, t.task.UID, keys, clean); err != nil {
 			return err
 		}
