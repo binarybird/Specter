@@ -53,7 +53,7 @@ Short, throwaway experiments on points that could change the design.
 | S2 | 4 | Do static routes from the control plane handle hosts joining, leaving and changing address? | 50 nodes, no registry, correct after churn | Use Saturn for discovery |
 | S3 | 4 | Can a host's Ergo node name be tied to its certificate? | A host claiming another's name is refused | Require receipts on every message, dropping ephemeral ones |
 | S4 | 4 | Can API servers and PostgreSQL carry turn commits and messages at target scale? | 1,000 messages and 500 audit entries per second, with the shared audit lock held; p99 commit under 50 ms | Batch commits or partition tables |
-| S5 | 1 | Do containers meet every sandbox requirement, including the proxy, while running a real browser? | All rules in [Sandboxes](03-agents-and-sandboxes.md#sandboxes) shown by test; the browser loads and captures common sites | Try gVisor within the same driver |
+| S5 | 1 | Do containers meet every sandbox requirement, including the proxy, while running a real browser? | All rules in [Sandboxes](03-agents-and-sandboxes.md#sandboxes) shown by test; the browser loads and captures common sites | Try gVisor within the same driver. **Passed** on 2026-12-30, except that disk limits need memory; see the [result](../../prototype/s5/README.md) |
 | S6 | 3 | Can the workspace service keep up with parallel merges, alongside autosaves and artifact uploads? | 20 runs with 3 coders each on a 1 GiB repository; merge overhead under 5 s without checks | One merge queue per run on separate workers |
 
 ## Acceptance scenarios
