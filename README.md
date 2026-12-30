@@ -37,6 +37,8 @@ An early, limited prototype comparison found that the tested team did **not** fi
 
 This runs a one-agent team, and then a larger one, on your machine. You need Go 1.25 or later and Git 2.32 or later; PostgreSQL is downloaded and run for you. In the first examples the agents' replies come from a script, so nothing is spent and you need no account with a model provider. [The last one](#a-real-model) calls a real model.
 
+These examples need no containers. Tool servers that Specter runs itself, such as a browser, also need a [rootless Docker](https://docs.docker.com/engine/security/rootless/).
+
 Build Specter and start it:
 
 ```console

@@ -25,8 +25,8 @@ apiVersion: specter/v1alpha1
 kind: SandboxProfile
 metadata: {name: browser, project: ux}
 spec:
-  image: mcr.microsoft.com/playwright/mcp:latest   # resolved to a digest on apply
-  resources: {cpu: "2", memory: 2Gi, disk: 2Gi, pids: 512, shm: 1Gi}
+  image: mcr.microsoft.com/playwright/mcp:latest   # fixed to a digest at first use
+  resources: {cpu: "2", memory: 2Gi, disk: 512Mi, pids: 512, shm: 1Gi}
   network:
     default: deny
     allow:
@@ -38,10 +38,11 @@ metadata: {name: desktop-browser, project: ux}
 spec:
   local:
     profileRef: browser
-    args: [--headless, --isolated, --no-sandbox, --viewport-size, "1280x720", --output-dir, /artifacts]
+    args: [--headless, --isolated, --no-sandbox, --viewport-size, "1280x720", --proxy-server, "http://127.0.0.1:3128", --output-dir, /artifacts]
     protocol: stdio
     scope: task                # every task starts with a clean browser
     artifacts: /artifacts      # screenshots are saved to the workspace
+    # The proxy is the sandbox's only way out. Chromium must be told about it.
   tools:
     - {name: browser_navigate, effect: write, timeout: 1m}
     - {name: browser_navigate_back, effect: write}
@@ -58,10 +59,11 @@ metadata: {name: mobile-browser, project: ux}
 spec:
   local:
     profileRef: browser
-    args: [--headless, --isolated, --no-sandbox, --mobile, --output-dir, /artifacts]
+    args: [--headless, --isolated, --no-sandbox, --mobile, --proxy-server, "http://127.0.0.1:3128", --output-dir, /artifacts]
     protocol: stdio
     scope: task                # every task starts with a clean browser
     artifacts: /artifacts      # screenshots are saved to the workspace
+    # The proxy is the sandbox's only way out. Chromium must be told about it.
   tools:
     - {name: browser_navigate, effect: write, timeout: 1m}
     - {name: browser_navigate_back, effect: write}
@@ -79,7 +81,10 @@ spec:
   text: |
     Use the site as a visitor would. Judge only what you saw yourself.
     Record each problem with the page, what you tried, what happened, why it
-    matters to a visitor, and a screenshot.
+    matters to a visitor, and a screenshot. The browser's answer names the
+    artifact of each screenshot, such as a12. It also saves the text of each page
+    that you open as an artifact: read it with artifact_get, or use
+    browser_snapshot to see the page as it is now.
     Record what works well too.
     Severity: high stops a visitor reaching their goal, medium slows or confuses
     them, low is a matter of polish.

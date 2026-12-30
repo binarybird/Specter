@@ -67,7 +67,8 @@ specter workspace ls | cat | log | diff | records | artifacts | work   WS ... [-
 specter workspace artifact WS ID [-o FILE]
 specter workspace push WS DIR [--message TEXT] [--delete]    put a folder's files on main
 specter workspace clone | publish
-specter tools list | test | accept SERVER            inspect a tool server, accept changes
+specter tools list | test SERVER                     what it offers; start it once to see
+specter tools accept SERVER [TOOL...] [--dry-run]    show what changed, and accept it
 specter secret set NAME KEY                          reads standard input, dropping one final line break;
                                                      creates the secret if needed, but adds no key
                                                      to an existing one, since the next apply would remove it

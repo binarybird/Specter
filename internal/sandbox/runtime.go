@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"debug/elf"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,7 @@ import (
 	"specter.dev/specter/internal/spec"
 )
 
-const ownerLabel = "dev.specter.owner"
+const ownerLabel, instanceLabel = "dev.specter.owner", "dev.specter.instance"
 
 type Config struct {
 	Address string // the socket of a rootless Docker or Podman, such as unix:///run/user/1000/docker.sock
@@ -33,8 +34,9 @@ type Config struct {
 // Podman offers too.
 type Runtime struct {
 	Config
-	http  *http.Client
-	alter func(map[string]any) // for tests: weakens a container's settings
+	instance string // tells its sandboxes from those of an earlier process
+	http     *http.Client
+	alter    func(map[string]any) // for tests: weakens a container's settings
 
 	mu       sync.Mutex
 	reserved int64
@@ -60,7 +62,7 @@ func Open(ctx context.Context, c Config) (*Runtime, error) {
 	if !ok || !filepath.IsAbs(socket) {
 		return nil, fmt.Errorf("%q is not the address of a container runtime on this machine, such as unix:///run/user/1000/docker.sock", c.Address)
 	}
-	r := &Runtime{Config: c, all: map[*Sandbox]bool{}, http: &http.Client{Transport: &http.Transport{
+	r := &Runtime{Config: c, instance: rand.Text(), all: map[*Sandbox]bool{}, http: &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return new(net.Dialer).DialContext(ctx, "unix", socket)
 		}}}}
@@ -282,12 +284,16 @@ func (r *Runtime) pull(ctx context.Context, name string) error {
 func (r *Runtime) Sweep(ctx context.Context) (removed int, err error) {
 	filter, _ := json.Marshal(map[string][]string{"label": {ownerLabel + "=" + r.Owner}})
 	var all []struct {
-		ID string `json:"Id"`
+		ID     string `json:"Id"`
+		Labels map[string]string
 	}
 	if err := r.call(ctx, "GET", "/containers/json?all=1&filters="+url.QueryEscape(string(filter)), nil, &all); err != nil {
 		return 0, err
 	}
 	for _, c := range all {
+		if c.Labels[instanceLabel] == r.instance {
+			continue
+		}
 		if e := r.remove(ctx, c.ID); e != nil {
 			err = errors.Join(err, e)
 		} else {

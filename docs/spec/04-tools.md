@@ -34,7 +34,7 @@ metadata: {name: browser}
 spec:
   local:
     profileRef: browser          # image, CPU, memory, shared memory, network
-    args: [--headless, --isolated, --no-sandbox, --output-dir, /artifacts]
+    args: [--headless, --isolated, --no-sandbox, --proxy-server, "http://127.0.0.1:3128", --output-dir, /artifacts]
     protocol: stdio
     scope: task                  # each task gets a clean browser
     artifacts: /artifacts        # screenshots become workspace artifacts
@@ -57,6 +57,7 @@ This uses the Playwright MCP server; full versions, for desktop and mobile, are 
 
 Browsers need care:
 
+- **Tell them about the proxy.** It is a sandbox's only way out, at `http://127.0.0.1:3128`. Programs that read `HTTPS_PROXY` find it by themselves. Chromium does not.
 - **Pages are untrusted input.** See [prompt injection](07-security.md#prompt-injection).
 - **Reading can leak data.** A URL can carry information out, so `effect: read` does not mean harmless. Specter records [calls that send data out](07a-audit.md#what-is-recorded), whatever their effect. Prefer `network.allow` when the sites are known.
 - **Logins are not kept.** v1 local servers start clean. Supply credentials through `secrets`. Saved sessions come later.
@@ -64,7 +65,7 @@ Browsers need care:
 
 ## Lifetime of a local server
 
-1. It starts on first use, on the same host as its agent.
+1. It starts on first use, on the same host as its agent. If its image has to be downloaded, the agent's status says so.
 2. It is ready once MCP initialization succeeds within `startTimeout`.
 3. State lasts for the `scope`: a `task`, an `agent` or a whole `run`. Calls to a server with `run` scope come from several agents, which share its state.
 4. It stops after `idleStop`. The next call starts a clean one, and the agent is told that the state was reset.
@@ -76,16 +77,23 @@ Its sandbox counts toward host capacity. The scheduler reserves room for the loc
 
 - `checkout: read` or `write` mounts the calling task's workspace checkout at `/workspace`. Use it for tools such as linters. It requires `scope: task` and never exceeds the agent's own access.
 - `artifacts` turns new files in a directory into workspace [artifacts](06-workspaces.md#artifacts). The agent gets references. It needs `artifacts: write` in some workspace; the first listed is used.
-- Images in results go to the model if it accepts them. Otherwise they are saved as artifacts.
-- Results over 64 KiB are shortened, and the whole result is saved.
+- Images in results are saved as artifacts too, and go to the model if it accepts them. Without `artifacts: write`, the agent is told that an image was left out.
+- Results over 64 KiB are shortened, and the whole result is saved as an artifact.
+- A file that holds a secret is not saved, and the agent is told its name.
 
 ## Discovery and changes
 
-When a server connects, Specter lists its tools and hides any not in `allow`. The first time it sees a tool, it records the description and input schema for that `ToolServer` revision. If they later change, the tool is disabled with `ToolChanged` until someone runs `specter tools accept`. Accepting applies to that `ToolServer` revision, for current and future runs. For a server that changes often, run it as a `local` server with a fixed image. A server could otherwise alter an agent's instructions through a tool description.
+When a server connects, Specter lists its tools and hides any not in `allow`. The first time it sees a tool, it records the description and input schema for that `ToolServer` revision. An agent's tools stay the same through a conversation, so the first use of a revision starts the server before the conversation begins. If that fails for 10 minutes, the task is `Blocked` with `ToolUnavailable`. If they later change, the tool is disabled with `ToolChanged` until someone runs `specter tools accept`. It accepts exactly the descriptions that it shows; `--dry-run` only shows them. Accepting applies to that `ToolServer` revision, for current and future runs, but only to conversations that start afterwards. For a server that changes often, run it as a `local` server with a fixed image. A server could otherwise alter an agent's instructions through a tool description.
+
+A model knows a server's tool as `server__tool`, because providers do not accept a slash. Names over 64 characters are refused on `apply`, or left out if they are only found when the server connects. Until servers can have another scope than `task`, only task conversations have their tools: not reviews, and not general conversations.
+
+`specter tools test` starts a server once, shows its tools and stops it. It uses the server's real secrets, so it is recorded as `tool.tested`.
 
 `effect` comes from your spec, not from the server's own hints. Specter does not support MCP features by which a server asks the client for model output or user input, or sees its files. Requests for them are refused.
 
 ## Tool rules
+
+Until phase 2, `toolRules` is refused with `NotYetSupported`.
 
 `Role.toolRules` checks each call, built-in or MCP, after `allow`:
 
@@ -129,6 +137,7 @@ An `approve` call waits in the operator inbox with its exact arguments. Approval
 | `ToolDenied` | Not allowed, or refused by a rule, hook or approver |
 | `ToolInvalidArguments` | Arguments do not match the schema |
 | `ToolTimeout` | Over the tool's `timeout`; default 2 minutes. Used when the request was never sent, or when `onUncertain` is `retry` and repeats also failed |
+| `ToolFailed` | The tool itself reported a failure |
 | `ToolUnavailable` | Server cannot start or be reached |
 | `ToolChanged` | Definition changed and has not been accepted |
 | `ToolOutcomeUnknown` | Sent, but the result was lost or did not arrive in time |

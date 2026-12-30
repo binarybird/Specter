@@ -182,8 +182,8 @@ Behavior is in [Workspaces](06-workspaces.md). Until phase 3, `files.import`, `f
 | Field | Default | Meaning |
 |---|---|---|
 | `driver` | `container` | `microvm` is reserved |
-| `image` | required | OCI image; resolved to a digest on apply |
-| `resources` | required | `cpu`, `memory`, `disk`, `pids`, all enforced; optional `shm` |
+| `image` | required | OCI image. A tag is resolved to a digest at first use, and stays that way for the revision of the profile. To move to a newer image, change the profile. Until registry logins are supported, pull private images by hand first |
+| `resources` | required | `cpu`, `memory`, `disk`, `pids`, all enforced; optional `shm`. `disk` is the limit of each writable folder. While files are kept in memory, it may not exceed `memory` |
 | `network.default` | `deny` | `allow` permits public addresses only, and must be chosen explicitly |
 | `network.allow[]` | `[]` | `{host, port}` |
 | `limits.commandTimeout` | `5m` | Per command |
@@ -206,8 +206,10 @@ An MCP server: either `remote`, which Specter calls, or `local`, which Specter r
 | `local.artifacts` | none | Directory whose new files become workspace artifacts |
 | `tools[]` | `[]` | `{name, effect, onUncertain, timeout}` |
 | `parallelCalls` | `1` if `local`, `8` if `remote` | Calls one server instance handles at a time. Keep `1` for anything with state, such as a browser |
-| `startTimeout` | `1m` | Time allowed to become ready |
+| `startTimeout` | `1m` | Time allowed to become ready, without downloading the image |
 | `pinDefinitions` | `true` | Disable a tool if its description or inputs change |
+
+Until phase 2, these are refused with `NotYetSupported`: `local.protocol: http`, a `local.scope` other than `task`, `local.checkout`, `parallelCalls`, and `onUncertain: operator`. Calls in one conversation run one at a time.
 
 Three properties of a tool matter, and each has one job:
 
@@ -226,7 +228,7 @@ Mark a tool `read` only if it changes nothing, including the state of its own se
 | `provider` | required | `anthropic` or `openai-compatible` in v1 |
 | `url` | provider default | Base URL. Required for `openai-compatible`, for example `https://api.example.com/v1` |
 | `auth.secretRef` | none | API key |
-| `models[]` | required | `{name, contextWindow}`. The size may be left out for Claude models that Specter knows |
+| `models[]` | required | `{name, contextWindow, images}`. `images: true` says that the model accepts images. Both may be left out for Claude models that Specter knows |
 | `limits` | none | `concurrentRequests`, `requestsPerMinute`, `tokensPerMinute`, cluster-wide |
 
 Specter takes addresses and keys only from these objects, never from environment variables of the host. A provider that redirects a request is not followed, because the key would go along.

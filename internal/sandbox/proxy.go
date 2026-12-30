@@ -156,8 +156,9 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 			DialContext: func(ctx context.Context, _, a string) (net.Conn, error) { return p.dial(ctx, a) }}
 		res, err := t.RoundTrip(r)
 		if err != nil {
-			refuseWith(w, err)
-			return
+			// An error page would look like the site's own, to a browser and to
+			// whoever judges the site by it. So the connection just ends.
+			panic(http.ErrAbortHandler)
 		}
 		defer res.Body.Close()
 		for k, v := range res.Header {

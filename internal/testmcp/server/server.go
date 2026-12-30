@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -78,6 +79,16 @@ func (s *Server) New() *sdk.Server {
 		}
 		b, err := os.ReadFile(a.Text)
 		return text(string(b)), err
+	})
+	add("hash", "Returns the SHA-256 of what read would return.", func(_ context.Context, a Args) ([]sdk.Content, error) {
+		b := []byte(os.Getenv(strings.TrimPrefix(a.Text, "$")))
+		if !strings.HasPrefix(a.Text, "$") {
+			var err error
+			if b, err = os.ReadFile(a.Text); err != nil {
+				return nil, err
+			}
+		}
+		return text(fmt.Sprintf("%x", sha256.Sum256(b))), nil
 	})
 	add("get", "Gets an address.", func(ctx context.Context, a Args) ([]sdk.Content, error) {
 		r, err := http.NewRequestWithContext(ctx, "GET", a.Text, nil)

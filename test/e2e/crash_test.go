@@ -28,7 +28,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	bin = dir
-	out, err := exec.Command("go", "build", "-o", dir, "specter.dev/specter/cmd/...").CombinedOutput()
+	build := exec.Command("go", "build", "-o", dir, "specter.dev/specter/cmd/...")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	out, err := build.CombinedOutput()
 	if err != nil {
 		fmt.Printf("%s", out)
 		os.RemoveAll(dir)
@@ -46,6 +48,7 @@ type daemon struct {
 	token string
 
 	script string
+	more   []string // arguments
 	mu     sync.Mutex
 	output []byte // all it printed, also before a crash
 }
@@ -66,20 +69,20 @@ func (d *daemon) printed() string {
 // again starts a daemon on the same data.
 func (d *daemon) again(data string) *daemon {
 	d.Helper()
-	next := specterd(d.T, data, d.script)
+	next := specterd(d.T, data, d.script, d.more...)
 	next.Write([]byte(d.printed()))
 	return next
 }
 
 // specterd starts the daemon and waits until it is ready. Without a script it
 // calls the providers that endpoints name.
-func specterd(t *testing.T, data, script string) *daemon {
+func specterd(t *testing.T, data, script string, more ...string) *daemon {
 	t.Helper()
 	args := []string{"dev", "--data", data, "--listen", "127.0.0.1:0"}
 	if script != "" {
 		args = append(args, "--script", script)
 	}
-	d := &daemon{T: t, script: script, cmd: exec.Command(filepath.Join(bin, "specterd"), args...)}
+	d := &daemon{T: t, script: script, more: more, cmd: exec.Command(filepath.Join(bin, "specterd"), append(args, more...)...)}
 	out, _ := d.cmd.StdoutPipe()
 	d.cmd.Stderr = io.MultiWriter(os.Stderr, d)
 	if err := d.cmd.Start(); err != nil {

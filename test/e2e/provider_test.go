@@ -205,7 +205,11 @@ func fromAnthropic(b []byte) (r model.Request, err error) {
 				Type, Text, ID, Name string
 				Input                json.RawMessage
 				ToolUseID            string `json:"tool_use_id"`
-				Content              []struct{ Text string }
+				IsError              bool   `json:"is_error"`
+				Content              []struct {
+					Type, Text string
+					Source     struct{ Data []byte }
+				}
 			}
 		}
 	}
@@ -231,6 +235,12 @@ func fromAnthropic(b []byte) (r model.Request, err error) {
 				res := model.ToolResult{CallID: c.ToolUseID}
 				for _, p := range c.Content {
 					res.Text += p.Text
+					if p.Type == "image" {
+						if c.IsError || len(p.Source.Data) == 0 {
+							return r, fmt.Errorf("an image that is empty, or in a failed result")
+						}
+						res.Images = append(res.Images, model.Image{Bytes: p.Source.Data})
+					}
 				}
 				out.ToolResults = append(out.ToolResults, res)
 			default:

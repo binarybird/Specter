@@ -151,18 +151,28 @@ This is mainly for `service` runs.
 
 A sandbox is where commands and local tool servers run. The agent itself always runs in the host daemon. The model has no direct access to the host.
 
-The v1 driver runs OCI containers through the Docker Engine API, which Docker and Podman provide. The runtime MUST be rootless, meaning that it runs under an ordinary user account; Specter refuses one that does not. Each sandbox MUST:
+The v1 driver runs OCI containers through the Docker Engine API, which Docker and Podman provide. The runtime MUST be rootless, meaning that it runs under an ordinary user account; Specter refuses one that does not. It tests what the runtime does, not its name. Until the acceptance tests also pass with Podman, only Docker is supported.
+
+`specterd` uses the address given with `--containers`, or else the user's own socket: `docker.sock`, then `podman/podman.sock`, in `$XDG_RUNTIME_DIR`. It never uses the system's Docker by itself. Without a runtime it still starts, and only local tool servers do not work. It must be a static program, because it runs first in each sandbox.
+
+Each sandbox MUST:
 
 - run as a non-root user in a user namespace, with all capabilities dropped and no privilege gain;
 - use the default seccomp profile and a read-only root, with writable `/tmp`, home and mounts;
 - have CPU, memory, process and disk limits. For now its files are kept in memory, so they also count toward the memory limit and are gone when it stops;
 - have no route to the control plane, database, other hosts, cloud metadata addresses or other sandboxes;
 - reach the outside only through a host proxy that enforces the profile's `network` settings;
-- never receive a container runtime socket or host path.
+- never receive a container runtime socket or host path, except one socket for its own network, secrets and files, which is of no use to its programs.
+
+**Each sandbox proves these restrictions from inside before its command starts.** If one does not hold, the sandbox is removed, and the error names it. Secrets are sent only after that, over the sandbox's own socket and never through the container runtime, which would write them to disk.
 
 The proxy checks the requested hostname, resolves it itself, and refuses private addresses unless they are listed by IP, even with `network.default: allow`. It limits destinations, not what is sent to them.
 
 Containers share the host kernel. The driver interface MUST allow stronger isolation later without changing roles.
+
+### Room
+
+The memory limits of all sandboxes together may not exceed three quarters of the machine's memory. A sandbox that does not fit is not started, and its tool reports `ToolUnavailable` with both numbers. There is no queue.
 
 ### Life of a sandbox
 

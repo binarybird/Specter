@@ -237,7 +237,7 @@ func TestSandboxRules(t *testing.T) {
 	if got := s.run("grep -c specter /proc/self/mountinfo; grep specter /proc/self/mountinfo"); strings.Contains(got, os.Getenv("USER")+"/") || !strings.HasPrefix(got, "2\n") {
 		t.Errorf("mounts: %s", got)
 	}
-	if got := s.run("wget -qO- http://nowhere.example/ ; wget -qO- http://127.0.0.1:" + port); !strings.Contains(got, "403") {
+	if got := s.run("wget -qO- http://nowhere.example/ ; wget -qO- http://127.0.0.1:" + port); !strings.Contains(got, "error getting response") {
 		t.Errorf("through the proxy: %s", got)
 	}
 	if e, err := s.Events(t.Context()); err != nil || !slices.Equal(e.Denied, []string{"nowhere.example:80", "127.0.0.1:" + port}) || e.OutOfMemory || e.DiskFull {
@@ -417,11 +417,15 @@ func TestSweep(t *testing.T) {
 		}
 		return made.Id
 	}
+	mine := startShell(t, r, Options{Profile: box(), Image: image})
 	left(r.Owner)
 	theirs := left("somebody-else")
 	defer r.remove(context.Background(), theirs)
-	if n, err := r.Sweep(t.Context()); n != 1 || err != nil || r.count(t, r.Owner) != 0 || r.count(t, "somebody-else") != 1 {
+	if n, err := r.Sweep(t.Context()); n != 1 || err != nil || r.count(t, r.Owner) != 1 || r.count(t, "somebody-else") != 1 {
 		t.Errorf("removed %d, %v", n, err)
+	}
+	if got := mine.run("echo on"); got != "on\n" {
+		t.Errorf("its own sandbox: %q", got)
 	}
 }
 

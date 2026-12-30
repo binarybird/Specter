@@ -68,7 +68,7 @@ func TestProxyRules(t *testing.T) {
 	c := viaProxy(t, open)
 	for _, h := range []string{"127.0.0.1", "rebind.test", "Rebind.Test.", "[::1]", "[::ffff:127.0.0.1]", "mixed.test", "mapped.test", "meta.test", "169.254.169.254",
 		"192.168.1.1", "10.1.2.3", "100.64.0.1", "[fd00::1]", "[fe80::1]", "[64:ff9b::a00:1]", "0.0.0.0"} {
-		if got := fetch(c, "http://"+h+":"+port+"/"); !strings.HasPrefix(got, "403 NetworkDenied") {
+		if got := fetch(c, "http://"+h+":"+port+"/"); !strings.HasSuffix(got, "EOF") { // a page would look like the site's own
 			t.Errorf("%s: %s", h, got)
 		}
 		if got := fetch(c, "https://"+h+":"+port+"/"); !strings.Contains(got, "Forbidden") {
@@ -79,7 +79,7 @@ func TestProxyRules(t *testing.T) {
 		t.Errorf("denied %d: %v", len(got), got)
 	}
 	for _, h := range []string{"blocked.test", "nowhere.test", "2130706433"} {
-		if got := fetch(c, "http://"+h+"/"); !strings.HasPrefix(got, "502") {
+		if got := fetch(c, "http://"+h+"/"); !strings.HasSuffix(got, "EOF") {
 			t.Errorf("%s: %s", h, got)
 		}
 	}
@@ -94,15 +94,16 @@ func TestProxyRules(t *testing.T) {
 		t.Errorf("listed by address: %s", got)
 	}
 	for _, u := range []string{"http://127.0.0.1:1/", "http://[::1]:" + port, "http://other.test:" + port, "http://other.test"} {
-		if got := fetch(c, u); !strings.HasPrefix(got, "403") {
+		if got := fetch(c, u); !strings.HasSuffix(got, "EOF") {
 			t.Errorf("%s: %s", u, got)
 		}
 	}
 	if asked.Load() != 0 {
 		t.Error("looked up a name that is not listed, which can carry data out")
 	}
-	if got := fetch(c, "http://listed.test:"+port); !strings.Contains(got, "its address is private") {
-		t.Errorf("a listed name with a private address: %s", got)
+	closed.Denied()
+	if got, denied := fetch(c, "http://listed.test:"+port), closed.Denied(); !strings.HasSuffix(got, "EOF") || !slices.Equal(denied, []string{"listed.test:" + port}) {
+		t.Errorf("a listed name with a private address: %s, denied %v", got, denied)
 	}
 }
 
@@ -142,7 +143,7 @@ func TestProxyTunnel(t *testing.T) {
 	if got, err := io.ReadAll(r); string(got) != "early late" || err != nil {
 		t.Errorf("%q %v", got, err)
 	}
-	if got := fetch(viaProxy(t, p), "http://"+l.Addr().String()); !strings.HasPrefix(got, "403") {
+	if got := fetch(viaProxy(t, p), "http://"+l.Addr().String()); !strings.HasSuffix(got, "EOF") {
 		t.Error(got)
 	}
 }

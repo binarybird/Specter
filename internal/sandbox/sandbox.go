@@ -218,7 +218,7 @@ func (r *Runtime) container(o Options, i image, dir string) (body map[string]any
 	return map[string]any{
 		"Image": o.Image, "Entrypoint": []string{insideDir + "/init", InitArg}, "Cmd": []string{},
 		"User": user, "WorkingDir": work, "Env": []string{"HOME=/home"},
-		"Labels": map[string]string{ownerLabel: r.Owner},
+		"Labels": map[string]string{ownerLabel: r.Owner, instanceLabel: r.instance},
 		"HostConfig": map[string]any{
 			"NetworkMode": "none", "IpcMode": "private", "ReadonlyRootfs": true, "AutoRemove": true,
 			"CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges"},
