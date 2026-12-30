@@ -151,11 +151,11 @@ This is mainly for `service` runs.
 
 A sandbox is where commands and local tool servers run. The agent itself always runs in the host daemon. The model has no direct access to the host.
 
-The v1 driver runs OCI containers through containerd. Each sandbox MUST:
+The v1 driver runs OCI containers through the Docker Engine API, which Docker and Podman provide. The runtime MUST be rootless, meaning that it runs under an ordinary user account; Specter refuses one that does not. Each sandbox MUST:
 
 - run as a non-root user in a user namespace, with all capabilities dropped and no privilege gain;
 - use the default seccomp profile and a read-only root, with writable `/tmp`, home and mounts;
-- have CPU, memory, process and disk limits;
+- have CPU, memory, process and disk limits. For now its files are kept in memory, so they also count toward the memory limit and are gone when it stops;
 - have no route to the control plane, database, other hosts, cloud metadata addresses or other sandboxes;
 - reach the outside only through a host proxy that enforces the profile's `network` settings;
 - never receive a container runtime socket or host path.
@@ -166,7 +166,7 @@ Containers share the host kernel. The driver interface MUST allow stronger isola
 
 ### Life of a sandbox
 
-It starts on first use, stops after `idleStop`, and is removed with its agent. A `run` sandbox is removed with the run. Tool server sandboxes follow their [scope](04-tools.md#lifetime-of-a-local-server). Stopping keeps its disk; removal and host loss do not.
+It starts on first use, stops after `idleStop`, and is removed with its agent. A `run` sandbox is removed with the run. Tool server sandboxes follow their [scope](04-tools.md#lifetime-of-a-local-server). Once files are kept on disk, stopping will keep them; removal and host loss will not.
 
 ### When limits are hit
 
