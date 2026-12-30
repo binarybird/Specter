@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -224,8 +225,10 @@ func (c *Control) List(ctx context.Context, project, kind string) ([]Stored, err
 	return all, err
 }
 
-func (c *Control) Delete(ctx context.Context, by Caller, k spec.Key) error {
-	_, err := change(ctx, c, by, "delete", k, false, func(w *write) (struct{}, error) {
+func (c *Control) Delete(ctx context.Context, by Caller, k spec.Key, data bool) error {
+	var branches []branchOf // of a run
+	var folder string       // of a workspace
+	_, err := change(ctx, c, by, "delete", []any{k, data}, false, func(w *write) (struct{}, error) {
 		var none struct{}
 		if err := lockProject(ctx, w, k.Project); err != nil {
 			return none, err
@@ -251,10 +254,19 @@ func (c *Control) Delete(ctx context.Context, by Caller, k spec.Key) error {
 		if len(users) != 0 {
 			return none, refuse("StillReferenced", "%s is still used by %s", k, strings.Join(users, ", "))
 		}
-		if k.Kind == "TeamRun" {
+		switch k.Kind {
+		case "TeamRun":
 			if err := w.checkRunEnded(ctx, k, s.UID); err != nil {
 				return none, err
 			}
+			if branches, err = w.lockRunData(ctx, s.UID); err != nil {
+				return none, err
+			}
+		case "Workspace":
+			if err := w.emptied(ctx, k, s.UID, data); err != nil {
+				return none, err
+			}
+			folder = c.repoDir(s.UID)
 		}
 		if _, err := w.Exec(ctx, `DELETE FROM objects WHERE uid = $1`, s.UID); err != nil {
 			return none, err
@@ -262,5 +274,14 @@ func (c *Control) Delete(ctx context.Context, by Caller, k spec.Key) error {
 		return none, w.audit(ctx, audit.Entry{Stream: k.Project, Action: "object.deleted", Outcome: "succeeded",
 			Target: audit.Target{Kind: k.Kind, ID: s.UID, Name: k.Name}, Details: map[string]any{"revision": s.Revision}})
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	c.removeBranches(ctx, branches)
+	if folder != "" {
+		if err := os.RemoveAll(folder); err != nil {
+			c.Log.Error("cannot remove the files of a deleted workspace; will do so at the next start", "folder", folder, "error", err)
+		}
+	}
+	return nil
 }

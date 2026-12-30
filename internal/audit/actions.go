@@ -29,6 +29,7 @@ var Actions = map[string]ActionSpec{
 	"message.denied":       {[]string{"kind", "to", "type"}},
 	"message.deadLettered": {[]string{"kind"}},
 	"tool.denied":          {[]string{"arguments", "argumentsSize", "argumentsHash"}},
+	"workspace.expired":    {[]string{"runs", "commits", "records", "workItems", "artifacts"}},
 	"transcript.read":      {},
 	"audit.queried":        {[]string{"filter"}},
 	"token.created":        {},

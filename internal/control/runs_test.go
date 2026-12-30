@@ -151,7 +151,7 @@ func TestRunIsImmutable(t *testing.T) {
 	c, _, _, _ := started(t, "")
 	_, err := c.Apply(ctx, by("x"), decode(t, strings.Replace(runYAML("r1", ""), "Say hello", "Say bye", 1)), ApplyOptions{})
 	wantCode(t, err, "ValidationFailed")
-	wantCode(t, c.Delete(ctx, by("y"), runKey("r1")), "InvalidRequest") // still active
+	wantCode(t, c.Delete(ctx, by("y"), runKey("r1"), false), "InvalidRequest") // still active
 }
 
 func TestFinishTask(t *testing.T) {
@@ -175,7 +175,7 @@ func TestFinishTask(t *testing.T) {
 	if as := assignments(t, c); len(as) != 0 {
 		t.Errorf("assignments %v", as)
 	}
-	if err := c.Delete(ctx, by("del"), runKey("r1")); err != nil {
+	if err := c.Delete(ctx, by("del"), runKey("r1"), false); err != nil {
 		t.Error(err)
 	}
 }

@@ -74,8 +74,8 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 	log := slog.New(slog.NewTextHandler(o.Log, nil))
 	c := control.New(pool, o.Data)
 	c.Log = log
-	if err := c.RestoreBranches(ctx); err != nil {
-		log.Error("some branches in Git may be behind; what agents and users see is right all the same", "error", err)
+	if err := c.Open(ctx); err != nil {
+		return err
 	}
 
 	tokenFile := filepath.Join(o.Data, "token")

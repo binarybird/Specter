@@ -30,6 +30,8 @@ type Control struct {
 	blobs func() (*blob.Store, error)
 	turns turnstile // for changes to files
 
+	shrunk sync.Map // workspaces with branches that went since Retain last looked
+
 	mu      sync.Mutex
 	changed chan struct{}
 }

@@ -198,18 +198,18 @@ func TestIfRevision(t *testing.T) {
 func TestDelete(t *testing.T) {
 	c, pool := setup(t)
 	apply(t, c, "1", example(t))
-	if e := wantCode(t, c.Delete(ctx, by("2"), writer), "StillReferenced"); !strings.Contains(e.Message, "Team solo") {
+	if e := wantCode(t, c.Delete(ctx, by("2"), writer, false), "StillReferenced"); !strings.Contains(e.Message, "Team solo") {
 		t.Errorf("message %q", e.Message)
 	}
 	solo := spec.Key{Project: "default", Kind: "Team", Name: "solo"}
 	for i, k := range []spec.Key{solo, writer} {
-		if err := c.Delete(ctx, by(string(rune('a'+i))), k); err != nil {
+		if err := c.Delete(ctx, by(string(rune('a'+i))), k, false); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_, err := c.Get(ctx, writer)
 	wantCode(t, err, "NotFound")
-	wantCode(t, c.Delete(ctx, by("9"), writer), "NotFound")
+	wantCode(t, c.Delete(ctx, by("9"), writer, false), "NotFound")
 	if a := actions(t, pool); a[len(a)-1] != "object.deleted" || len(a) != 6 {
 		t.Errorf("entries %v", a)
 	}

@@ -213,38 +213,44 @@ func (c *Control) RestoreBranches(ctx context.Context) error {
 	}
 	var problems []error
 	for _, uid := range uids {
-		problems = append(problems, c.restoreBranches(ctx, uid))
+		_, err := c.restoreBranches(ctx, uid)
+		problems = append(problems, err)
 	}
 	return errors.Join(problems...)
 }
 
-func (c *Control) restoreBranches(ctx context.Context, uid string) error {
+// restoreBranches also says whether branches went.
+func (c *Control) restoreBranches(ctx context.Context, uid string) (gone bool, err error) {
 	if _, err := os.Stat(c.repoDir(uid)); errors.Is(err, os.ErrNotExist) {
-		return nil // nothing was ever written
+		return false, nil // nothing was ever written
 	}
 	repo, err := c.repo(ctx, uid)
 	if err != nil {
-		return err
+		return false, err
 	}
 	have, err := repo.Branches(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	rows, err := c.db.Query(ctx, `SELECT name, commit FROM branches WHERE workspace_uid = $1`, uid)
 	if err != nil {
-		return err
+		return false, err
 	}
 	type branch struct{ Name, Commit string }
 	want, err := pgx.CollectRows(rows, pgx.RowToStructByPos[branch])
 	if err != nil {
-		return err
+		return false, err
 	}
 	wrong := map[string]bool{}
 	for name := range have {
 		wrong[name] = true
 	}
+	left := len(have)
 	for _, b := range want {
 		wrong[b.Name] = have[b.Name] != b.Commit
+		if _, ok := have[b.Name]; ok {
+			left--
+		}
 	}
 	for name, wrong := range wrong {
 		if !wrong {
@@ -252,13 +258,13 @@ func (c *Control) restoreBranches(ctx context.Context, uid string) error {
 		}
 		leave, err := c.turns.enter(ctx, uid, name)
 		if err != nil {
-			return err
+			return false, err
 		}
 		err = c.followBranch(ctx, repo, uid, name)
 		leave()
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return left > 0, nil
 }

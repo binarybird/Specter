@@ -180,7 +180,7 @@ func remove(ctx context.Context, c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return struct{}{}, c.control.Delete(ctx, c.by, k)
+	return struct{}{}, c.control.Delete(ctx, c.by, k, c.URL.Query().Get("data") == "true")
 }
 
 func action(do func(*control.Control, context.Context, control.Caller, spec.Key) error) func(context.Context, *call) (any, error) {
