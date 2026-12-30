@@ -45,7 +45,7 @@ The smallest useful setup is a `Secret`, `ModelEndpoint`, `Role`, `Team` and `Te
 | `prompt.text` or `prompt.fromWorkspace` | required | Role instructions, inline or from a workspace path at a fixed commit |
 | `model.endpointRef`, `model.name` | required | Model to use |
 | `model.effort` | provider default | Passed to the provider adapter, which validates it for that model |
-| `model.parameters` | `{}` | Provider-specific settings, validated by the adapter |
+| `model.parameters` | `{}` | Provider-specific settings, added to each request. For `anthropic`, only settings the adapter knows; for `openai-compatible`, anything except what Specter sets itself |
 | `ruleSets` | `[]` | Rule sets to include |
 | `tools` | `[]` | `{serverRef, allow}`; `allow` lists tool names, and `["*"]` must be written explicitly |
 | `toolRules` | `[]` | Rules on individual calls, including built-in tools; see [Tools](04-tools.md#tool-rules) |
@@ -53,7 +53,7 @@ The smallest useful setup is a `Secret`, `ModelEndpoint`, `Role`, `Team` and `Te
 | `secrets` | `[]` | `{secretRef, exposeAs}`: secrets placed in the agent's sandbox; see [Delivering a secret](#delivering-a-secret) |
 | `budget` | none | Limit for **each task** the agent works on |
 | `maxConcurrentTasks` | `1` | Tasks one agent may work on at a time |
-| `context` | `{compactAt: 0.8}` | Fraction of the context window at which a conversation is summarized |
+| `context` | `{compactAt: 0.8}` | Fraction of the context window at which a conversation is [summarized](03-agents-and-sandboxes.md#summaries), from 0.2 to 0.9 |
 | `restart` | `{maxRestarts: 5, window: 10m}` | Crash limits |
 | `placement.hostLabels` | `{}` | Labels a host must have |
 | `runtime` | `builtin` | `external` is reserved and rejected in v1 |
@@ -224,10 +224,21 @@ Mark a tool `read` only if it changes nothing, including the state of its own se
 | Field | Default | Meaning |
 |---|---|---|
 | `provider` | required | `anthropic` or `openai-compatible` in v1 |
-| `url` | provider default | Base URL |
+| `url` | provider default | Base URL. Required for `openai-compatible`, for example `https://api.example.com/v1` |
 | `auth.secretRef` | none | API key |
-| `models[]` | required | `{name, contextWindow}`; the adapter supplies known context sizes |
+| `models[]` | required | `{name, contextWindow}`. The size may be left out for Claude models that Specter knows |
 | `limits` | none | `concurrentRequests`, `requestsPerMinute`, `tokensPerMinute`, cluster-wide |
+
+Specter takes addresses and keys only from these objects, never from environment variables of the host. A provider that redirects a request is not followed, because the key would go along.
+
+| The call | What happens |
+|---|---|
+| Overload, server error, timeout, or a reply that stops halfway | Tried again for up to 10 minutes, waiting as long as the provider asks |
+| Rejected key, no money or quota left, unknown model, bad request | The agent pauses at once with `ModelError` and the provider's message |
+| The model declines, or its provider filters the reply | The task is `Blocked` with `ModelRefused` |
+| The conversation does not fit | It is [summarized](03-agents-and-sandboxes.md#summaries) |
+
+Nothing of an unfinished reply is kept, and none of its tool calls run.
 
 ## RuleSet
 
@@ -426,6 +437,6 @@ When calls must wait for a `ModelEndpoint`, runs take turns, and then conversati
 - a parameter that is undeclared, or missing with no default;
 - a role or local tool server that exposes a secret to a sandbox with `network.default: allow`, unless it sets `acknowledgeExposure: true`.
 
-A stored key may still be unset when a spec is applied. A run that needs it stays `Pending` with `SecretNotSet` and the key's name.
+A stored key may still be unset when a spec is applied. A run that needs it stays `Pending` with `SecretNotSet` and the key's name, and starts by itself once the key is set. Task deadlines count meanwhile.
 
 It SHOULD warn about members no one can reach, supervisors that can assign but not talk, paths through shared resources between members who cannot message each other, and tool names that the server does not offer.

@@ -126,7 +126,7 @@ A10 and A12 use [examples/ux-review-team.yaml](examples/ux-review-team.yaml). Th
 
 *Pass:* the three visits overlap in time, and the checker starts only after all of them. A visitor's attempt to message another gets `Denied`. Every observation links to a saved screenshot, and `/report.md` exists when the run succeeds.
 
-**A13. Secret templates** (phase 1)
+**A13. Secret templates** (phase 1; tested with model endpoints since milestone M4, and with tool servers from M5)
 1. A secret has a password containing `@`, `:`, `/` and `"`, and derived keys for a URL, a basic authentication header and a JSON file.
 2. A test tool server receives each one, as an environment variable, a header and a file, and prints them back.
 3. The password is rotated.

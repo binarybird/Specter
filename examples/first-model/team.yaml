@@ -1,0 +1,33 @@
+# One agent that uses a real model.
+apiVersion: specter/v1alpha1
+kind: Secret
+metadata: {name: model-provider}
+spec:
+  keys: [apiKey] # its value is set with `specter secret set`, never here
+---
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: models}
+spec:
+  provider: anthropic
+  auth: {secretRef: {name: model-provider, key: apiKey}}
+  models:
+    - {name: claude-haiku-5-5}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: writer}
+spec:
+  description: Writes short texts.
+  prompt: {text: "Write the text you are asked for in at most 100 words, then hand it in."}
+  model: {endpointRef: models, name: claude-haiku-5-5}
+  budget: {turns: 5}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: first}
+spec:
+  entrypoint: writer
+  members:
+    - {name: writer, roleRef: writer}
+  runBudget: {tokens: 20000} # a run pauses before it would use more

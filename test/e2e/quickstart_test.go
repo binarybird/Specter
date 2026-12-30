@@ -14,16 +14,33 @@ import (
 // to the next. It returns what each printed, by its first two words.
 func quickstart(t *testing.T, script string) (output map[string]string) {
 	t.Helper()
+	return quickstartWith(t, script, func(string) {})
+}
+
+// typed is what commands read that ask for a value.
+const typed = "sk-typed-by-a-user"
+
+// quickstartWith may change a copy of the examples first. Without a script,
+// specterd calls real models.
+func quickstartWith(t *testing.T, script string, edit func(examples string)) (output map[string]string) {
+	t.Helper()
 	root, _ := filepath.Abs("../..")
 	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	for from, to := range map[string]string{bin: "bin", filepath.Join(root, "examples"): "examples"} {
-		if err := os.Symlink(from, filepath.Join(dir, to)); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Symlink(bin, filepath.Join(dir, "bin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(filepath.Join(dir, "examples"), os.DirFS(filepath.Join(root, "examples"))); err != nil {
+		t.Fatal(err)
+	}
+	edit(filepath.Join(dir, "examples"))
+	start := "./bin/specterd dev"
+	if script != "" {
+		start += " --script " + script
+		script = filepath.Join(root, script)
 	}
 	var name string
 	started := false
@@ -34,10 +51,10 @@ func quickstart(t *testing.T, script string) (output map[string]string) {
 			if started {
 				break // the next example
 			}
-			if c != "./bin/specterd dev --script "+script {
+			if c != start {
 				continue
 			}
-			d := specterd(t, filepath.Join(dir, ".specter"), filepath.Join(root, script))
+			d := specterd(t, filepath.Join(dir, ".specter"), script)
 			t.Cleanup(d.stop)
 			started = true
 			continue
@@ -48,6 +65,7 @@ func quickstart(t *testing.T, script string) (output map[string]string) {
 		c = strings.ReplaceAll(c, "RUN", name)
 		cmd := exec.Command("bash", "-c", c)
 		cmd.Dir = dir
+		cmd.Stdin = strings.NewReader(typed + "\n")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", c, err, out)
@@ -58,7 +76,7 @@ func quickstart(t *testing.T, script string) (output map[string]string) {
 		}
 	}
 	if !started {
-		t.Fatalf("the README does not start %s", script)
+		t.Fatalf("the README does not have %q", start)
 	}
 	return output
 }

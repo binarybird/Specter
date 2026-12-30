@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -15,7 +14,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "dev" {
-		fmt.Fprintln(os.Stderr, "usage: specterd dev --script FILE [--data DIR] [--listen ADDRESS] [--database URL]")
+		fmt.Fprintln(os.Stderr, "usage: specterd dev [--data DIR] [--listen ADDRESS] [--database URL] [--script FILE]")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet("specterd dev", flag.ExitOnError)
@@ -31,15 +30,16 @@ func main() {
 }
 
 func run(data, listen, database, script string) error {
-	if script == "" {
-		return errors.New("--script is needed, because model providers are not built yet")
+	o := server.DevOptions{Data: data, Listen: listen, Database: database, Log: os.Stdout}
+	if script != "" {
+		replies, err := os.Open(script)
+		if err != nil {
+			return err
+		}
+		defer replies.Close()
+		o.Script = replies
 	}
-	replies, err := os.Open(script)
-	if err != nil {
-		return err
-	}
-	defer replies.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return server.Dev(ctx, server.DevOptions{Data: data, Listen: listen, Database: database, Script: replies, Log: os.Stdout})
+	return server.Dev(ctx, o)
 }

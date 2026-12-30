@@ -19,6 +19,7 @@ import (
 	"specter.dev/specter/internal/gitrepo"
 	"specter.dev/specter/internal/host"
 	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/provider"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -28,7 +29,7 @@ type DevOptions struct {
 	Data     string    // folder for the token and database
 	Listen   string    // a loopback address
 	Database string    // empty to run PostgreSQL in Data
-	Script   io.Reader // replies to use instead of calling models
+	Script   io.Reader // replies to use instead of calling models, or nil
 	Log      io.Writer
 }
 
@@ -42,12 +43,13 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 	if ip := net.ParseIP(h); h != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return fmt.Errorf("specterd dev listens on this machine only: use 127.0.0.1, not %q", h)
 	}
-	if o.Script == nil {
-		return errors.New("model providers are not built yet: use --script FILE to give the replies")
-	}
-	provider, err := model.LoadScript(o.Script)
-	if err != nil {
-		return err
+	providers := provider.New
+	if o.Script != nil {
+		script, err := model.LoadScript(o.Script)
+		if err != nil {
+			return err
+		}
+		providers = func(spec.ModelEndpoint) (model.Provider, error) { return script, nil }
 	}
 	if err := os.MkdirAll(o.Data, 0o700); err != nil {
 		return err
@@ -100,7 +102,6 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	providers := func(spec.ModelEndpoint) (model.Provider, error) { return provider, nil }
 	agents := host.New(host.Options{Control: c, Providers: providers, System: system, Log: log})
 	api := &http.Server{Handler: New(c, token, agents.Wake, log), ReadHeaderTimeout: 10 * time.Second}
 

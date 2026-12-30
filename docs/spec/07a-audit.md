@@ -22,7 +22,7 @@ The following events are mandatory. Implementations MUST NOT sample them.
 |---|---|---|
 | Users and access | Access grants, token creation and revocation, authentication failures | No token value. Successful authentication on every request is not recorded |
 | Definitions | Apply and delete, including multi-object applies | Before and after revisions, and one transaction ID for the whole apply |
-| Secrets | Set, rotate and delete; fetch or refusal by a host | Secret and key names, including the name of a derived key, host and purpose; never the value |
+| Secrets | Set, rotate and delete; fetch or refusal by a host | Secret and key names, including the name of a derived key, host and purpose; never the value. A host fetches a key once for each start of an agent and after each change, so there is no entry for every call |
 | Runs and tasks | Create, update, pause, resume, cancel, budget change and dead-letter action | Who acted and the authority used |
 | Agents | Spawn, pause, resume, stop, move, fail and stale-epoch refusal | Agent address, host and epoch |
 | Reviews and approvals | Request, approval, rejection and expiry | The exact call or result approved; one decision per request |

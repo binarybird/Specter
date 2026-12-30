@@ -69,7 +69,8 @@ specter workspace push WS DIR [--message TEXT] [--delete]    put a folder's file
 specter workspace clone | publish
 specter tools list | test | accept SERVER            inspect a tool server, accept changes
 specter secret set NAME KEY                          reads standard input, dropping one final line break;
-                                                     creates the secret if needed
+                                                     creates the secret if needed, but adds no key
+                                                     to an existing one, since the next apply would remove it
 specter secret show NAME                             keys, which are unset, templates and users; never values
 specter secret check NAME                            confirm that derived keys can be built, without showing them
 specter usage [--by team|run|agent|task|model]

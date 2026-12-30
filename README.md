@@ -35,7 +35,7 @@ An early, limited prototype comparison found that the tested team did **not** fi
 
 ## Quick start
 
-This runs a one-agent team, and then a larger one, on your machine. You need Go 1.25 or later and Git 2.32 or later; PostgreSQL is downloaded and run for you. Calling real models is not built yet, so the agent's replies come from a script, and nothing is spent.
+This runs a one-agent team, and then a larger one, on your machine. You need Go 1.25 or later and Git 2.32 or later; PostgreSQL is downloaded and run for you. In the first examples the agents' replies come from a script, so nothing is spent and you need no account with a model provider. [The last one](#a-real-model) calls a real model.
 
 Build Specter and start it:
 
@@ -115,6 +115,37 @@ $ ./bin/specter workspace cat notes /reports/summary.md --run RUN
 ```
 
 A run works on its own copy. What you push reaches the runs that start after it.
+
+### A real model
+
+Without a script, `specterd` calls the providers that your endpoints name. You need an API key from your provider. Stop `specterd` and start it again:
+
+```console
+$ ./bin/specterd dev
+```
+
+Then, in the second terminal, create the team, give it your key, and start a run:
+
+```console
+$ ./bin/specter apply -f examples/first-model/team.yaml
+$ ./bin/specter secret set model-provider apiKey
+$ ./bin/specter run first "Explain to a child why the sea has tides" --follow
+$ ./bin/specter usage RUN
+```
+
+`secret set` asks for the key and does not show it. Specter stores it encrypted, and never prints it or shows it to an agent. Each run of this team may use 20,000 tokens at most.
+
+The example uses Anthropic's API. For a provider with an OpenAI-compatible API, change these lines in `team.yaml`, with your provider's address, the model's name and the size of its context window:
+
+```yaml
+# in the ModelEndpoint
+  provider: openai-compatible
+  url: https://api.example.com/v1
+  models:
+    - {name: MODEL, contextWindow: 128000}
+# in the Role
+  model: {endpointRef: models, name: MODEL}
+```
 
 Everything is kept in `.specter/`. If `specterd` is stopped, or killed, during a run, start it again and the run continues.
 

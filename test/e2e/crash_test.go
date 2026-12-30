@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -43,20 +44,51 @@ type daemon struct {
 	cmd   *exec.Cmd
 	url   string
 	token string
+
+	script string
+	mu     sync.Mutex
+	output []byte // all it printed, also before a crash
 }
 
-// specterd starts the daemon and waits until it is ready.
+func (d *daemon) Write(b []byte) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.output = append(d.output, b...)
+	return len(b), nil
+}
+
+func (d *daemon) printed() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return string(d.output)
+}
+
+// again starts a daemon on the same data.
+func (d *daemon) again(data string) *daemon {
+	d.Helper()
+	next := specterd(d.T, data, d.script)
+	next.Write([]byte(d.printed()))
+	return next
+}
+
+// specterd starts the daemon and waits until it is ready. Without a script it
+// calls the providers that endpoints name.
 func specterd(t *testing.T, data, script string) *daemon {
 	t.Helper()
-	d := &daemon{T: t, cmd: exec.Command(filepath.Join(bin, "specterd"), "dev", "--data", data, "--listen", "127.0.0.1:0", "--script", script)}
+	args := []string{"dev", "--data", data, "--listen", "127.0.0.1:0"}
+	if script != "" {
+		args = append(args, "--script", script)
+	}
+	d := &daemon{T: t, script: script, cmd: exec.Command(filepath.Join(bin, "specterd"), args...)}
 	out, _ := d.cmd.StdoutPipe()
-	d.cmd.Stderr = os.Stderr
+	d.cmd.Stderr = io.MultiWriter(os.Stderr, d)
 	if err := d.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	ready := make(chan string, 1)
 	go func() {
 		for s := bufio.NewScanner(out); s.Scan(); {
+			d.Write(append(s.Bytes(), '\n'))
 			if _, url, ok := strings.Cut(s.Text(), "listening on "); ok {
 				ready <- url
 			}

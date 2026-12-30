@@ -3,7 +3,6 @@ package e2e
 import (
 	"archive/tar"
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -14,9 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db"
 	"specter.dev/specter/internal/gitrepo"
 )
 
@@ -291,7 +288,6 @@ func checkGit(t *testing.T, data string, heads map[string]string) {
 // A data folder from before there were workspaces, with a run in progress.
 func TestOldDataFolder(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	data := t.TempDir()
 	const script = "../../examples/small-team/script.yaml"
 	team, err := os.ReadFile("../../examples/small-team/team.yaml")
@@ -304,23 +300,8 @@ func TestOldDataFolder(t *testing.T) {
 	d.cmd.Process.Kill()
 	d.cmd.Wait()
 
-	url, stop, err := db.Embedded(ctx, filepath.Join(data, "postgres"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := pgx.Connect(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `DROP TABLE work_items, records, artifacts, commits, branches, workspaces, installation, secret_values, secret_versions;
-		ALTER TABLE runs DROP COLUMN ended_at; ALTER TABLE agents DROP COLUMN message;
-		ALTER TABLE conversations DROP COLUMN view_from, DROP COLUMN context_tokens, DROP COLUMN edits; DELETE FROM schema_migrations WHERE name >= '0005'`); err != nil {
-		t.Fatal(err)
-	}
-	conn.Close(ctx)
-	if err := stop(); err != nil {
-		t.Fatal(err)
-	}
+	inDatabase(t, data, undoSecrets+`DROP TABLE work_items, records, artifacts, commits, branches, workspaces, installation;
+		ALTER TABLE runs DROP COLUMN ended_at; DELETE FROM schema_migrations WHERE name >= '0005'`)
 	for _, name := range []string{"database-id", "master-key", "blobs", "repositories"} {
 		os.RemoveAll(filepath.Join(data, name))
 	}

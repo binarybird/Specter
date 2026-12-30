@@ -19,7 +19,19 @@ A task's conversation can take new messages only between steps, so an ask about 
 
 Agents do not remember past tasks. To keep knowledge, write it to a workspace, using `isolation: none` if it should outlive the run.
 
-Full transcripts are stored. When a conversation reaches `context.compactAt`, older turns are replaced in the model's view by a summary. The task and unread messages are never summarized away.
+Full transcripts are stored. The model may see less of them:
+
+### Summaries
+
+When a conversation reaches `context.compactAt`, the agent's own model writes a summary, which then replaces all earlier turns in the model's view. After that, the model sees its opening instructions, the task, the summary, and the questions it still has to answer, word for word. Unread messages come after it. The task and unread messages are never summarized away.
+
+- Nothing else is kept from before, not even the last few turns, because some providers reject reasoning that is sent back after a changed beginning.
+- The call uses the same opening and tools, so that cached input is reused. Its tokens count toward budgets, but it is not a turn.
+- If the conversation does not fit even with a summary, the task is `Blocked` with `ContextFull`. Give smaller tasks, or use a model with a larger window.
+
+### Cut replies
+
+A reply that reaches its size limit loses its tool calls, and the model is told to use smaller steps. After three such replies in a row, the task is `Blocked` with `ReplyTooLong`. A limit in `model.parameters` replaces the usual 32,000 tokens.
 
 ## What the model sees
 

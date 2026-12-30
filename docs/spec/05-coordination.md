@@ -94,7 +94,7 @@ communication:
 1. A message is permitted if any `allow` entry matches all of `from`, `to`, `kinds` and `types`, and no `deny` entry matches.
 2. `deny` always wins. An omitted field in a `deny` entry matches everything.
 3. A rule naming a member covers all its agents, including two agents of the same member talking to each other when it appears on both sides.
-4. A reply to a permitted ask is always permitted, once, to the asker, before the deadline.
+4. A reply to a permitted ask is always permitted, once, to the asker, before the deadline. A question that was read but not answered stays in view, word for word, when the conversation is [summarized](03-agents-and-sandboxes.md#summaries).
 5. For group sends, **every** member of the group must be permitted. Otherwise nothing is sent.
 6. Topics need `publish` to send and `subscribe` to receive.
 7. `operator` can always be reached through `ask_operator`, limited to 10 per hour per agent.

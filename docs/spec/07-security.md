@@ -34,7 +34,7 @@ Ergo sets a sender's node name from its connection. Specter MUST also ensure tha
 
 ## Secrets
 
-**At rest.** Each value is encrypted with its own AES-256-GCM key, which is encrypted by a master key. The master key comes from a file or a key management service, and is never stored in the database.
+**At rest.** Each value is encrypted with its own AES-256-GCM key, which is encrypted by a master key. The master key comes from a file or a key management service, and is never stored in the database. `specterd dev` makes a file, `master-key`, in its data folder. If the database holds secrets and the file is missing or wrong, it refuses to start instead of making another.
 
 **Derived values.** An API server builds a [derived key](02-resources.md#secret-templates) when a host fetches it. The result is never stored. The host receives the result and, for scrubbing only, the stored values it contains. Anyone who can read a derived value should be assumed to know the values inside it, since encoding is not encryption.
 
@@ -58,6 +58,10 @@ Ergo sets a sender's node name from its connection. Specter MUST also ensure tha
 - Values under 8 characters would match ordinary text, so they cannot be scrubbed. `specter secret set` refuses them unless given `--allow-short`. Put a short username in `values` instead.
 
 **Rotation.** Changing a stored value, a plain value or a template changes every derived value that uses it. New values take effect on the next request for host-held secrets. Sandboxes using the secret restart at the next idle moment, or at once with `--now`.
+
+A host fetches a key when an agent starts and after each change, not for every call.
+
+Scrubbing knows only current values. Setting a secret does not change text stored earlier. After a rotation, the old value is no longer recognized, for example in a reply that was under way. Make old credentials invalid where they are used.
 
 **Audit.** Each write and each fetch by a host is recorded, without the value. Fetching a derived key records that key's name. See [Audit](07a-audit.md#what-is-recorded).
 
