@@ -112,7 +112,7 @@ func (w *write) checkSecretUsers(ctx context.Context, objs []*spec.Object) ([]sp
 		if o.Kind != "Secret" {
 			continue
 		}
-		rows, err := w.Query(ctx, selectStored+`WHERE o.project = $1 AND o.kind = 'ModelEndpoint' ORDER BY o.name`, o.Metadata.Project)
+		rows, err := w.Query(ctx, selectStored+`WHERE o.project = $1 AND o.kind IN ('ModelEndpoint', 'ToolServer') ORDER BY o.kind, o.name`, o.Metadata.Project)
 		if err != nil {
 			return nil, err
 		}

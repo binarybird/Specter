@@ -102,7 +102,7 @@ func (v *validator) secret(s *Secret) {
 		field := fmt.Sprintf("spec.usableBy[%d]", i)
 		v.required(field+".name", u.Name)
 		switch {
-		case u.Kind == "ModelEndpoint":
+		case u.Kind == "ModelEndpoint" || u.Kind == "ToolServer":
 		case secretUsersLater[u.Kind]:
 			v.add(field+".kind", "NotYetSupported", "%s cannot use secrets in this version", u.Kind)
 		default:
@@ -111,7 +111,7 @@ func (v *validator) secret(s *Secret) {
 	}
 }
 
-var secretUsersLater = map[string]bool{"Role": true, "ToolServer": true, "Workspace": true, "PolicyHook": true, "EventSink": true}
+var secretUsersLater = map[string]bool{"Role": true, "Workspace": true, "PolicyHook": true, "EventSink": true}
 
 // auth checks that an object may use the key it names.
 func (v *validator) auth(field string, a *Auth) {
@@ -119,16 +119,19 @@ func (v *validator) auth(field string, a *Auth) {
 		v.add(field+".secretRef", "Required", "must be set")
 		return
 	}
-	field += ".secretRef"
-	s, _ := v.ref(field+".name", "Secret", a.SecretRef.Name).(*Secret)
-	if !v.required(field+".key", a.SecretRef.Key) || s == nil {
+	v.secretUse(field+".secretRef", *a.SecretRef)
+}
+
+func (v *validator) secretUse(field string, r SecretRef) {
+	s, _ := v.ref(field+".name", "Secret", r.Name).(*Secret)
+	if !v.required(field+".key", r.Key) || s == nil {
 		return
 	}
-	if !s.Has(a.SecretRef.Key) {
-		v.add(field+".key", "NotFound", "Secret %s has no stored or derived key named %s", a.SecretRef.Name, a.SecretRef.Key)
+	if !s.Has(r.Key) {
+		v.add(field+".key", "NotFound", "Secret %s has no stored or derived key named %s", r.Name, r.Key)
 	}
 	if !s.AllowsUser(v.o.Key()) {
-		v.add(field, "NotAllowed", "Secret %s does not list this %s in usableBy", a.SecretRef.Name, v.o.Kind)
+		v.add(field, "NotAllowed", "Secret %s does not list this %s in usableBy", r.Name, v.o.Kind)
 	}
 }
 
@@ -158,12 +161,14 @@ func CheckUsers(secret *Object, users []*Object) []Problem {
 		return nil
 	}
 	for _, u := range users {
-		e, _ := u.Spec.(*ModelEndpoint)
-		if e == nil || e.Auth == nil || e.Auth.SecretRef == nil || e.Auth.SecretRef.Name != secret.Metadata.Name || u.Metadata.Project != secret.Metadata.Project {
+		uses := slices.DeleteFunc(u.SecretUses(), func(x SecretUse) bool { return x.Ref.Name != secret.Metadata.Name })
+		if len(uses) == 0 || u.Metadata.Project != secret.Metadata.Project {
 			continue
 		}
-		if key := e.Auth.SecretRef.Key; !s.Has(key) {
-			v.add("spec.keys", "StillReferenced", "the key %s is still used by %s", key, u.Key())
+		for _, x := range uses {
+			if !s.Has(x.Ref.Key) {
+				v.add("spec.keys", "StillReferenced", "the key %s is still used by %s", x.Ref.Key, u.Key())
+			}
 		}
 		if !s.AllowsUser(u.Key()) {
 			v.add("spec.usableBy", "NotAllowed", "%s uses this secret and is not listed", u.Key())

@@ -107,6 +107,10 @@ func (v *validator) object() {
 		v.workspace(s)
 	case *Secret:
 		v.secret(s)
+	case *SandboxProfile:
+		v.profile(s)
+	case *ToolServer:
+		v.toolServer(s)
 	}
 }
 
@@ -151,6 +155,7 @@ func (v *validator) role(r *Role) {
 	for i, name := range r.RuleSets {
 		v.ref(fmt.Sprintf("spec.ruleSets[%d]", i), "RuleSet", name)
 	}
+	v.useTools(r.Tools)
 	if r.MaxConcurrentTasks < 1 {
 		v.add("spec.maxConcurrentTasks", "InvalidValue", "must be at least 1")
 	}
@@ -239,6 +244,9 @@ func (o *Object) Refs() []Key {
 		for _, r := range s.RuleSets {
 			add("RuleSet", r)
 		}
+		for _, u := range s.Tools {
+			add("ToolServer", u.ServerRef)
+		}
 	case *Team:
 		for _, m := range s.Members {
 			add("Role", m.RoleRef)
@@ -248,10 +256,13 @@ func (o *Object) Refs() []Key {
 		}
 	case *TeamRun:
 		add("Team", s.TeamRef)
-	case *ModelEndpoint:
-		if s.Auth != nil && s.Auth.SecretRef != nil {
-			add("Secret", s.Auth.SecretRef.Name)
+	case *ToolServer:
+		if s.Local != nil {
+			add("SandboxProfile", s.Local.ProfileRef)
 		}
+	}
+	for _, u := range o.SecretUses() {
+		add("Secret", u.Ref.Name)
 	}
 	return refs
 }

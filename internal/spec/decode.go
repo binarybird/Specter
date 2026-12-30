@@ -239,6 +239,15 @@ func defaults(s any) {
 				s.Workspaces[i].Isolation = "run"
 			}
 		}
+	case *ToolServer:
+		if l := s.Local; l != nil {
+			if l.Protocol == "" {
+				l.Protocol = "stdio"
+			}
+			if l.Scope == "" {
+				l.Scope = "task"
+			}
+		}
 	case *TeamRun:
 		if s.Task != nil && s.Task.Deadline == 0 {
 			s.Task.Deadline = Duration(units['d'])

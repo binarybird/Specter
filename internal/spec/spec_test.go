@@ -91,7 +91,7 @@ spec:
   teamRef: solo
   task: {input: {text: hi}}
 `
-	secret := "---\napiVersion: specter/v1alpha1\nkind: ToolServer\nmetadata: {name: s}\nspec: {}\n"
+	secret := "---\napiVersion: specter/v1alpha1\nkind: PolicyHook\nmetadata: {name: s}\nspec: {}\n"
 	role2 := "---\napiVersion: specter/v1alpha1\nkind: Role\nmetadata: {name: writer}\nspec:\n  description: again\n  prompt: {text: x}\n  model: {endpointRef: scripted, name: test-model}\n"
 	teamField := func(s string) [2]string {
 		return [2]string{"  entrypoint: writer\n", "  entrypoint: writer\n  " + s + "\n"}
@@ -135,7 +135,7 @@ spec:
 		{"unknown kind", [2]string{"kind: Team", "kind: Teem"}, "", "UnknownKind", "kind", ""},
 		{"later kind", [2]string{}, secret, "NotYetSupported", "kind", ""},
 		{"exports", teamField("exports: [{name: w}]"), "", "NotYetSupported", "spec.exports", ""},
-		{"tools", roleField("tools: [{serverRef: b, allow: [x]}]"), "", "NotYetSupported", "spec.tools", ""},
+		{"tools", roleField("tools: [{serverRef: b, allow: [x]}]"), "", "NotFound", "spec.tools[0].serverRef", ""},
 		{"sandbox", roleField("sandbox: {profileRef: p}"), "", "NotYetSupported", "spec.sandbox", ""},
 		{"secrets", roleField("secrets: []"), "", "NotYetSupported", "spec.secrets", ""},
 		{"compaction", roleField("context: {compactAt: 0.95}"), "", "InvalidValue", "spec.context.compactAt", ""},

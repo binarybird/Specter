@@ -76,7 +76,7 @@ func TestSecretProblems(t *testing.T) {
 		{"unknown key", url, `"{{token}}"`, "NotFound", "spec.derived.url"},
 		{"derived of derived", url, `"{{fixed}}"`, "InvalidValue", "spec.derived.url"},
 		{"unknown user kind", "kind: ModelEndpoint, name: claude", "kind: Endpoint, name: claude", "InvalidValue", "spec.usableBy[0].kind"},
-		{"later user kind", "kind: ModelEndpoint, name: claude", "kind: ToolServer, name: claude", "NotYetSupported", "spec.usableBy[0].kind"},
+		{"later user kind", "kind: ModelEndpoint, name: claude", "kind: PolicyHook, name: claude", "NotYetSupported", "spec.usableBy[0].kind"},
 		{"user that uses none", "kind: ModelEndpoint, name: claude", "kind: Team, name: claude", "InvalidValue", "spec.usableBy[0].kind"},
 		{"unknown secret", auth, "auth: {secretRef: {name: nope, key: url}}", "NotFound", "spec.auth.secretRef.name"},
 		{"undeclared key", auth, "auth: {secretRef: {name: orders-db, key: nope}}", "NotFound", "spec.auth.secretRef.key"},

@@ -210,14 +210,11 @@ func secretVersion(ctx context.Context, q queryer, project string) (version int6
 }
 
 // unsetKeys lists the stored keys without a value that a run's model calls
-// need, such as anthropic-key.apiKey. Other problems show when a key is fetched.
+// and tool servers need, such as anthropic-key.apiKey. Other problems show when a key is fetched.
 func (w *write) unsetKeys(ctx context.Context, project string, p pinned) (string, error) {
 	var all []string
-	for _, e := range p.endpoints() {
-		if e.Auth == nil {
-			continue
-		}
-		o, err := get(ctx, w, spec.Key{Project: project, Kind: "Secret", Name: e.Auth.SecretRef.Name})
+	for _, ref := range p.secretRefs() {
+		o, err := get(ctx, w, spec.Key{Project: project, Kind: "Secret", Name: ref.Name})
 		if Code(err) == "NotFound" {
 			continue
 		}
@@ -233,10 +230,10 @@ func (w *write) unsetKeys(ctx context.Context, project string, p pinned) (string
 			return "", err
 		}
 		s := o.Object.Spec.(*spec.Secret)
-		if !s.Has(e.Auth.SecretRef.Key) {
+		if !s.Has(ref.Key) {
 			continue
 		}
-		for _, key := range s.Needs(e.Auth.SecretRef.Key) {
+		for _, key := range s.Needs(ref.Key) {
 			if !slices.Contains(set, key) {
 				all = append(all, o.Object.Metadata.Name+"."+key)
 			}
@@ -246,7 +243,7 @@ func (w *write) unsetKeys(ctx context.Context, project string, p pinned) (string
 	return strings.Join(slices.Compact(all), ", "), nil
 }
 
-// runsUsing names the unfinished runs that are pinned to an endpoint with this secret.
+// runsUsing names the unfinished runs that are pinned to something that uses this secret.
 func (w *write) runsUsing(ctx context.Context, secret spec.Key) ([]string, error) {
 	rows, err := w.Query(ctx, selectRun+`WHERE o.project = $1 AND r.phase NOT IN ('Succeeded', 'Failed', 'Cancelled') ORDER BY o.name`, secret.Project)
 	if err != nil {
@@ -262,7 +259,7 @@ func (w *write) runsUsing(ctx context.Context, secret spec.Key) ([]string, error
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(p.endpoints(), func(e *spec.ModelEndpoint) bool { return e.Auth != nil && e.Auth.SecretRef.Name == secret.Name }) {
+		if slices.ContainsFunc(p.secretRefs(), func(r spec.SecretRef) bool { return r.Name == secret.Name }) {
 			names = append(names, "TeamRun/"+r.Name)
 		}
 	}
@@ -403,13 +400,15 @@ func (c *Control) secretStatus(ctx context.Context, o Stored) (*SecretStatus, er
 		condition.Reason = notSet(unset)
 	}
 	out.Conditions = []Condition{condition}
-	users, err := c.List(ctx, o.Object.Metadata.Project, "ModelEndpoint")
-	if err != nil {
-		return nil, err
-	}
-	for _, u := range users {
-		if slices.Contains(u.Object.Refs(), o.Object.Key()) {
-			out.UsedBy = append(out.UsedBy, u.Object.Key().String())
+	for _, kind := range []string{"ModelEndpoint", "ToolServer"} {
+		users, err := c.List(ctx, o.Object.Metadata.Project, kind)
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range users {
+			if slices.Contains(u.Object.Refs(), o.Object.Key()) {
+				out.UsedBy = append(out.UsedBy, u.Object.Key().String())
+			}
 		}
 	}
 	return out, nil

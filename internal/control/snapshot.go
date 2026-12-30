@@ -64,7 +64,7 @@ func (w *write) takeSnapshot(ctx context.Context, team spec.Key) (Snapshot, erro
 }
 
 // pinned holds the definitions of a snapshot.
-type pinned map[string]any // "Kind name" to spec
+type pinned map[string]any // "Kind name" to spec, and "Pin Kind name" to Pin
 
 func loadSnapshot(ctx context.Context, q queryer, hash string) (pinned, error) {
 	var body string
@@ -86,6 +86,7 @@ func loadSnapshot(ctx context.Context, q queryer, hash string) (pinned, error) {
 			return nil, err
 		}
 		p[pin.Kind+" "+pin.Name] = s
+		p["Pin "+pin.Kind+" "+pin.Name] = pin
 	}
 	return p, nil
 }
@@ -99,13 +100,37 @@ func pin[T any](p pinned, kind, name string) (T, error) {
 	return *v, nil
 }
 
-func (p pinned) endpoints() (all []*spec.ModelEndpoint) {
+// secretRefs lists the keys that a run uses.
+func (p pinned) secretRefs() (all []spec.SecretRef) {
 	for _, name := range slices.Sorted(maps.Keys(p)) {
-		if e, ok := p[name].(*spec.ModelEndpoint); ok {
-			all = append(all, e)
+		for _, u := range spec.SecretUses(p[name]) {
+			all = append(all, u.Ref)
 		}
 	}
 	return all
+}
+
+// Server is a tool server that an agent may use, as its run is pinned to it.
+type Server struct {
+	Pin        Pin
+	Spec       spec.ToolServer
+	ProfilePin Pin                  // of a local server
+	Profile    *spec.SandboxProfile // of a local server
+}
+
+func (p pinned) server(name string) (s Server, err error) {
+	if s.Spec, err = pin[spec.ToolServer](p, "ToolServer", name); err != nil {
+		return s, err
+	}
+	s.Pin = p["Pin ToolServer "+name].(Pin)
+	if l := s.Spec.Local; l != nil {
+		profile, err := pin[spec.SandboxProfile](p, "SandboxProfile", l.ProfileRef)
+		if err != nil {
+			return s, err
+		}
+		s.Profile, s.ProfilePin = &profile, p["Pin SandboxProfile "+l.ProfileRef].(Pin)
+	}
+	return s, nil
 }
 
 // team is the one team that a run is pinned to.

@@ -10,9 +10,10 @@ import (
 type Known struct {
 	ContextWindow, MaxOutput int64
 	Efforts                  []string
+	Images                   bool // it can see them
 }
 
-var claude = Known{ContextWindow: 1_000_000, MaxOutput: 128_000, Efforts: []string{"low", "medium", "high", "xhigh", "max"}}
+var claude = Known{ContextWindow: 1_000_000, MaxOutput: 128_000, Efforts: []string{"low", "medium", "high", "xhigh", "max"}, Images: true}
 
 var known = map[[2]string]Known{
 	{"anthropic", "claude-opus-5-6"}:   claude,

@@ -84,6 +84,7 @@ type Assignment struct {
 	Askable  bool              // somebody may ask it
 
 	Workspaces map[string]spec.Workspace // as they were when the run started
+	Servers    map[string]Server         // that the role may use
 }
 
 // AgentRef identifies one start of an agent. Writes from an older start are refused.
@@ -288,6 +289,12 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 	})
 	for _, r := range rules {
 		a.RuleSets = append(a.RuleSets, r.RuleSet)
+	}
+	a.Servers = map[string]Server{}
+	for _, u := range a.Role.Tools {
+		if a.Servers[u.ServerRef], err = p.server(u.ServerRef); err != nil {
+			return a, err
+		}
 	}
 	a.Endpoint, err = pin[spec.ModelEndpoint](p, "ModelEndpoint", a.Role.Model.EndpointRef)
 	return a, err

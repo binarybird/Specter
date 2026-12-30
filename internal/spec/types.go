@@ -23,7 +23,7 @@ type Meta struct {
 }
 
 // Object is one resource. Spec is *Role, *RuleSet, *ModelEndpoint, *Team,
-// *TeamRun, *Workspace or *Secret, according to Kind.
+// *TeamRun, *Workspace, *Secret, *ToolServer or *SandboxProfile, according to Kind.
 type Object struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -66,21 +66,21 @@ type Budget struct {
 }
 
 type Role struct {
-	Description        string   `json:"description"`
-	Prompt             Prompt   `json:"prompt"`
-	Model              ModelRef `json:"model"`
-	RuleSets           []string `json:"ruleSets,omitempty"`
-	Tools              Later    `json:"tools,omitempty"`
-	ToolRules          Later    `json:"toolRules,omitempty"`
-	Sandbox            Later    `json:"sandbox,omitempty"`
-	Secrets            Later    `json:"secrets,omitempty"`
-	Budget             Budget   `json:"budget,omitzero"`
-	MaxConcurrentTasks int      `json:"maxConcurrentTasks"`
-	Context            RoleCtx  `json:"context"`
-	Restart            Restart  `json:"restart"`
-	Placement          Later    `json:"placement,omitempty"`
-	Runtime            string   `json:"runtime"`
-	External           Later    `json:"external,omitempty"`
+	Description        string     `json:"description"`
+	Prompt             Prompt     `json:"prompt"`
+	Model              ModelRef   `json:"model"`
+	RuleSets           []string   `json:"ruleSets,omitempty"`
+	Tools              []UseTools `json:"tools,omitempty"`
+	ToolRules          Later      `json:"toolRules,omitempty"`
+	Sandbox            Later      `json:"sandbox,omitempty"`
+	Secrets            Later      `json:"secrets,omitempty"`
+	Budget             Budget     `json:"budget,omitzero"`
+	MaxConcurrentTasks int        `json:"maxConcurrentTasks"`
+	Context            RoleCtx    `json:"context"`
+	Restart            Restart    `json:"restart"`
+	Placement          Later      `json:"placement,omitempty"`
+	Runtime            string     `json:"runtime"`
+	External           Later      `json:"external,omitempty"`
 }
 
 type Prompt struct {
@@ -120,6 +120,7 @@ type ModelEndpoint struct {
 type EndpointModel struct {
 	Name          string `json:"name"`
 	ContextWindow int64  `json:"contextWindow,omitempty"`
+	Images        bool   `json:"images,omitempty"` // it can see images; known for Claude
 }
 
 // Window returns a model's context window, or 0 if it is not known.
@@ -131,6 +132,12 @@ func (e *ModelEndpoint) Window(name string) int64 {
 	}
 	k, _ := model.Lookup(e.Provider, name)
 	return k.ContextWindow
+}
+
+// SeesImages reports whether a model accepts images.
+func (e *ModelEndpoint) SeesImages(name string) bool {
+	k, _ := model.Lookup(e.Provider, name)
+	return k.Images || slices.ContainsFunc(e.Models, func(m EndpointModel) bool { return m.Name == name && m.Images })
 }
 
 type Team struct {
@@ -334,21 +341,25 @@ var kinds = map[string]func() any{
 	"RuleSet":       func() any { return &RuleSet{Order: 100} },
 	"ModelEndpoint": func() any { return &ModelEndpoint{} },
 	"Secret":        func() any { return &Secret{} },
-	"Team":          func() any { return &Team{Communication: Communication{Limits: defaultLimits}} },
-	"TeamRun":       func() any { return &TeamRun{Mode: "task", OnSuccess: "keep"} },
+	"SandboxProfile": func() any {
+		return &SandboxProfile{Driver: "container", Network: Network{Default: "deny"}, Limits: SandboxLimits{IdleStop: Duration(15 * time.Minute)}}
+	},
+	"ToolServer": func() any { return &ToolServer{StartTimeout: Duration(time.Minute)} },
+	"Team":       func() any { return &Team{Communication: Communication{Limits: defaultLimits}} },
+	"TeamRun":    func() any { return &TeamRun{Mode: "task", OnSuccess: "keep"} },
 	"Workspace": func() any {
 		return &Workspace{Files: Files{MaxSize: 5 << 30, MaxFileSize: 50 << 20, MergeOn: "commit"},
 			Retention: Retention{Runs: Duration(30 * units['d']), Artifacts: Duration(90 * units['d'])}}
 	},
 }
 
-var laterKinds = map[string]bool{"Task": true, "ToolServer": true, "SandboxProfile": true,
+var laterKinds = map[string]bool{"Task": true,
 	"Project": true, "Host": true, "User": true, "AccessGrant": true, "Token": true,
 	"PolicyHook": true, "EventSink": true, "Agent": true}
 
 // Kinds lists the kinds this version accepts.
 func Kinds() []string {
-	return []string{"ModelEndpoint", "Role", "RuleSet", "Secret", "Team", "TeamRun", "Workspace"}
+	return []string{"ModelEndpoint", "Role", "RuleSet", "SandboxProfile", "Secret", "Team", "TeamRun", "ToolServer", "Workspace"}
 }
 
 // UnmarshalJSON reads an object that was checked before it was stored.
