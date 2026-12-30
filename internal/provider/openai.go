@@ -129,6 +129,10 @@ func (o *openAIModel) Call(ctx context.Context, r model.Request) (model.Message,
 		}
 		var said openAIChunk
 		json.Unmarshal(b, &said) // it may be a page of HTML
+		if res.StatusCode == http.StatusOK && len(said.Error) == 0 {
+			// It has probably cost tokens, and so would each new try.
+			return none, nil, &model.Failure{Lost: true, Message: "the provider sent its reply in one piece, although a stream was asked for. Specter needs a provider that can stream"}
+		}
 		return none, nil, report(said.Error)
 	}
 

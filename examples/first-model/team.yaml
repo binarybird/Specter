@@ -30,4 +30,4 @@ spec:
   entrypoint: writer
   members:
     - {name: writer, roleRef: writer}
-  runBudget: {tokens: 20000} # a run pauses before it would use more
+  runBudget: {tokens: 20000} # a run pauses here; only a reply under way can go over

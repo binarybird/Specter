@@ -158,6 +158,9 @@ func change[T any](ctx context.Context, c *Control, by Caller, name string, requ
 	}
 	sum := sha256.Sum256(b)
 	hash := hex.EncodeToString(sum[:])
+	if c.master != nil {
+		hash = c.master.Tag(b) // a plain hash would let others guess what a request held
+	}
 	w := &write{actor: by.Actor, operation: uuid.NewString(), request: by.RequestID}
 	err = c.transact(ctx, w, func() error {
 		// A second request with this key waits here until the first ends.

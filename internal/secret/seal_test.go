@@ -2,6 +2,10 @@ package secret
 
 import (
 	"bytes"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -79,5 +83,28 @@ func TestMasterFile(t *testing.T) {
 		if _, err := OpenMaster(path, true); err == nil {
 			t.Errorf("accepted %q", text)
 		}
+	}
+}
+
+// The master key itself is used for nothing but making other keys, so that
+// each of them has one purpose.
+func TestDerivedKeys(t *testing.T) {
+	m := &Master{key: [32]byte{1, 2, 3}}
+	mac := func(purpose, text string) string {
+		k, err := hkdf.Key(sha256.New, m.key[:], nil, "specter "+purpose, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := hmac.New(sha256.New, k)
+		h.Write([]byte(text))
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	if m.Tag([]byte("x")) != mac("tag", "x") || m.ID() != mac("id", "")[:16] {
+		t.Error("a tag or ID is made with another key")
+	}
+	if s := m.Seal([]byte("value"), "b"); len(s.Key) == 0 {
+		t.Error(s)
+	} else if _, err := decrypt(m.key[:], s.Key, "b"); err == nil {
+		t.Error("the master key itself encrypts")
 	}
 }

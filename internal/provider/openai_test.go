@@ -207,6 +207,7 @@ func TestOpenAIErrors(t *testing.T) {
 		"too long by size":     {status(400, say("invalid_request_error", "null", "Too long")), long, model.TooLong, false, 0, "Too long"},
 		"filtered":             {status(400, say("content_filter", "null", "Risky")), first(), model.Refused, false, 0, "Risky"},
 		"error in the stream":  {stream(data(delta(`{"content":"I"}`, "null"), say("server_error", "null", "Oops"))), first(), model.Temporary, true, 0, "Oops"},
+		"no stream":            {status(200, `{"choices":[{"message":{"content":"Hi, my friend"},"finish_reason":"stop"}]}`, "Content-Type", "application/json"), first(), model.Permanent, true, 0, "stream"},
 		"200 with an error":    {status(200, say("invalid_request_error", "null", "Bad"), "Content-Type", "application/json"), first(), model.Permanent, true, 0, "Bad"},
 		"closed halfway":       {stream(data(delta(`{"content":"I"}`, "null")), hangUp), first(), model.Temporary, true, 0, "connection"},
 		"not JSON in a stream": {stream(data("oops, my friend")), first(), model.Temporary, true, 0, "no sense"},

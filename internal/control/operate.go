@@ -130,6 +130,9 @@ func (c *Control) ResumeTask(ctx context.Context, by Caller, k spec.Key, task, t
 		if err := w.QueryRow(ctx, `SELECT uid FROM conversations WHERE task_uid = $1 AND kind = 'task' AND open`, t.UID).Scan(&conversation); err != nil {
 			return err
 		}
+		if err := w.clean(ctx, run.Project, &text); err != nil {
+			return err
+		}
 		if err := w.notify(ctx, run, conversation, "The operator says:\n"+text); err != nil { // which resumes it
 			return err
 		}

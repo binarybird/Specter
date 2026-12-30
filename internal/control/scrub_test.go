@@ -3,6 +3,7 @@ package control
 import (
 	"archive/tar"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -315,5 +316,28 @@ func TestLogIsScrubbed(t *testing.T) {
 	slog.New(again.LogHandler(slog.NewTextHandler(&out, nil))).Info(hard)
 	if !strings.Contains(out.String(), hidden) {
 		t.Error(out.String())
+	}
+}
+
+// What an operator tells a task is a message too.
+func TestResumeIsScrubbed(t *testing.T) {
+	c, pool := planned(t, reviewed, "")
+	withSecret(t, c)
+	ref, v := at(t, c, "a")
+	if err := c.BlockTask(ctx, ref, v.UID, "No password", nil); err != nil {
+		t.Fatal(err)
+	}
+	text := "Use " + hard
+	if err := c.ResumeTask(ctx, by("r"), runKey("r1"), "a", text); err != nil {
+		t.Fatal(err)
+	}
+	if got := notices(t, c, "a"); !strings.Contains(got, "The operator says:\nUse "+hidden) {
+		t.Error(got)
+	}
+	nowhere(t, c, pool, hard)
+	// Nor a plain hash, from which a value could be guessed.
+	b, _ := json.Marshal([]any{"resumeTask", []any{runKey("r1"), []string{"a", text}}})
+	if n := number(t, pool, `SELECT count(*) FROM operations WHERE request_hash = $1`, fmt.Sprintf("%x", sha256.Sum256(b))); n != 0 {
+		t.Error("the request's plain hash is stored")
 	}
 }

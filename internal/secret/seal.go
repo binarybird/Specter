@@ -3,6 +3,7 @@ package secret
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -74,9 +75,17 @@ func newMaster(path string) (*Master, error) {
 	return m, errors.Join(dir.Sync(), dir.Close())
 }
 
+// derive makes a key for one purpose, so that the master key does nothing else.
+func (m *Master) derive(purpose string) []byte {
+	k, err := hkdf.Key(sha256.New, m.key[:], nil, "specter "+purpose, 32)
+	if err != nil {
+		panic(err) // the length is fixed
+	}
+	return k
+}
+
 func (m *Master) mac(purpose string, b []byte) []byte {
-	h := hmac.New(sha256.New, m.key[:])
-	h.Write([]byte(purpose + "\x00"))
+	h := hmac.New(sha256.New, m.derive(purpose))
 	h.Write(b)
 	return h.Sum(nil)
 }
@@ -124,14 +133,14 @@ func decrypt(key, b []byte, bound string) ([]byte, error) {
 func (m *Master) Seal(value []byte, bound string) Sealed {
 	key := make([]byte, 32)
 	rand.Read(key)
-	return Sealed{m.ID(), encrypt(m.key[:], key, bound), encrypt(key, value, bound)}
+	return Sealed{m.ID(), encrypt(m.derive("seal"), key, bound), encrypt(key, value, bound)}
 }
 
 func (m *Master) Open(s Sealed, bound string) ([]byte, error) {
 	if s.Master != m.ID() {
 		return nil, fmt.Errorf("a secret was encrypted with master key %s, and this is %s", s.Master, m.ID())
 	}
-	key, err := decrypt(m.key[:], s.Key, bound)
+	key, err := decrypt(m.derive("seal"), s.Key, bound)
 	if err == nil && len(key) == 32 {
 		var value []byte
 		if value, err = decrypt(key, s.Value, bound); err == nil {
