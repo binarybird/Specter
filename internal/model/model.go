@@ -69,7 +69,7 @@ type Failure struct {
 	Kind    FailureKind
 	After   time.Duration // to wait before another try; zero if the provider did not say
 	Lost    bool          // tokens were probably used all the same
-	Message string        // for people: at most 500 characters, and nothing from the request
+	Message string        // for people, so it holds nothing from the request; the host shortens it
 	Err     error
 }
 

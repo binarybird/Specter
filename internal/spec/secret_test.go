@@ -89,6 +89,7 @@ func TestSecretProblems(t *testing.T) {
 		{"no url", "provider: anthropic", "provider: openai-compatible", "Required", "spec.url"},
 		{"unknown window", "- {name: claude-opus-5-6}", "- {name: claude-opus-5-6}\n    - {name: other}", "Required", "spec.models[1].contextWindow"},
 		{"negative window", "- {name: claude-opus-5-6}", "- {name: claude-opus-5-6, contextWindow: -1}", "InvalidValue", "spec.models[0].contextWindow"},
+		{"parameters", "effort: high", "parameters: {temperature: 1}", "InvalidValue", "spec.model.parameters"},
 		{"effort", "effort: high", "effort: extreme", "InvalidValue", "spec.model.effort"},
 		{"limits", auth, auth + "\n  limits: {requestsPerMinute: 5}", "NotYetSupported", "spec.limits"},
 		{"role secrets", "prompt: {text: Write.}", "prompt: {text: Write.}\n  secrets: []", "NotYetSupported", "spec.secrets"},

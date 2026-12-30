@@ -47,6 +47,19 @@ func (r *rig) keys() (all []string) {
 	return all
 }
 
+func TestReplyLimit(t *testing.T) {
+	a := control.Assignment{Endpoint: spec.ModelEndpoint{Provider: "anthropic"}}
+	for _, tt := range []struct {
+		model, parameters string
+		want              int64
+	}{{"test-model", "", 32000}, {"claude-haiku-5-5", `{"max_tokens": 64000}`, 64000}, {"claude-haiku-5-5", `{"max_tokens": 900000}`, 128000}, {"test-model", `{"max_tokens": 5}`, 5}} {
+		a.Role.Model.Name, a.Role.Model.Parameters = tt.model, []byte(tt.parameters)
+		if got := replyLimit(a); got != tt.want {
+			t.Errorf("%s %s: %d", tt.model, tt.parameters, got)
+		}
+	}
+}
+
 func TestKeyReachesProvider(t *testing.T) {
 	for key, want := range map[string]string{"apiKey": "the first key", "long": "v1-the first key"} {
 		t.Run(key, func(t *testing.T) {

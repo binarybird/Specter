@@ -111,7 +111,8 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			}
 		}
 		req := model.Request{Model: a.Role.Model.Name, Effort: a.Role.Model.Effort, System: t.opening, Tools: tools,
-			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, history, add), Key: key}
+			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, history, add), Key: key,
+			MaxOutput: replyLimit(a.Assignment), Parameters: a.Role.Model.Parameters}
 		began := time.Now()
 		reply, usage, err := a.model.Call(t.ctx, req)
 		active := time.Since(began)
@@ -157,6 +158,20 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			return nil, t.ctx.Err()
 		}
 	}
+}
+
+const maxReply = 32_000 // tokens, unless the role says otherwise
+
+// replyLimit is how many tokens a reply may have.
+func replyLimit(a control.Assignment) int64 {
+	n := model.OutputLimit(a.Role.Model.Parameters)
+	if n == 0 {
+		n = maxReply
+	}
+	if known, ok := model.Lookup(a.Endpoint.Provider, a.Role.Model.Name); ok {
+		n = min(n, known.MaxOutput)
+	}
+	return n
 }
 
 // failure gives a call's error with a message that people may see.

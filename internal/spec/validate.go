@@ -143,6 +143,9 @@ func (v *validator) role(r *Role) {
 			if k, ok := model.Lookup(e.Provider, r.Model.Name); ok && r.Model.Effort != "" && !slices.Contains(k.Efforts, r.Model.Effort) {
 				v.add("spec.model.effort", "InvalidValue", "%s accepts %s", r.Model.Name, strings.Join(k.Efforts, ", "))
 			}
+			if err := model.CheckParameters(e.Provider, r.Model.Parameters); err != nil {
+				v.add("spec.model.parameters", "InvalidValue", "%v", err)
+			}
 		}
 	}
 	for i, name := range r.RuleSets {

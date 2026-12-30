@@ -9,6 +9,16 @@ import (
 )
 
 func TestOnlyActorImportsErgo(t *testing.T) {
+	onlyOne(t, "ergo.services/", "specter.dev/specter/internal/actor")
+}
+
+func TestOnlyProviderImportsSDK(t *testing.T) {
+	onlyOne(t, "github.com/anthropics/", "specter.dev/specter/internal/provider")
+}
+
+// onlyOne checks that one package of Specter imports a library, and no other.
+func onlyOne(t *testing.T, library, user string) {
+	t.Helper()
 	out, err := exec.Command("go", "list", "-f", `{{.ImportPath}} {{join .Imports " "}} {{join .TestImports " "}}`, "specter.dev/specter/...").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -16,17 +26,17 @@ func TestOnlyActorImportsErgo(t *testing.T) {
 	found := false
 	for line := range strings.Lines(string(out)) {
 		name, imports, _ := strings.Cut(line, " ")
-		if !strings.Contains(imports, "ergo.services/") {
+		if !strings.Contains(imports, library) {
 			continue
 		}
-		if name == "specter.dev/specter/internal/actor" {
+		if name == user {
 			found = true
 		} else {
-			t.Errorf("%s imports Ergo", name)
+			t.Errorf("%s imports %s", name, library)
 		}
 	}
 	if !found {
-		t.Error("the check no longer finds the package that uses Ergo")
+		t.Error("the check no longer finds the package that uses " + library)
 	}
 }
 
