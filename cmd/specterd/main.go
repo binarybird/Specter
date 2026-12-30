@@ -9,10 +9,14 @@ import (
 	"os/signal"
 	"syscall"
 
+	"specter.dev/specter/internal/sandbox"
 	"specter.dev/specter/internal/server"
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == sandbox.InitArg {
+		os.Exit(sandbox.Inside())
+	}
 	if len(os.Args) < 2 || os.Args[1] != "dev" {
 		fmt.Fprintln(os.Stderr, "usage: specterd dev [--data DIR] [--listen ADDRESS] [--database URL] [--script FILE]")
 		os.Exit(2)
