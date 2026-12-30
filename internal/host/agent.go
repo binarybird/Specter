@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"specter.dev/specter/internal/actor"
@@ -27,6 +28,8 @@ const (
 type agent struct {
 	control.Assignment
 	h      *Host
+	model  model.Provider
+	key    keyring
 	ref    control.AgentRef
 	self   actor.Ref
 	ctx    context.Context
@@ -71,7 +74,7 @@ type (
 		cached   bool
 		failed   bool   // there is no reply, and the conversation rests
 		pause    string // the reason to pause the agent, or empty
-		over     []control.Limit
+		why      control.Halt
 	}
 	acted struct { // a tool call ended
 		talk     *talk
@@ -88,9 +91,36 @@ type (
 	}
 )
 
-func newAgent(h *Host, a control.Assignment) *agent {
+// keyring keeps the key for an agent's model calls, in memory only.
+type keyring struct {
+	mu      sync.Mutex
+	key     model.Key
+	version int64
+	have    bool
+}
+
+// keyFor returns the key for a call, and fetches it if secrets have changed.
+func (a *agent) keyFor(ctx context.Context, version int64) (model.Key, error) {
+	if a.Endpoint.Auth == nil {
+		return model.Key{}, nil
+	}
+	k := &a.key
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.have && k.version >= version {
+		return k.key, nil
+	}
+	key, version, err := a.h.Control.FetchKey(ctx, a.ref)
+	if err != nil {
+		return key, err
+	}
+	k.key, k.version, k.have = key, version, true
+	return key, nil
+}
+
+func newAgent(h *Host, a control.Assignment, p model.Provider) *agent {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &agent{Assignment: a, h: h, ref: control.AgentRef{UID: a.AgentUID, Epoch: a.Epoch}, ctx: ctx, cancel: cancel,
+	return &agent{Assignment: a, h: h, model: p, ref: control.AgentRef{UID: a.AgentUID, Epoch: a.Epoch}, ctx: ctx, cancel: cancel,
 		engine: make(chan engine.ToEngine, 5000), halt: make(chan struct{}),
 		talks: map[string]*talk{}, over: map[string]bool{}, delivered: map[string]bool{}}
 }
@@ -298,7 +328,7 @@ func (a *agent) called(m called) error {
 	}
 	t.calling = false
 	if m.pause != "" {
-		a.pause(m.pause, m.over...)
+		a.pause(m.pause, m.why)
 		return nil
 	}
 	if m.failed {
@@ -351,13 +381,13 @@ func (a *agent) acted(m acted) error {
 
 // pause records why the agent stops, then lets its other conversations finish
 // their step.
-func (a *agent) pause(reason string, over ...control.Limit) {
+func (a *agent) pause(reason string, why ...control.Halt) {
 	if a.pausing || a.stopping {
 		return
 	}
 	a.pausing = true // nothing else may start
 	a.do(nil, func() (any, error) {
-		err := a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", reason, over...)
+		err := a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", reason, why...)
 		if p := pauseReason(err); p != "" {
 			err = a.h.Control.SetAgentState(a.ctx, a.ref, "Paused", p)
 		}

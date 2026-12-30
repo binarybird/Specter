@@ -80,10 +80,19 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 		if r.Over != nil {
 			a.h.Log.Warn("budget reached", "agent", a.Address, "limit", *r.Over)
 			if r.Over.Level == "run" {
-				return called{talk: t, pause: "BudgetExceeded", over: []control.Limit{*r.Over}}, nil
+				return called{talk: t, pause: "BudgetExceeded", why: control.Halt{Limit: r.Over}}, nil
 			}
 			err := c.BlockTask(t.ctx, a.ref, t.UID, "BudgetExceeded", r.Over)
 			return called{talk: t, failed: true, pause: pauseReason(err)}, unlessPaused(err)
+		}
+		key, err := a.keyFor(t.ctx, r.KeyVersion)
+		if code := control.Code(err); strings.HasPrefix(code, "Secret") || pauseReason(err) != "" {
+			var e *control.Error
+			errors.As(err, &e)
+			return called{talk: t, pause: code, why: control.Halt{Message: e.Message}}, c.CommitFailure(t.ctx, a.ref, r.ID, false, 0)
+		}
+		if err != nil {
+			return nil, err
 		}
 		if r.Edits != edits {
 			if history, err = c.Turns(t.ctx, t.UID); err != nil {
@@ -101,9 +110,9 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			}
 		}
 		req := model.Request{Model: a.Role.Model.Name, Effort: a.Role.Model.Effort, System: t.opening, Tools: tools,
-			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, history, add)}
+			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, history, add), Key: key}
 		began := time.Now()
-		reply, usage, err := a.h.Provider.Call(t.ctx, req)
+		reply, usage, err := a.model.Call(t.ctx, req)
 		active := time.Since(began)
 		if err == nil {
 			reply.Role = "assistant"

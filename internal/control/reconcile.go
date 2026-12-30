@@ -11,7 +11,7 @@ import (
 
 // ActiveRuns lists the runs that have not ended.
 func (c *Control) ActiveRuns(ctx context.Context) ([]string, error) {
-	rows, err := c.db.Query(ctx, `SELECT uid FROM runs WHERE phase = 'Running' ORDER BY created_at`)
+	rows, err := c.db.Query(ctx, `SELECT uid FROM runs WHERE phase IN ('Pending', 'Running') ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +42,7 @@ func (w *write) advance(ctx context.Context, runUID string, now time.Time) error
 	actor := w.actor
 	w.actor = systemActor
 	defer func() { w.actor = actor }()
-	for _, step := range []func(context.Context, Run, time.Time) error{w.expire, w.release, w.followAgents, w.settleMessages, w.placeReviews, w.placeTasks, w.wakeStuck, w.finishPlan} {
+	for _, step := range []func(context.Context, Run, time.Time) error{w.expire, w.start, w.release, w.followAgents, w.settleMessages, w.placeReviews, w.placeTasks, w.wakeStuck, w.finishPlan} {
 		run, err := w.lockRun(ctx, runUID)
 		if err != nil || ended(run.Phase) {
 			return err
@@ -66,6 +66,31 @@ func (w *write) expire(ctx context.Context, run Run, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// start lets a run begin once the keys for its models are set.
+func (w *write) start(ctx context.Context, run Run, _ time.Time) error {
+	if run.Phase != "Pending" {
+		return nil
+	}
+	p, err := loadSnapshot(ctx, w, run.Snapshot)
+	if err != nil {
+		return err
+	}
+	unset, err := w.unsetKeys(ctx, run.Project, p)
+	if err != nil {
+		return err
+	}
+	phase, reason := "Running", ""
+	if unset != "" {
+		phase, reason = "Pending", "SecretNotSet: "+unset
+	}
+	if phase == run.Phase && reason == run.Reason {
+		return nil
+	}
+	w.changed = true
+	_, err = w.Exec(ctx, `UPDATE runs SET phase = $2, reason = $3 WHERE uid = $1`, run.UID, phase, reason)
+	return err
 }
 
 // release decides about tasks whose dependencies have ended.
@@ -167,7 +192,7 @@ func (w *write) seats(ctx context.Context, run Run) ([]*seat, error) {
 
 // placeTasks gives queued tasks to agents with capacity, oldest first.
 func (w *write) placeTasks(ctx context.Context, run Run, _ time.Time) error {
-	if run.Paused {
+	if run.Paused || run.Phase == "Pending" {
 		return nil
 	}
 	queued, err := getTasks(ctx, w, `t.run_uid = $1 AND t.phase = 'Queued' ORDER BY t.position`, run.UID)

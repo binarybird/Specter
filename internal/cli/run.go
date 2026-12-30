@@ -178,6 +178,13 @@ func (c *cli) printResult(s *control.RunStatus) {
 	c.printData(r.Data)
 }
 
+func whyHalted(a control.AgentStatus) string {
+	if a.Message != "" {
+		return a.Reason + ": " + a.Message
+	}
+	return a.Reason
+}
+
 // stuckAgent says why an agent will not go on by itself, and what to do.
 func stuckAgent(run string, a control.AgentStatus) string {
 	switch {
@@ -187,7 +194,7 @@ func stuckAgent(run string, a control.AgentStatus) string {
 		return fmt.Sprintf("%s is paused. Continue it with `specter agent resume %s`", a.Address, a.Address)
 	}
 	return fmt.Sprintf("%s will not go on by itself (%s). After dealing with the cause, use `specter run resume %s`",
-		a.Address, withReason(a.State, a.Reason), run)
+		a.Address, withReason(a.State, whyHalted(a)), run)
 }
 
 func limitText(l control.Limit) string {
@@ -292,7 +299,7 @@ func (p progress) changes(s *control.RunStatus) (lines []string) {
 		key := "agent " + a.Address
 		switch {
 		case a.State == "Paused" || a.State == "Failed":
-			show(key, fmt.Sprintf("  %s  %s", a.Address, flat(withReason(a.State, a.Reason))))
+			show(key, fmt.Sprintf("  %s  %s", a.Address, flat(withReason(a.State, whyHalted(a)))))
 		case p[key] != "":
 			lines = append(lines, fmt.Sprintf("  %s  %s", a.Address, a.State))
 			delete(p, key)
@@ -333,7 +340,7 @@ func (c *cli) follow(run string) error {
 		case s.Phase == "Succeeded":
 			c.printResult(s)
 			return nil
-		case s.Phase != "Running":
+		case s.Phase != "Running" && s.Phase != "Pending":
 			return fmt.Errorf("%s did not succeed: %s", s.Name, withReason(s.Phase, s.Reason))
 		case s.Paused:
 			return fmt.Errorf("%s is paused. Continue it with `specter run resume %s`", s.Name, s.Name)

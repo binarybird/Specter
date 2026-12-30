@@ -43,7 +43,8 @@ type AgentStatus struct {
 	Address  string `json:"address"`
 	State    string `json:"state"` // Idle, Pending, Active, Paused, Stopped or Failed
 	Reason   string `json:"reason,omitempty"`
-	Limit    *Limit `json:"limit,omitempty"` // set when the reason is BudgetExceeded
+	Message  string `json:"message,omitempty"` // explains the reason
+	Limit    *Limit `json:"limit,omitempty"`   // set when the reason is BudgetExceeded
 	Epoch    int64  `json:"epoch"`
 	Restarts int    `json:"restarts"`
 	Waiting  bool   `json:"waiting,omitempty"` // it is active only because it waits for subtasks
@@ -120,7 +121,7 @@ func (w *write) createRun(ctx context.Context, k spec.Key, uid string, r *spec.T
 	if err != nil {
 		return err
 	}
-	if _, err := w.Exec(ctx, `INSERT INTO runs (uid, snapshot, phase, paused, budget, created_at) VALUES ($1, $2, 'Running', $3, $4, now())`,
+	if _, err := w.Exec(ctx, `INSERT INTO runs (uid, snapshot, phase, paused, budget, created_at) VALUES ($1, $2, 'Pending', $3, $4, now())`,
 		uid, snap.Hash, r.Paused, budget); err != nil {
 		return err
 	}

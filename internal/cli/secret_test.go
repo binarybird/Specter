@@ -72,3 +72,19 @@ Used by: nothing
 	os.WriteFile(path, []byte(r.out), 0o600)
 	want(t, specter("apply", "-f", path), 0, "1 object unchanged")
 }
+
+func TestShowWaitingRun(t *testing.T) {
+	startOpened(t)
+	b, err := os.ReadFile("../spec/testdata/one-agent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "team.yaml")
+	os.WriteFile(path, []byte("apiVersion: specter/v1alpha1\nkind: Secret\nmetadata: {name: anthropic-key}\nspec: {keys: [apiKey]}\n---\n"+
+		strings.Replace(string(b), "provider: anthropic\n", "provider: anthropic\n  auth: {secretRef: {name: anthropic-key, key: apiKey}}\n", 1)), 0o600)
+	want(t, specter("apply", "-f", path), 0)
+	r := specter("run", "solo", "Say hello")
+	want(t, r, 0)
+	want(t, specter("run", "show", strings.TrimSpace(r.out)), 0, "Pending: SecretNotSet: anthropic-key.apiKey")
+	want(t, specter("secret", "show", "anthropic-key"), 0, "Used by: ModelEndpoint scripted")
+}

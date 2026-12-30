@@ -39,6 +39,7 @@ var Actions = map[string]ActionSpec{
 	"auth.failed":          {},
 	"secret.set":           {[]string{"key", "change"}},
 	"secret.deleted":       {[]string{"key"}},
+	"secret.fetched":       {[]string{"key", "purpose"}},
 }
 
 var outcomes = map[string]bool{"allowed": true, "denied": true, "succeeded": true, "failed": true, "unknown": true}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/gowebpki/jcs"
@@ -96,6 +97,15 @@ func pin[T any](p pinned, kind, name string) (T, error) {
 		return none, fmt.Errorf("the snapshot has no %s %s", kind, name)
 	}
 	return *v, nil
+}
+
+func (p pinned) endpoints() (all []*spec.ModelEndpoint) {
+	for _, name := range slices.Sorted(maps.Keys(p)) {
+		if e, ok := p[name].(*spec.ModelEndpoint); ok {
+			all = append(all, e)
+		}
+	}
+	return all
 }
 
 // team is the one team that a run is pinned to.

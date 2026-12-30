@@ -58,7 +58,8 @@ type Reservation struct {
 	Over *Limit
 	Near []Limit
 
-	Edits int64 // of the conversation; if the host counts fewer, it reads the turns again
+	KeyVersion int64 // of the project's secrets; a key from an earlier one is out of date
+	Edits      int64 // of the conversation; if the host counts fewer, it reads the turns again
 }
 
 // Committed is what became of a reply. The turns are as they are stored.
@@ -198,6 +199,9 @@ func (c *Control) Reserve(ctx context.Context, ref AgentRef, conversation string
 			return err
 		}
 		if err := w.QueryRow(ctx, `SELECT edits FROM conversations WHERE uid = $1`, conversation).Scan(&r.Edits); err != nil {
+			return err
+		}
+		if r.KeyVersion, err = secretVersion(ctx, w, run.Project); err != nil {
 			return err
 		}
 		r.ID = uuid.NewString()

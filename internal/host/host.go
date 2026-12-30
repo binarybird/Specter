@@ -26,10 +26,11 @@ type Control interface {
 	Wanted(ctx context.Context) ([]control.Wanted, error)
 	Agent(ctx context.Context, agentUID string) (control.AgentStatus, error)
 	StartAgent(ctx context.Context, agentUID string) (control.Assignment, error)
-	SetAgentState(ctx context.Context, ref control.AgentRef, state, reason string, over ...control.Limit) error
+	SetAgentState(ctx context.Context, ref control.AgentRef, state, reason string, why ...control.Halt) error
 	RecoverReservations(ctx context.Context, agentUID string) error
 
 	Work(ctx context.Context, ref control.AgentRef) (control.Work, error)
+	FetchKey(ctx context.Context, ref control.AgentRef) (model.Key, int64, error)
 	Turns(ctx context.Context, conversation string) ([]model.Message, error)
 	Reserve(ctx context.Context, ref control.AgentRef, conversation string, estimate spec.Budget) (control.Reservation, error)
 	CommitReply(ctx context.Context, ref control.AgentRef, reservation string, appended []model.Message, read []string, reply model.Message, u *model.Usage, active time.Duration) (control.Committed, error)
@@ -69,7 +70,7 @@ type Control interface {
 
 type Options struct {
 	Control   Control
-	Provider  model.Provider
+	Providers func(spec.ModelEndpoint) (model.Provider, error) // for one start of an agent
 	System    actor.System
 	NewEngine func() engine.Engine      // default: the built-in engine
 	Backoff   func(n int) time.Duration // wait before the nth retry in a row; default 1s doubling to 1m
@@ -229,7 +230,11 @@ func (h *Host) start(ctx context.Context, w control.Wanted, e *entry) error {
 	if err := h.Control.RecoverReservations(ctx, w.AgentUID); err != nil {
 		return err
 	}
-	ag := newAgent(h, a)
+	provider, err := h.Providers(a.Endpoint)
+	if err != nil {
+		return err
+	}
+	ag := newAgent(h, a, provider)
 	ag.mark = w.Mark // it looks for work once it is running, which is later than this
 	ref, err := h.System.Start(a.Address, ag, func(reason error) { h.exited(ag, e, reason) })
 	if err != nil {

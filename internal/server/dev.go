@@ -19,6 +19,7 @@ import (
 	"specter.dev/specter/internal/gitrepo"
 	"specter.dev/specter/internal/host"
 	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/spec"
 )
 
 const mailbox = 1000
@@ -99,7 +100,8 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	agents := host.New(host.Options{Control: c, Provider: provider, System: system, Log: log})
+	providers := func(spec.ModelEndpoint) (model.Provider, error) { return provider, nil }
+	agents := host.New(host.Options{Control: c, Providers: providers, System: system, Log: log})
 	api := &http.Server{Handler: New(c, token, agents.Wake, log), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, cancel := context.WithCancel(ctx)

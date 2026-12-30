@@ -186,7 +186,7 @@ func (c *cli) agent(args []string) error {
 
 func agentRows(agents []control.AgentStatus) (rows [][]string) {
 	for _, a := range agents {
-		rows = append(rows, []string{a.Address, withReason(a.State, a.Reason)})
+		rows = append(rows, []string{a.Address, withReason(a.State, whyHalted(a))})
 	}
 	return rows
 }

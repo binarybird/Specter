@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/secret"
 	"specter.dev/specter/internal/spec"
 )
@@ -89,13 +91,11 @@ func (c *Control) values(ctx context.Context, q queryer, uid string) (map[string
 	return all, rows.Err()
 }
 
-func notSet(name string, keys []string) string {
-	for i := range keys {
-		if name != "" {
-			keys[i] = name + "." + keys[i]
-		}
-	}
-	return "SecretNotSet: " + strings.Join(keys, ", ")
+func notSet(keys []string) string { return "SecretNotSet: " + strings.Join(keys, ", ") }
+
+// keyList names keys of a secret, such as orders-db.user, orders-db.password.
+func keyList(secret string, keys []string) string {
+	return secret + "." + strings.Join(keys, ", "+secret+".")
 }
 
 // missing lists the stored keys behind a key that have no value.
@@ -121,32 +121,152 @@ func buildKey(s *spec.Secret, key string, values map[string]string) (string, err
 	})
 }
 
-// keyValue is a key ready for use.
-type keyValue struct{ value string }
-
-func (keyValue) String() string { return "[secret]" }
-
-// openKey gives a key's value as it is now.
-func (c *Control) openKey(ctx context.Context, q queryer, k spec.Key, key string) (v keyValue, err error) {
+// openKey gives a key's value as it is now, to an object that refers to it.
+func (c *Control) openKey(ctx context.Context, q queryer, k spec.Key, key string, user spec.Key) (none model.Key, err error) {
+	full := k.Name + "." + key
 	o, err := get(ctx, q, k)
+	if Code(err) == "NotFound" {
+		return none, refuse("SecretNotSet", "%s: there is no such secret", full)
+	}
 	if err != nil {
-		return v, err
+		return none, err
 	}
 	s := o.Object.Spec.(*spec.Secret)
+	if !s.AllowsUser(user) {
+		return none, refuse("SecretNotAllowed", "%s: the secret's usableBy does not list %s", full, user)
+	}
 	if !s.Has(key) {
-		return v, refuse("NotFound", "%s has no key named %s", k, key)
+		return none, refuse("SecretNotSet", "%s: the secret has no such key any more", full)
 	}
 	values, err := c.values(ctx, q, o.UID)
 	if err != nil {
-		return v, err
+		return none, err
 	}
 	if m := missing(s, key, values); len(m) > 0 {
-		return v, refuse("SecretNotSet", "%s", strings.TrimPrefix(notSet(k.Name, m), "SecretNotSet: "))
+		return none, refuse("SecretNotSet", "%s", keyList(k.Name, m))
 	}
-	if v.value, err = buildKey(s, key, values); err != nil {
-		return keyValue{}, refuse("SecretInvalid", "the key %s of %s cannot be built: %v", key, k, err)
+	v, err := buildKey(s, key, values)
+	if err != nil {
+		return none, refuse("SecretInvalid", "%s cannot be built: %v", full, err)
 	}
-	return v, nil
+	return model.NewKey(v), nil
+}
+
+// FetchKey gives a host the key for an agent's model calls, and the version of
+// the project's secrets that it comes from. Without auth there is no key.
+func (c *Control) FetchKey(ctx context.Context, ref AgentRef) (key model.Key, version int64, err error) {
+	var refused *Error
+	err = c.asAgent(ctx, ref, func(w *write, run Run) error {
+		p, err := loadSnapshot(ctx, w, run.Snapshot)
+		if err != nil {
+			return err
+		}
+		var member string
+		if err := w.QueryRow(ctx, `SELECT member FROM agents WHERE uid = $1`, ref.UID).Scan(&member); err != nil {
+			return err
+		}
+		role, err := p.role(member)
+		if err != nil {
+			return err
+		}
+		endpoint, err := pin[spec.ModelEndpoint](p, "ModelEndpoint", role.Model.EndpointRef)
+		if err != nil || endpoint.Auth == nil {
+			return err
+		}
+		// The version is read first. If the value is newer, it is fetched again.
+		if version, err = secretVersion(ctx, w, run.Project); err != nil {
+			return err
+		}
+		from := endpoint.Auth.SecretRef
+		k := spec.Key{Project: run.Project, Kind: "Secret", Name: from.Name}
+		key, err = c.openKey(ctx, w, k, from.Key, spec.Key{Project: run.Project, Kind: "ModelEndpoint", Name: role.Model.EndpointRef})
+		if err == nil && strings.ContainsFunc(key.Value(), unicode.IsControl) {
+			err = refuse("SecretInvalid", "%s.%s has a line break or another control character inside, so it cannot be sent as a key", from.Name, from.Key)
+		}
+		e := run.entry("secret.fetched", "succeeded")
+		if errors.As(err, &refused) {
+			key = model.Key{}
+			e.Outcome, e.Reason = "denied", &audit.Reason{Code: refused.Code}
+		} else if err != nil {
+			return err
+		}
+		w.actor.Kind = "host"
+		e.Target = audit.Target{Kind: "Secret", ID: from.Name + "/" + from.Key, Name: from.Name}
+		e.Details = map[string]any{"key": from.Key, "purpose": "model"}
+		return w.audit(ctx, e)
+	})
+	if err == nil && refused != nil {
+		err = refused
+	}
+	if err != nil {
+		return model.Key{}, 0, err
+	}
+	return key, version, nil
+}
+
+func secretVersion(ctx context.Context, q queryer, project string) (version int64, err error) {
+	err = q.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM secret_versions WHERE project = $1`, project).Scan(&version)
+	return version, err
+}
+
+// unsetKeys lists the stored keys without a value that a run's model calls
+// need, such as anthropic-key.apiKey. Other problems show when a key is fetched.
+func (w *write) unsetKeys(ctx context.Context, project string, p pinned) (string, error) {
+	var all []string
+	for _, e := range p.endpoints() {
+		if e.Auth == nil {
+			continue
+		}
+		o, err := get(ctx, w, spec.Key{Project: project, Kind: "Secret", Name: e.Auth.SecretRef.Name})
+		if Code(err) == "NotFound" {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		rows, err := w.Query(ctx, `SELECT key FROM secret_values WHERE uid = $1`, o.UID)
+		if err != nil {
+			return "", err
+		}
+		set, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return "", err
+		}
+		s := o.Object.Spec.(*spec.Secret)
+		if !s.Has(e.Auth.SecretRef.Key) {
+			continue
+		}
+		for _, key := range s.Needs(e.Auth.SecretRef.Key) {
+			if !slices.Contains(set, key) {
+				all = append(all, o.Object.Metadata.Name+"."+key)
+			}
+		}
+	}
+	slices.Sort(all)
+	return strings.Join(slices.Compact(all), ", "), nil
+}
+
+// runsUsing names the unfinished runs that are pinned to an endpoint with this secret.
+func (w *write) runsUsing(ctx context.Context, secret spec.Key) ([]string, error) {
+	rows, err := w.Query(ctx, selectRun+`WHERE o.project = $1 AND r.phase NOT IN ('Succeeded', 'Failed', 'Cancelled') ORDER BY o.name`, secret.Project)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := pgx.CollectRows(rows, scanRun)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, r := range runs {
+		p, err := loadSnapshot(ctx, w, r.Snapshot)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(p.endpoints(), func(e *spec.ModelEndpoint) bool { return e.Auth != nil && e.Auth.SecretRef.Name == secret.Name }) {
+			names = append(names, "TeamRun/"+r.Name)
+		}
+	}
+	return names, nil
 }
 
 // secretsChanged tells everything that remembers a project's secrets to read them again.
@@ -280,7 +400,7 @@ func (c *Control) secretStatus(ctx context.Context, o Stored) (*SecretStatus, er
 	}
 	condition := Condition{Type: "ValuesSet", Status: unset == nil}
 	if unset != nil {
-		condition.Reason = notSet("", unset)
+		condition.Reason = notSet(unset)
 	}
 	out.Conditions = []Condition{condition}
 	users, err := c.List(ctx, o.Object.Metadata.Project, "ModelEndpoint")
@@ -310,7 +430,7 @@ func (c *Control) CheckSecret(ctx context.Context, k spec.Key) ([]KeyCheck, erro
 	for _, d := range slices.Sorted(maps.Keys(s.Derived)) {
 		check := KeyCheck{Key: d}
 		if m := missing(s, d, values); len(m) > 0 {
-			check.Problem = notSet("", m)
+			check.Problem = notSet(m)
 		} else if _, err := buildKey(s, d, values); err != nil {
 			check.Problem = "SecretTooLarge"
 		}

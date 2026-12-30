@@ -204,6 +204,7 @@ const waiting = busy + ` AND NOT EXISTS (SELECT FROM conversations v LEFT JOIN t
 
 func getAgents(ctx context.Context, q queryer, where, uid string) ([]AgentStatus, error) {
 	rows, err := q.Query(ctx, `SELECT a.uid, o.name, a.member, a.idx, CASE WHEN a.state = 'Active' AND NOT `+busy+` THEN 'Idle' ELSE a.state END, a.reason, a.epoch, a.restarts,
+			CASE WHEN a.state IN ('Paused', 'Failed') AND a.reason NOT IN ('RunPaused', 'PausedByOperator') THEN a.message ELSE '' END,
 			CASE WHEN a.reason = 'BudgetExceeded' THEN a.limit_reached END, a.state = 'Active' AND `+waiting+`
 		FROM agents a JOIN objects o ON o.uid = a.run_uid WHERE `+where, uid)
 	if err != nil {
@@ -213,7 +214,7 @@ func getAgents(ctx context.Context, q queryer, where, uid string) ([]AgentStatus
 		var a AgentStatus
 		var run, member string
 		var idx int
-		err := row.Scan(&a.UID, &run, &member, &idx, &a.State, &a.Reason, &a.Epoch, &a.Restarts, &a.Limit, &a.Waiting)
+		err := row.Scan(&a.UID, &run, &member, &idx, &a.State, &a.Reason, &a.Epoch, &a.Restarts, &a.Message, &a.Limit, &a.Waiting)
 		a.Address = address(run, member, idx)
 		return a, err
 	})
@@ -307,7 +308,7 @@ func (c *Control) StartAgent(ctx context.Context, agent string) (Assignment, err
 		if err != nil {
 			return err
 		}
-		tag, err := w.Exec(ctx, `UPDATE agents a SET epoch = epoch + 1, state = 'Active', reason = '',
+		tag, err := w.Exec(ctx, `UPDATE agents a SET epoch = epoch + 1, state = 'Active', reason = '', message = '',
 			restarts = restarts + CASE WHEN a.state = 'Active' THEN 1 ELSE 0 END
 			FROM runs r WHERE a.uid = $1 AND r.uid = a.run_uid AND`+runnable, agent)
 		if err != nil {
@@ -325,6 +326,12 @@ func (c *Control) StartAgent(ctx context.Context, agent string) (Assignment, err
 		return w.audit(ctx, e)
 	})
 	return a, wrap(err)
+}
+
+// Halt explains why an agent paused or failed.
+type Halt struct {
+	Message string // for people; it holds no secrets
+	Limit   *Limit // that it reached
 }
 
 // asAgent makes a change on behalf of one start of an agent.
@@ -365,16 +372,20 @@ func (c *Control) asAgent(ctx context.Context, ref AgentRef, fn func(*write, Run
 }
 
 // SetAgentState records that an agent paused or failed, and the limit it reached if that is why.
-func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason string, over ...Limit) error {
+func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason string, why ...Halt) error {
 	return c.asAgent(ctx, ref, func(w *write, run Run) error {
 		w.changed = true
-		var limit *Limit
-		if len(over) > 0 {
-			limit = &over[0]
+		var h Halt
+		if len(why) > 0 {
+			h = why[0]
+		}
+		limit := h.Limit
+		if err := w.clean(ctx, run.Project, &h.Message); err != nil {
+			return err
 		}
 		var restarts int
-		err := w.QueryRow(ctx, `UPDATE agents SET state = $2, reason = $3, limit_reached = $4 WHERE uid = $1 AND state NOT IN ('Stopped', 'Failed')
-			AND NOT (state = 'Paused' AND $2 = 'Paused') RETURNING restarts`, ref.UID, state, reason, limit).Scan(&restarts)
+		err := w.QueryRow(ctx, `UPDATE agents SET state = $2, reason = $3, limit_reached = $4, message = $5 WHERE uid = $1 AND state NOT IN ('Stopped', 'Failed')
+			AND NOT (state = 'Paused' AND $2 = 'Paused') RETURNING restarts`, ref.UID, state, reason, limit, h.Message).Scan(&restarts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // it stopped for another reason first
 		}

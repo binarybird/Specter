@@ -44,6 +44,10 @@ type Request struct {
 	System   string    `json:"system"`
 	Messages []Message `json:"messages"`
 	Tools    []Tool    `json:"tools,omitempty"`
+
+	MaxOutput  int64           `json:"maxOutput,omitempty"`  // tokens in the reply, or 0 for the provider's default
+	Parameters json.RawMessage `json:"parameters,omitempty"` // of the provider, from the role
+	Key        Key             `json:"-"`
 }
 
 // Usage counts one call. Tokens is uncached input, cache writes and output.

@@ -335,6 +335,13 @@ func (c *Control) Delete(ctx context.Context, by Caller, k spec.Key, data bool) 
 				users = append(users, o.Object.Key().String())
 			}
 		}
+		if k.Kind == "Secret" {
+			runs, err := w.runsUsing(ctx, k)
+			if err != nil {
+				return none, err
+			}
+			users = append(users, runs...)
+		}
 		if len(users) != 0 {
 			return none, refuse("StillReferenced", "%s is still used by %s", k, strings.Join(users, ", "))
 		}

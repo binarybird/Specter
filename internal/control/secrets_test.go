@@ -131,8 +131,8 @@ func TestSetSecret(t *testing.T) {
 		t.Error(err)
 	}
 	repair()
-	if v, err := c.openKey(ctx, pool, orders, "user"); err != nil || v.value != "somebody" {
-		t.Errorf("%v %v", v, err)
+	if v, err := c.openKey(ctx, pool, orders, "user", spec.Key{}); err != nil || v.Value() != "somebody" {
+		t.Errorf("%v %v", v.Value(), err)
 	}
 }
 
