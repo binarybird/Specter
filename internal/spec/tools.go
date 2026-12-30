@@ -416,7 +416,7 @@ func (v *validator) artifactAccess(t *Team) {
 			continue
 		}
 		role, _ := o.Spec.(*Role)
-		if role == nil || t.writesArtifacts(m.Name) {
+		if role == nil || t.ArtifactWorkspace(m.Name) != "" {
 			continue
 		}
 		for _, u := range role.Tools {
@@ -432,13 +432,15 @@ func (v *validator) artifactAccess(t *Team) {
 	}
 }
 
-func (t *Team) writesArtifacts(member string) bool {
+// ArtifactWorkspace is the first workspace where a member may add artifacts, or
+// "". What tool servers save goes there.
+func (t *Team) ArtifactWorkspace(member string) string {
 	for _, u := range t.Workspaces {
 		for _, a := range u.Access {
 			if a.Artifacts == "write" && slices.ContainsFunc(a.Members, func(n string) bool { return slices.Contains(t.Expand(n), member) }) {
-				return true
+				return u.WorkspaceRef
 			}
 		}
 	}
-	return false
+	return ""
 }

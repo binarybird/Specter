@@ -16,6 +16,7 @@ import (
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/engine"
 	"specter.dev/specter/internal/gitrepo"
+	"specter.dev/specter/internal/mcp"
 	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/spec"
 )
@@ -40,7 +41,8 @@ type Control interface {
 	CommitResult(ctx context.Context, ref control.AgentRef, conversation string, m model.Message) error
 	FinishTask(ctx context.Context, ref control.AgentRef, conversation string, r control.Result, record ...model.Message) error
 	DropRaw(ctx context.Context, ref control.AgentRef, conversation string) error
-	StopTask(ctx context.Context, ref control.AgentRef, conversation, reason string) error
+	StopTask(ctx context.Context, ref control.AgentRef, conversation, reason string, note ...string) error
+	SetAgentMessage(ctx context.Context, ref control.AgentRef, message string) error
 	BlockTask(ctx context.Context, ref control.AgentRef, conversation, reason string, over *control.Limit, record ...model.Message) error
 	CreateTask(ctx context.Context, ref control.AgentRef, conversation string, n control.NewTask, record ...model.Message) error
 	DecideReview(ctx context.Context, ref control.AgentRef, conversation string, approve bool, reasons string, record ...model.Message) error
@@ -69,6 +71,16 @@ type Control interface {
 	ReleaseWork(ctx context.Context, ref control.AgentRef, conversation, workspace string, names []string, record ...model.Message) error
 	ListWork(ctx context.Context, ref control.AgentRef, conversation, workspace, prefix, state string) ([]control.WorkItem, bool, error)
 
+	StoreArtifact(ctx context.Context, ref control.AgentRef, conversation, workspace, name, typ string, content io.Reader) (control.Artifact, error)
+
+	ToolDefinitions(ctx context.Context, ref control.AgentRef, conversation string) (map[string][]control.Definition, error)
+	SawTools(ctx context.Context, ref control.AgentRef, server string, all []mcp.Definition) (changed []string, err error)
+	PinImage(ctx context.Context, ref control.AgentRef, server, digest string) (string, error)
+	FetchServerSecrets(ctx context.Context, ref control.AgentRef, server string) (map[spec.SecretRef]model.Key, int64, error)
+	PendingTool(ctx context.Context, ref control.AgentRef, conversation, callID string) (bool, error)
+	StartTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, server, tool string) (control.Started, error)
+	FinishTool(ctx context.Context, ref control.AgentRef, conversation, callID string, f control.Finish, record model.Message) error
+	Clean(ctx context.Context, ref control.AgentRef, text string) (string, error)
 	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error
 }
 
@@ -76,6 +88,7 @@ type Options struct {
 	Control   Control
 	Providers func(spec.ModelEndpoint) (model.Provider, error) // for one start of an agent
 	System    actor.System
+	Servers   Starter                   // nil: tool servers cannot be used
 	NewEngine func() engine.Engine      // default: the built-in engine
 	Backoff   func(n int) time.Duration // wait before the nth retry in a row; default 1s doubling to 1m
 	Interval  time.Duration             // between checks for work; default 500ms

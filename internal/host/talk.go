@@ -23,7 +23,9 @@ type talk struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	opening string
-	allowed []builtinTool // what it may call; fixed, like the opening
+	allowed []builtinTool // what it may call; fixed once it is ready, like the opening
+	ready   bool          // allowed has the tools of servers
+	servers *servers
 
 	history  []model.Message // as it is stored
 	edits    int64           // stored turns that differed from what was sent, as far as history has them
@@ -46,8 +48,10 @@ type talk struct {
 func newTalk(a *agent, c control.Conversation, history []model.Message) *talk {
 	ctx, cancel := context.WithCancel(a.ctx)
 	tools := toolsFor(a.Assignment, c.Kind)
-	return &talk{inReview: c.Kind == "task" && c.Task.Phase == "InReview", round: roundOf(c), Conversation: c, a: a, ctx: ctx, cancel: cancel, history: history, edits: c.Edits, taken: map[string]bool{},
+	t := &talk{inReview: c.Kind == "task" && c.Task.Phase == "InReview", round: roundOf(c), Conversation: c, a: a, ctx: ctx, cancel: cancel, history: history, edits: c.Edits, taken: map[string]bool{},
 		allowed: tools, opening: opening(a.Assignment, c.Kind, tools)}
+	t.servers = newServers(t)
+	return t
 }
 
 func roundOf(c control.Conversation) int {
@@ -70,6 +74,9 @@ func (t *talk) busy() bool { return t.calling || t.acting || t.next != nil || le
 // general conversation is told which tasks the agent has.
 func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 	a, c := t.a, t.a.h.Control
+	if out, err := t.prepare(); out != nil || err != nil {
+		return out, err
+	}
 	tools := toolList(t.allowed)
 	history, edits, caching := t.history, t.edits, t.caching
 	dropped := false // Raw parts, once
@@ -88,6 +95,7 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			err := c.BlockTask(t.ctx, a.ref, t.UID, "BudgetExceeded", r.Over)
 			return called{talk: t, failed: true, pause: pauseReason(err)}, unlessPaused(err)
 		}
+		t.servers.secrets = r.KeyVersion
 		key, err := a.keyFor(t.ctx, r.KeyVersion)
 		if code := control.Code(err); strings.HasPrefix(code, "Secret") || pauseReason(err) != "" {
 			var e *control.Error
@@ -248,7 +256,11 @@ func (t *talk) stop(reason string, f model.Failure) (any, error) {
 	if t.Kind == "general" {
 		return called{talk: t, pause: reason, why: control.Halt{Message: f.Message}}, nil
 	}
-	err := t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason)
+	var note []string
+	if reason == control.ToolUnavailable {
+		note = append(note, f.Message)
+	}
+	err := t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason, note...)
 	return called{talk: t, failed: true, pause: pauseReason(err)}, unlessPaused(err)
 }
 
@@ -340,6 +352,12 @@ func (t *talk) estimate(history, add []model.Message, caching bool) spec.Budget 
 // callTool checks and runs one tool call, and stores its result.
 func (t *talk) callTool(call model.ToolCall) (any, error) {
 	c, ref := t.a.h.Control, t.a.ref
+	if out, err := t.prepare(); out != nil || err != nil { // the call was made before a restart
+		if out, stopped := out.(called); stopped {
+			return acted{talk: t, call: call, silent: true, pause: out.pause, why: out.why}, err
+		}
+		return out, err
+	}
 	r := acted{talk: t, call: call, result: model.ToolResult{CallID: call.ID}}
 	i := slices.IndexFunc(t.allowed, func(b builtinTool) bool { return b.Name == call.Name })
 	if i < 0 {
@@ -354,7 +372,11 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 		return r, c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
 	}
 	u := &use{c: c, ref: ref, conv: t.Conversation, call: call, agent: t.a.Assignment}
-	out, err := t.allowed[i].Run(t.ctx, u)
+	run := t.allowed[i].Run
+	if t.allowed[i].server != "" {
+		run = func(ctx context.Context, u *use) (outcome, error) { return t.callServer(ctx, u, t.allowed[i]) }
+	}
+	out, err := run(t.ctx, u)
 	r.consumed = u.consumed
 	var e *control.Error
 	switch {
@@ -364,8 +386,15 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 			r.result = *u.kept
 		}
 		return r, nil
+	case errors.Is(err, errHalted):
+		r.silent = true // the call is made again when the agent goes on
+		return r, nil
 	case pauseReason(err) != "":
 		r.pause = pauseReason(err)
+		return r, nil
+	case t.allowed[i].server != "" && secretTrouble(err):
+		errors.As(err, &e)
+		r.pause, r.why = e.Code, control.Halt{Message: e.Message}
 		return r, nil
 	case !errors.As(err, &e) || e.Code == "StaleEpoch" || e.Code == "ConversationEnded":
 		return nil, err

@@ -235,11 +235,12 @@ func (s *Session) Call(ctx context.Context, tool string, args json.RawMessage) (
 	return out, nil
 }
 
-// neverSent reports whether a request certainly did not reach the server.
+// neverSent reports whether a request certainly did not reach the server, or
+// was turned away because the server had forgotten the session.
 func neverSent(err error) bool {
 	var op *net.OpError
 	var dns *net.DNSError
-	return errors.As(err, &dns) || errors.As(err, &op) && op.Op == "dial"
+	return errors.Is(err, sdk.ErrSessionMissing) || errors.As(err, &dns) || errors.As(err, &op) && op.Op == "dial"
 }
 
 // Close ends the connection, without waiting long for a server that is stuck.

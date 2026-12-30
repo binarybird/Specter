@@ -146,7 +146,7 @@ func TestToolCallAudit(t *testing.T) {
 	call := func(id, server, tool string, f Finish) {
 		t.Helper()
 		s, err := c.StartTool(ctx, ref, talk, model.ToolCall{ID: id, Name: server + "__" + tool, Args: args}, server, tool)
-		if err != nil || s != (Started{Attempts: 1, Go: true}) {
+		if err != nil || s != (Started{Attempts: 1, Go: true, Used: id == "c2"}) {
 			t.Fatalf("%+v %v", s, err)
 		}
 		if err := c.FinishTool(ctx, ref, talk, id, f, result(id, "result of "+id)); err != nil {
@@ -204,8 +204,8 @@ func TestStartAgain(t *testing.T) {
 		tool string
 		want []Started
 	}{
-		{write, "change", []Started{{false, 1, true}, {true, 1, false}, {true, 1, false}}},
-		{read, "look", []Started{{false, 1, true}, {true, 2, true}, {true, 3, true}, {true, 3, false}}},
+		{write, "change", []Started{{false, 1, true, false}, {true, 1, false, false}, {true, 1, false, false}}},
+		{read, "look", []Started{{false, 1, true, true}, {true, 2, true, true}, {true, 3, true, true}, {true, 3, false, false}}},
 	} {
 		for i, want := range x.want {
 			if s, err := c.StartTool(ctx, ref, talk, x.call, "outside", x.tool); err != nil || s != want {

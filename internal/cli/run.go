@@ -179,10 +179,10 @@ func (c *cli) printResult(s *control.RunStatus) {
 }
 
 func whyHalted(a control.AgentStatus) string {
-	if a.Message != "" {
+	if a.Message != "" && a.Reason != "" {
 		return a.Reason + ": " + a.Message
 	}
-	return a.Reason
+	return a.Reason + a.Message
 }
 
 // stuckAgent says why an agent will not go on by itself, and what to do.

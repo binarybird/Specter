@@ -26,7 +26,7 @@ type Task struct {
 	Parent       string          `json:"parent,omitempty"` // the name of the task it belongs to
 	Phase        string          `json:"phase"`            // Pending, Queued, Running, InReview, Blocked, Succeeded, Failed or Cancelled
 	Reason       string          `json:"reason,omitempty"`
-	Note         string          `json:"note,omitempty"`  // what the agent says is missing, when the reason is AgentBlocked
+	Note         string          `json:"note,omitempty"`  // what is missing, when the reason is AgentBlocked or ToolUnavailable
 	Limit        *Limit          `json:"limit,omitempty"` // set when the reason is BudgetExceeded
 	Input        Input           `json:"input"`
 	DependsOn    []string        `json:"dependsOn,omitempty"`
@@ -158,7 +158,7 @@ func (r Run) taskEntry(action, outcome, task, name string) audit.Entry {
 
 const selectTask = `SELECT t.uid, t.run_uid, coalesce(t.agent_uid::text, ''), coalesce(t.parent_uid::text, ''), coalesce(t.creator::text, ''),
 	t.name, t.member, coalesce(o.name || '/' || a.member || '-' || a.idx, ''), coalesce(p.name, ''), t.phase, t.reason,
-	CASE WHEN t.reason = 'AgentBlocked' THEN t.note ELSE '' END,
+	CASE WHEN t.reason IN ('AgentBlocked', 'ToolUnavailable') THEN t.note ELSE '' END,
 	CASE WHEN t.reason = 'BudgetExceeded' THEN t.limit_reached END, t.input,
 	ARRAY(SELECT d.name FROM tasks d WHERE d.uid = ANY(t.depends_on) ORDER BY d.position),
 	t.result_schema, t.result, t.review, t.round, t.budget, t.deadline, t.run_anyway
@@ -205,7 +205,7 @@ const waiting = busy + ` AND NOT EXISTS (SELECT FROM conversations v LEFT JOIN t
 
 func getAgents(ctx context.Context, q queryer, where, uid string) ([]AgentStatus, error) {
 	rows, err := q.Query(ctx, `SELECT a.uid, o.name, a.member, a.idx, CASE WHEN a.state = 'Active' AND NOT `+busy+` THEN 'Idle' ELSE a.state END, a.reason, a.epoch, a.restarts,
-			CASE WHEN a.state IN ('Paused', 'Failed') AND a.reason NOT IN ('RunPaused', 'PausedByOperator') THEN a.message ELSE '' END,
+			CASE WHEN a.state = 'Active' OR a.state IN ('Paused', 'Failed') AND a.reason NOT IN ('RunPaused', 'PausedByOperator') THEN a.message ELSE '' END,
 			CASE WHEN a.reason = 'BudgetExceeded' THEN a.limit_reached END, a.state = 'Active' AND `+waiting+`
 		FROM agents a JOIN objects o ON o.uid = a.run_uid WHERE `+where, uid)
 	if err != nil {
@@ -413,6 +413,17 @@ func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason
 	})
 }
 
+// SetAgentMessage tells people what an agent that is running waits for.
+func (c *Control) SetAgentMessage(ctx context.Context, ref AgentRef, message string) error {
+	return c.asAgent(ctx, ref, func(w *write, run Run) error {
+		if err := w.clean(ctx, run.Project, &message); err != nil {
+			return err
+		}
+		_, err := w.Exec(ctx, `UPDATE agents SET message = $2 WHERE uid = $1 AND state = 'Active'`, ref.UID, message)
+		return err
+	})
+}
+
 // handedIn refuses changes to a task that is under review.
 func (t talk) handedIn() error {
 	if t.kind == "task" && t.task.Phase == "InReview" {
@@ -565,13 +576,15 @@ const (
 	ModelRefused = "ModelRefused"
 	ReplyTooLong = "ReplyTooLong"
 	ContextFull  = "ContextFull"
+
+	ToolUnavailable = "ToolUnavailable" // a tool server that the task needs has not started
 )
 
 // StopTask is BlockTask for these reasons.
-func (c *Control) StopTask(ctx context.Context, ref AgentRef, conversation, reason string) error {
+func (c *Control) StopTask(ctx context.Context, ref AgentRef, conversation, reason string, note ...string) error {
 	// A message that has just come may help to be brief. In the other cases it may
 	// be what the failed call was about.
-	return c.stopWork(ctx, ref, conversation, reason, "", nil, reason == ReplyTooLong)
+	return c.stopWork(ctx, ref, conversation, reason, strings.Join(note, " "), nil, reason == ReplyTooLong)
 }
 
 // BlockTask records that a conversation's work cannot go on, and the limit it

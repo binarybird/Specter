@@ -13,8 +13,9 @@ import (
 
 type builtinTool struct {
 	model.Tool
-	AuditActions []string // what a call may record
-	Run          func(ctx context.Context, u *use) (outcome, error)
+	server, tool, hash string   // of a tool server; the others have none
+	AuditActions       []string // what a call may record
+	Run                func(ctx context.Context, u *use) (outcome, error)
 	// Offered says whether an agent has the tool in a kind of conversation.
 	Offered func(a control.Assignment, kind string) bool
 }
@@ -135,6 +136,14 @@ func checkArgs(t builtinTool, args string) string {
 		return "the arguments are not valid JSON: " + err.Error()
 	}
 	s, err := spec.ResolveSchema(t.Schema)
+	if t.server != "" {
+		if _, ok := v.(map[string]any); !ok {
+			return "the arguments must be a JSON object"
+		}
+		if err != nil {
+			return "" // the server uses a schema that is not known here, and checks its arguments itself
+		}
+	}
 	if err == nil {
 		err = s.Validate(v)
 	}

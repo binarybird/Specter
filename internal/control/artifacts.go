@@ -63,6 +63,24 @@ func idOf(letter string, n int64) string { return letter + strconv.FormatInt(n, 
 
 // PutArtifact stores content of any kind. An empty type means plain text.
 func (c *Control) PutArtifact(ctx context.Context, ref AgentRef, conversation, workspace, name, typ string, content io.Reader, record func(Artifact) model.Message) error {
+	return c.putArtifact(ctx, ref, conversation, workspace, name, typ, content, func(w *write, a Artifact) error {
+		if record == nil {
+			return nil
+		}
+		return w.addTurns(ctx, ref, conversation, record(a))
+	})
+}
+
+// StoreArtifact is PutArtifact for what is only a part of a tool's result.
+func (c *Control) StoreArtifact(ctx context.Context, ref AgentRef, conversation, workspace, name, typ string, content io.Reader) (out Artifact, err error) {
+	err = c.putArtifact(ctx, ref, conversation, workspace, name, typ, content, func(_ *write, a Artifact) error {
+		out = a
+		return nil
+	})
+	return out, err
+}
+
+func (c *Control) putArtifact(ctx context.Context, ref AgentRef, conversation, workspace, name, typ string, content io.Reader, then func(*write, Artifact) error) error {
 	name, err := cleanName("an artifact", name)
 	if err != nil {
 		return err
@@ -137,10 +155,7 @@ func (c *Control) PutArtifact(ctx context.Context, ref AgentRef, conversation, w
 			return err
 		}
 		a.ID = idOf("a", n)
-		if record == nil {
-			return nil
-		}
-		return w.addTurns(ctx, ref, conversation, record(a))
+		return then(w, a)
 	})
 }
 

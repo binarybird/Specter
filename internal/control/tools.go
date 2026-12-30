@@ -182,6 +182,7 @@ type Started struct {
 	Before   bool // an earlier attempt has no result, so it may have taken effect
 	Attempts int
 	Go       bool // the call may be made; otherwise its outcome is unknown
+	Used     bool // the conversation has called this server before
 }
 
 // Finish is how a call ended.
@@ -233,6 +234,9 @@ func (c *Control) StartTool(ctx context.Context, ref AgentRef, conversation stri
 			return nil
 		}
 		out.Attempts++
+		if err := w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM tool_calls WHERE conversation = $1 AND server = $2 AND call_id <> $3)`, conversation, server, call.ID).Scan(&out.Used); err != nil {
+			return err
+		}
 		if _, err := w.Exec(ctx, `INSERT INTO tool_calls (conversation, call_id, server, tool, args_size, args_hash, started_at)
 			VALUES ($1, $2, $3, $4, $5, $6, now()) ON CONFLICT (conversation, call_id) DO UPDATE SET attempts = tool_calls.attempts + 1`,
 			conversation, call.ID, server, tool, len(args), hashOf(args)); err != nil {
@@ -248,6 +252,26 @@ func (c *Control) StartTool(ctx context.Context, ref AgentRef, conversation stri
 		return w.audit(ctx, e)
 	})
 	return out, err
+}
+
+// PendingTool reports whether a call was started by an earlier start of the
+// agent, and has no result.
+func (c *Control) PendingTool(ctx context.Context, ref AgentRef, conversation, callID string) (pending bool, err error) {
+	err = c.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM tool_calls k JOIN conversations v ON v.uid = k.conversation
+		WHERE k.conversation = $1 AND k.call_id = $2 AND k.finished_at IS NULL AND v.agent_uid = $3)`, conversation, callID, ref.UID).Scan(&pending)
+	return pending, err
+}
+
+// Clean removes the values of secrets from a text, which may then be cut.
+func (c *Control) Clean(ctx context.Context, ref AgentRef, text string) (string, error) {
+	err := c.asAgent(ctx, ref, func(w *write, run Run) error {
+		s, err := w.scrub(ctx, run.Project)
+		if err == nil {
+			text, _ = scrubDocument(s, text)
+		}
+		return err
+	})
+	return text, err
 }
 
 // FinishTool records how a call ended, and adds its result to the conversation.

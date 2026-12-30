@@ -88,6 +88,7 @@ type (
 		handedIn bool     // the result is under review
 		silent   bool     // it was not a tool call, so the engine expects no result
 		pause    string
+		why      control.Halt
 	}
 )
 
@@ -350,7 +351,7 @@ func (a *agent) acted(m acted) error {
 	t.acting, t.blocking = false, false
 	switch {
 	case m.pause != "":
-		a.pause(m.pause)
+		a.pause(m.pause, m.why)
 		return nil
 	case m.pending:
 		if t.missed {
