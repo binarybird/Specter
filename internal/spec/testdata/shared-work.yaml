@@ -4,7 +4,7 @@ metadata: {name: scripted}
 spec:
   provider: anthropic
   models:
-    - {name: test-model}
+    - {name: test-model, contextWindow: 200000}
 ---
 apiVersion: specter/v1alpha1
 kind: Role

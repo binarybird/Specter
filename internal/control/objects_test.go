@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -274,5 +275,66 @@ func TestApplyLocksRunsFirst(t *testing.T) {
 	agent.Rollback(ctx)
 	if err := <-applied; err != nil {
 		t.Error(err)
+	}
+}
+
+const keyed = `apiVersion: specter/v1alpha1
+kind: Secret
+metadata: {name: k}
+spec: {keys: [a, b, c], derived: {d: "x{{b}}"}}
+---
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: scripted}
+spec:
+  provider: anthropic
+  auth: {secretRef: {name: k, key: d}}
+  models: [{name: test-model, contextWindow: 100000}]
+`
+
+func TestKeyStillUsed(t *testing.T) {
+	c, _ := setup(t)
+	ctx := t.Context()
+	if _, err := c.Apply(ctx, by("1"), decode(t, keyed), ApplyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	secret := func(spec string) []*spec.Object {
+		return decode(t, "apiVersion: specter/v1alpha1\nkind: Secret\nmetadata: {name: k}\nspec: "+spec)
+	}
+	for i, tt := range []struct{ spec, code string }{
+		{"{keys: [a, c], derived: {d: 'x'}}", ""}, // the endpoint's key no longer needs b
+		{"{keys: [a, b, c]}", "StillReferenced"},
+		{"{keys: [a, b, c], derived: {d: 'x{{b}}'}, usableBy: [{kind: ModelEndpoint, name: other}]}", "NotAllowed"},
+		{"{keys: [b], derived: {d: 'x{{b}}'}, usableBy: [{kind: ModelEndpoint, name: scripted}]}", ""},
+	} {
+		_, err := c.Apply(ctx, by(fmt.Sprint("s", i)), secret(tt.spec), ApplyOptions{})
+		var e *Error
+		if errors.As(err, &e) != (tt.code != "") || e != nil && (len(e.Fields) == 0 || e.Fields[0].Code != tt.code) {
+			t.Errorf("%s: %v", tt.spec, err)
+		}
+	}
+	if err := c.Delete(ctx, by("d"), spec.Key{Project: "default", Kind: "Secret", Name: "k"}, false); Code(err) != "StillReferenced" {
+		t.Error(err)
+	}
+}
+
+func TestSecretNotPinned(t *testing.T) {
+	c, pool := setup(t)
+	objs := example(t)
+	for i, o := range objs {
+		if o.Kind == "ModelEndpoint" {
+			objs[i] = decode(t, keyed)[1]
+		}
+	}
+	if _, err := c.Apply(t.Context(), by("1"), append(objs, decode(t, keyed)[0]), ApplyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	run := decode(t, "apiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r}\nspec: {teamRef: solo, task: {input: {text: hi}}}")
+	if _, err := c.Apply(t.Context(), by("2"), run, ApplyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var body string
+	if err := pool.QueryRow(t.Context(), `SELECT body FROM snapshots`).Scan(&body); err != nil || !strings.Contains(body, "ModelEndpoint") || strings.Contains(body, "Secret") {
+		t.Errorf("%s %v", body, err)
 	}
 }

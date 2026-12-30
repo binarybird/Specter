@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"specter.dev/specter/internal/model"
 )
 
 const (
@@ -21,7 +23,7 @@ type Meta struct {
 }
 
 // Object is one resource. Spec is *Role, *RuleSet, *ModelEndpoint, *Team,
-// *TeamRun or *Workspace, according to Kind.
+// *TeamRun, *Workspace or *Secret, according to Kind.
 type Object struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -110,7 +112,7 @@ type RuleSet struct {
 type ModelEndpoint struct {
 	Provider string          `json:"provider"`
 	URL      string          `json:"url,omitempty"`
-	Auth     Later           `json:"auth,omitempty"`
+	Auth     *Auth           `json:"auth,omitempty"`
 	Models   []EndpointModel `json:"models"`
 	Limits   Later           `json:"limits,omitempty"`
 }
@@ -118,6 +120,17 @@ type ModelEndpoint struct {
 type EndpointModel struct {
 	Name          string `json:"name"`
 	ContextWindow int64  `json:"contextWindow,omitempty"`
+}
+
+// Window returns a model's context window, or 0 if it is not known.
+func (e *ModelEndpoint) Window(name string) int64 {
+	for _, m := range e.Models {
+		if m.Name == name && m.ContextWindow > 0 {
+			return m.ContextWindow
+		}
+	}
+	k, _ := model.Lookup(e.Provider, name)
+	return k.ContextWindow
 }
 
 type Team struct {
@@ -320,6 +333,7 @@ var kinds = map[string]func() any{
 	},
 	"RuleSet":       func() any { return &RuleSet{Order: 100} },
 	"ModelEndpoint": func() any { return &ModelEndpoint{} },
+	"Secret":        func() any { return &Secret{} },
 	"Team":          func() any { return &Team{Communication: Communication{Limits: defaultLimits}} },
 	"TeamRun":       func() any { return &TeamRun{Mode: "task", OnSuccess: "keep"} },
 	"Workspace": func() any {
@@ -329,12 +343,12 @@ var kinds = map[string]func() any{
 }
 
 var laterKinds = map[string]bool{"Task": true, "ToolServer": true, "SandboxProfile": true,
-	"Secret": true, "Project": true, "Host": true, "User": true, "AccessGrant": true, "Token": true,
+	"Project": true, "Host": true, "User": true, "AccessGrant": true, "Token": true,
 	"PolicyHook": true, "EventSink": true, "Agent": true}
 
 // Kinds lists the kinds this version accepts.
 func Kinds() []string {
-	return []string{"ModelEndpoint", "Role", "RuleSet", "Team", "TeamRun", "Workspace"}
+	return []string{"ModelEndpoint", "Role", "RuleSet", "Secret", "Team", "TeamRun", "Workspace"}
 }
 
 // UnmarshalJSON reads an object that was checked before it was stored.

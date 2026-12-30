@@ -42,7 +42,11 @@ func (w *write) takeSnapshot(ctx context.Context, team spec.Key) (Snapshot, erro
 			return s, err
 		}
 		s.Pins = append(s.Pins, Pin{k.Kind, k.Name, o.UID, o.Revision})
-		queue = append(queue, o.Object.Refs()...)
+		for _, r := range o.Object.Refs() {
+			if r.Kind != "Secret" { // read when used, so that changes reach a run
+				queue = append(queue, r)
+			}
+		}
 	}
 	slices.SortFunc(s.Pins, func(a, b Pin) int { return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name)) })
 	b, err := json.Marshal(s.Pins)

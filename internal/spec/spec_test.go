@@ -91,7 +91,7 @@ spec:
   teamRef: solo
   task: {input: {text: hi}}
 `
-	secret := "---\napiVersion: specter/v1alpha1\nkind: Secret\nmetadata: {name: s}\nspec: {}\n"
+	secret := "---\napiVersion: specter/v1alpha1\nkind: ToolServer\nmetadata: {name: s}\nspec: {}\n"
 	role2 := "---\napiVersion: specter/v1alpha1\nkind: Role\nmetadata: {name: writer}\nspec:\n  description: again\n  prompt: {text: x}\n  model: {endpointRef: scripted, name: test-model}\n"
 	teamField := func(s string) [2]string {
 		return [2]string{"  entrypoint: writer\n", "  entrypoint: writer\n  " + s + "\n"}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"specter.dev/specter/internal/model"
 )
 
 // Resolver finds an object that is already stored.
@@ -104,6 +105,8 @@ func (v *validator) object() {
 		v.run(s)
 	case *Workspace:
 		v.workspace(s)
+	case *Secret:
+		v.secret(s)
 	}
 }
 
@@ -133,9 +136,13 @@ func (v *validator) role(r *Role) {
 	v.required("spec.description", r.Description)
 	v.required("spec.prompt.text", r.Prompt.Text)
 	if v.required("spec.model.name", r.Model.Name) {
-		if e, _ := v.ref("spec.model.endpointRef", "ModelEndpoint", r.Model.EndpointRef).(*ModelEndpoint); e != nil &&
-			!slices.ContainsFunc(e.Models, func(m EndpointModel) bool { return m.Name == r.Model.Name }) {
-			v.add("spec.model.name", "NotFound", "ModelEndpoint %s does not list model %s", r.Model.EndpointRef, r.Model.Name)
+		if e, _ := v.ref("spec.model.endpointRef", "ModelEndpoint", r.Model.EndpointRef).(*ModelEndpoint); e != nil {
+			if !slices.ContainsFunc(e.Models, func(m EndpointModel) bool { return m.Name == r.Model.Name }) {
+				v.add("spec.model.name", "NotFound", "ModelEndpoint %s does not list model %s", r.Model.EndpointRef, r.Model.Name)
+			}
+			if k, ok := model.Lookup(e.Provider, r.Model.Name); ok && r.Model.Effort != "" && !slices.Contains(k.Efforts, r.Model.Effort) {
+				v.add("spec.model.effort", "InvalidValue", "%s accepts %s", r.Model.Name, strings.Join(k.Efforts, ", "))
+			}
 		}
 	}
 	for i, name := range r.RuleSets {
@@ -163,7 +170,20 @@ func (v *validator) endpoint(e *ModelEndpoint) {
 		v.add("spec.models", "Required", "list at least one model")
 	}
 	for i, m := range e.Models {
-		v.required(fmt.Sprintf("spec.models[%d].name", i), m.Name)
+		field := fmt.Sprintf("spec.models[%d]", i)
+		if m.ContextWindow < 0 {
+			v.add(field+".contextWindow", "InvalidValue", "must be at least 1")
+		} else if v.required(field+".name", m.Name) && e.Window(m.Name) == 0 {
+			v.add(field+".contextWindow", "Required", "must be set, because %s is not a model that Specter knows", m.Name)
+		}
+	}
+	if e.URL != "" {
+		v.address("spec.url", e.URL, e.Auth != nil)
+	} else if e.Provider == "openai-compatible" {
+		v.add("spec.url", "Required", "must be set for this provider")
+	}
+	if e.Auth != nil {
+		v.auth("spec.auth", e.Auth)
 	}
 }
 
@@ -225,6 +245,10 @@ func (o *Object) Refs() []Key {
 		}
 	case *TeamRun:
 		add("Team", s.TeamRef)
+	case *ModelEndpoint:
+		if s.Auth != nil && s.Auth.SecretRef != nil {
+			add("Secret", s.Auth.SecretRef.Name)
+		}
 	}
 	return refs
 }

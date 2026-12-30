@@ -90,6 +90,23 @@ func TestLintOffline(t *testing.T) {
 	want(t, specter("lint", "-f", file(t, "roleRef: writer", "roleRef: elsewhere")), 0, "warning: ", "elsewhere")
 }
 
+func TestLintCredential(t *testing.T) {
+	secret := func(template string) string {
+		path := filepath.Join(t.TempDir(), "secret.yaml")
+		text := "apiVersion: specter/v1alpha1\nkind: Secret\nmetadata: {name: s}\nspec:\n  keys: [a]\n  derived: {u: '" + template + "'}\n"
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, bad := range []string{"https://bob:hunter2hunter2@host/{{a}}", "{{a}} sk0abcdefgh1234567890"} {
+		want(t, specter("lint", "-f", secret(bad)), 0, "secret.yaml:6: spec.derived.u", "looks like a credential", "1 object is valid")
+	}
+	if r := specter("lint", "-f", secret("https://bob:{{a}}@averylonghostnamewithoutdigits.example")); strings.Contains(r.err, "credential") {
+		t.Error(r.err)
+	}
+}
+
 func TestGetRoundTrip(t *testing.T) {
 	start(t)
 	want(t, specter("apply", "-f", example), 0)

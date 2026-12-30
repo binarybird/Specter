@@ -166,6 +166,11 @@ func (c *cli) lint(args []string) error {
 			fmt.Fprintln(c.err, p)
 		}
 	}
+	for _, o := range objs {
+		for _, p := range o.Warnings() {
+			fmt.Fprintln(c.err, "warning:", p)
+		}
+	}
 	if bad {
 		return silent
 	}

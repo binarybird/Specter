@@ -62,6 +62,12 @@ func (c *Control) Apply(ctx context.Context, by Caller, objs []*spec.Object, o A
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
+		if len(problems) == 0 {
+			var err error
+			if problems, err = w.checkSecretUsers(ctx, objs); err != nil {
+				return nil, err
+			}
+		}
 		if len(problems) != 0 {
 			e := refuse("ValidationFailed", "%s", problems[0])
 			e.Fields = problems
@@ -87,6 +93,37 @@ func (c *Control) Apply(ctx context.Context, by Caller, objs []*spec.Object, o A
 		}
 		return changes, nil
 	})
+}
+
+// checkSecretUsers looks for stored objects that changed secrets would leave
+// without the key they use.
+func (w *write) checkSecretUsers(ctx context.Context, objs []*spec.Object) ([]spec.Problem, error) {
+	changed := map[spec.Key]bool{}
+	for _, o := range objs {
+		changed[o.Key()] = true
+	}
+	var problems []spec.Problem
+	for _, o := range objs {
+		if o.Kind != "Secret" {
+			continue
+		}
+		rows, err := w.Query(ctx, selectStored+`WHERE o.project = $1 AND o.kind = 'ModelEndpoint' ORDER BY o.name`, o.Metadata.Project)
+		if err != nil {
+			return nil, err
+		}
+		stored, err := pgx.CollectRows(rows, scanStored)
+		if err != nil {
+			return nil, err
+		}
+		var users []*spec.Object
+		for i := range stored {
+			if !changed[stored[i].Object.Key()] { // those were checked with the rest
+				users = append(users, &stored[i].Object)
+			}
+		}
+		problems = append(problems, spec.CheckUsers(o, users)...)
+	}
+	return problems, nil
 }
 
 // lockRuns locks the runs that an apply may change before anything else, since
