@@ -94,7 +94,7 @@ func startDefs(t *testing.T, script, defs string, edit func(*Options)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{T: t, Control: control.New(pool), pool: pool, model: &recorder{Provider: p}}
+	r := &rig{T: t, Control: control.New(pool, t.TempDir()), pool: pool, model: &recorder{Provider: p}}
 	o := Options{Control: r.Control, Provider: r.model, System: system,
 		Backoff: func(int) time.Duration { return 5 * time.Millisecond }, Interval: 20 * time.Millisecond}
 	edit(&o)

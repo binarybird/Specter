@@ -82,6 +82,8 @@ type Assignment struct {
 	Roles    map[string]string // the description of each member
 	Contacts []Contact         // whom it may message, without their agents
 	Askable  bool              // somebody may ask it
+
+	Workspaces map[string]spec.Workspace // as they were when the run started
 }
 
 // AgentRef identifies one start of an agent. Writes from an older start are refused.
@@ -248,6 +250,12 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 		return a, err
 	}
 	a.Contacts = contactList(&a.Team, a.Member, idx, nil, p.describe, "").Contacts
+	a.Workspaces = map[string]spec.Workspace{}
+	for _, u := range a.Team.Workspaces {
+		if a.Workspaces[u.WorkspaceRef], err = pin[spec.Workspace](p, "Workspace", u.WorkspaceRef); err != nil {
+			return a, err
+		}
+	}
 	a.Roles = map[string]string{}
 	for _, m := range a.Team.Members {
 		a.Roles[m.Name] = p.describe(m.Name)
@@ -500,7 +508,7 @@ func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason stri
 // endRun ends a run whose tasks have ended, and stops its agents.
 func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Result) error {
 	w.changed = true
-	if _, err := w.Exec(ctx, `UPDATE runs SET phase = $2, reason = $3, result = $4 WHERE uid = $1`, run.UID, phase, reason, r); err != nil {
+	if _, err := w.Exec(ctx, `UPDATE runs SET phase = $2, reason = $3, result = $4, ended_at = now() WHERE uid = $1`, run.UID, phase, reason, r); err != nil {
 		return err
 	}
 	if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Stopped', reason = '' WHERE run_uid = $1`, run.UID); err != nil {

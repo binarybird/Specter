@@ -24,7 +24,7 @@ const example = "../spec/testdata/one-agent.yaml"
 
 func start(t *testing.T) (url string) {
 	t.Helper()
-	s := httptest.NewServer(server.New(control.New(dbtest.New(t)), "tok", func() {}, slog.New(slog.DiscardHandler)))
+	s := httptest.NewServer(server.New(control.New(dbtest.New(t), t.TempDir()), "tok", func() {}, slog.New(slog.DiscardHandler)))
 	t.Cleanup(s.Close)
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")

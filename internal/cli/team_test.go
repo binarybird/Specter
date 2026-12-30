@@ -26,7 +26,7 @@ const members = `  members:
 // and starts a run of it named r1. Nothing works on the run but the test.
 func startTeam(t *testing.T, teamSpec string) *control.Control {
 	t.Helper()
-	c := control.New(dbtest.New(t))
+	c := control.New(dbtest.New(t), t.TempDir())
 	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler)))
 	t.Cleanup(s.Close)
 	t.Setenv("SPECTER_SERVER", s.URL)

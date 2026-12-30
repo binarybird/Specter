@@ -33,6 +33,7 @@ func opening(a control.Assignment, kind string, tools []builtinTool) string {
 		b.WriteString(powers(a))
 	}
 	b.WriteString(contacts(a))
+	b.WriteString(workspaces(a, kind))
 	for _, r := range a.RuleSets {
 		b.WriteString("\n" + strings.TrimSpace(r.Text) + "\n")
 	}

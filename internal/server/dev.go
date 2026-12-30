@@ -16,6 +16,7 @@ import (
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/controller"
 	"specter.dev/specter/internal/db"
+	"specter.dev/specter/internal/gitrepo"
 	"specter.dev/specter/internal/host"
 	"specter.dev/specter/internal/model"
 )
@@ -50,6 +51,9 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 	if err := os.MkdirAll(o.Data, 0o700); err != nil {
 		return err
 	}
+	if err := gitrepo.Check(ctx); err != nil {
+		return err
+	}
 	if o.Database == "" {
 		fmt.Fprintln(o.Log, "starting PostgreSQL; the first start on a machine downloads it")
 		url, stop, err := db.Embedded(ctx, filepath.Join(o.Data, "postgres"))
@@ -67,7 +71,12 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 		return fmt.Errorf("open the database: %w", err)
 	}
 	defer pool.Close()
-	c := control.New(pool)
+	log := slog.New(slog.NewTextHandler(o.Log, nil))
+	c := control.New(pool, o.Data)
+	c.Log = log
+	if err := c.RestoreBranches(ctx); err != nil {
+		log.Error("some branches in Git may be behind; what agents and users see is right all the same", "error", err)
+	}
 
 	tokenFile := filepath.Join(o.Data, "token")
 	_, statErr := os.Stat(tokenFile)
@@ -90,7 +99,6 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	log := slog.New(slog.NewTextHandler(o.Log, nil))
 	agents := host.New(host.Options{Control: c, Provider: provider, System: system, Log: log})
 	api := &http.Server{Handler: New(c, token, agents.Wake, log), ReadHeaderTimeout: 10 * time.Second}
 

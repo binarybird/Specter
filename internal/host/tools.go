@@ -98,11 +98,13 @@ var taskTools = []builtinTool{
 	},
 }
 
+var allTools = slices.Concat(taskTools, assignTools, messageTools, fileAccessTools)
+
 // toolsFor lists what an agent may call in a kind of conversation. It depends
 // only on what the run is pinned to, so it never changes.
 func toolsFor(a control.Assignment, kind string) []builtinTool {
 	var ts []builtinTool
-	for _, t := range slices.Concat(taskTools, assignTools, messageTools) {
+	for _, t := range allTools {
 		if t.Offered(a, kind) {
 			ts = append(ts, t)
 		}

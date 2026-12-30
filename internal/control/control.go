@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -16,17 +18,28 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/blob"
 	"specter.dev/specter/internal/spec"
 )
 
 type Control struct {
-	db *pgxpool.Pool
+	Log *slog.Logger // for trouble that no caller can act on
+
+	db    *pgxpool.Pool
+	data  string
+	blobs func() (*blob.Store, error)
+	turns turnstile // for changes to files
 
 	mu      sync.Mutex
 	changed chan struct{}
 }
 
-func New(db *pgxpool.Pool) *Control { return &Control{db: db, changed: make(chan struct{})} }
+// New uses a database, and a folder for what is kept outside it: the
+// repositories of workspaces, and artifacts.
+func New(db *pgxpool.Pool, data string) *Control {
+	return &Control{Log: slog.New(slog.DiscardHandler), db: db, data: data, changed: make(chan struct{}), turns: newTurnstile(),
+		blobs: sync.OnceValues(func() (*blob.Store, error) { return blob.Open(filepath.Join(data, "blobs")) })}
+}
 
 // Changed returns a channel that is closed at the next change that may give
 // someone work. It only says that it is time to look: get a new one first, then look.

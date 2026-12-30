@@ -13,6 +13,7 @@ import (
 	"specter.dev/specter/internal/actor"
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/engine"
+	"specter.dev/specter/internal/gitrepo"
 	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/spec"
 )
@@ -43,6 +44,14 @@ type Control interface {
 	Answers(ctx context.Context, ref control.AgentRef, conversation string, numbers []int64, record func([]control.Answer) model.Message) (done bool, err error)
 	SetTimer(ctx context.Context, ref control.AgentRef, conversation string, after time.Duration, note string, record ...model.Message) error
 	Contacts(ctx context.Context, agentUID, query string) (control.ContactList, error)
+
+	CommitFiles(ctx context.Context, ref control.AgentRef, conversation, workspace string, changes []control.FileChange, message string, record func(commit string, files []gitrepo.File) model.Message) error
+	ReadFile(ctx context.Context, ref control.AgentRef, conversation, workspace, path, commit string, line, lines int) (control.FileText, error)
+	ListFiles(ctx context.Context, ref control.AgentRef, conversation, workspace, path, commit string) ([]gitrepo.File, bool, error)
+	SearchFiles(ctx context.Context, ref control.AgentRef, conversation, workspace, text string, regex bool, path string) ([]gitrepo.Match, bool, error)
+	FileHistory(ctx context.Context, ref control.AgentRef, conversation, workspace, path string) ([]gitrepo.Entry, error)
+	FileDiff(ctx context.Context, ref control.AgentRef, conversation, workspace, from, to, path string) (string, bool, error)
+
 	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error
 }
 

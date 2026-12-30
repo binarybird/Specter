@@ -136,8 +136,8 @@ func (w *write) createRun(ctx context.Context, k spec.Key, uid string, r *spec.T
 	if err != nil {
 		return err
 	}
-	if len(team.Workspaces) != 0 {
-		return refuse("NotYetSupported", "runs cannot use workspaces in this version")
+	if err := w.startBranches(ctx, run, team); err != nil {
+		return err
 	}
 	for _, m := range team.Members {
 		for i := range m.Count.Initial {

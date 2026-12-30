@@ -33,7 +33,7 @@ type rig struct {
 func start(t *testing.T) *rig {
 	t.Helper()
 	pool := dbtest.New(t)
-	r := &rig{T: t, control: control.New(pool), pool: pool}
+	r := &rig{T: t, control: control.New(pool, t.TempDir()), pool: pool}
 	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken++ }, slog.New(slog.NewTextHandler(&r.log, nil))))
 	t.Cleanup(s.Close)
 	r.url = s.URL

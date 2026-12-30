@@ -22,7 +22,7 @@ var ctx = context.Background()
 func setup(t *testing.T) (*Control, *pgxpool.Pool) {
 	t.Parallel() // each test has its own database
 	pool := dbtest.New(t)
-	return New(pool), pool
+	return New(pool, t.TempDir()), pool
 }
 
 func by(key string) Caller {

@@ -344,7 +344,7 @@ func TestMigrateFromM1(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool := dbtest.Upgraded(t, "0002_agent_limit.sql", string(sql))
-	c := New(pool)
+	c := New(pool, t.TempDir())
 	if s := status(t, c, "r1"); s.Phase != "Succeeded" || root(s).Name != "root" || root(s).Result.Text != "Old result." || s.Used.Tokens != 100 {
 		t.Errorf("finished run %+v", s)
 	}
@@ -419,7 +419,7 @@ func TestMigrateBlockedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool := dbtest.Upgraded(t, "0002_agent_limit.sql", string(sql)+"\nUPDATE tasks SET phase = 'Blocked', reason = 'No pen' WHERE phase IN ('Queued', 'Running');")
-	if k := root(status(t, New(pool), "r2")); k.Reason != "AgentBlocked" || k.Note != "No pen" {
+	if k := root(status(t, New(pool, t.TempDir()), "r2")); k.Reason != "AgentBlocked" || k.Note != "No pen" {
 		t.Errorf("task %+v", k)
 	}
 }

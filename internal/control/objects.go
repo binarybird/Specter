@@ -131,12 +131,14 @@ func (w *write) applyOne(ctx context.Context, o *spec.Object, ifRevision int64) 
 		if err := w.storeRevision(ctx, k, uid, 1, specJSON, "created"); err != nil {
 			return Change{}, err
 		}
-		if run, ok := o.Spec.(*spec.TeamRun); ok {
-			if err := w.createRun(ctx, k, uid, run); err != nil {
-				return Change{}, err
-			}
+		var err error
+		switch s := o.Spec.(type) {
+		case *spec.TeamRun:
+			err = w.createRun(ctx, k, uid, s)
+		case *spec.Workspace:
+			err = w.createWorkspace(ctx, uid)
 		}
-		return Change{k, "created", 1}, nil
+		return Change{k, "created", 1}, err
 	}
 	if run, ok := o.Spec.(*spec.TeamRun); ok {
 		if err := w.updateRun(ctx, k, uid, run); err != nil {
