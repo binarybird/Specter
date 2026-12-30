@@ -183,7 +183,7 @@ func TestDataFolderFromM3(t *testing.T) {
 	time.Sleep(time.Second)
 	d.cmd.Process.Kill()
 	d.cmd.Wait()
-	inDatabase(t, data, undoSecrets+`DELETE FROM schema_migrations WHERE name >= '0008'`)
+	inDatabase(t, data, undoM4+`DELETE FROM schema_migrations WHERE name >= '0008'`)
 	if err := os.Remove(filepath.Join(data, "master-key")); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestDataFolderFromM3(t *testing.T) {
 	}
 }
 
-const undoSecrets = `DROP TABLE secret_values, secret_versions; ALTER TABLE agents DROP COLUMN message;
+const undoM4 = `DROP TABLE tool_calls, tool_definitions, image_digests, secret_values, secret_versions; ALTER TABLE agents DROP COLUMN message;
 	ALTER TABLE conversations DROP COLUMN view_from, DROP COLUMN context_tokens, DROP COLUMN edits; `
 
 // inDatabase runs SQL in the database of a specterd that has stopped.

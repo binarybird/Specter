@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -191,6 +192,14 @@ func anthropicParams(r model.Request) (p anthropic.MessageNewParams, raw bool) {
 			b := anthropic.ToolResultBlockParam{ToolUseID: res.CallID, IsError: anthropic.Bool(res.Error != "")}
 			if res.Text != "" {
 				b.Content = []anthropic.ToolResultBlockParamContentUnion{{OfText: &anthropic.TextBlockParam{Text: res.Text}}}
+			}
+			for _, i := range res.Images {
+				c := anthropic.ToolResultBlockParamContentUnion{OfText: &anthropic.TextBlockParam{Text: i.Missing()}}
+				if i.Bytes != nil && res.Error == "" { // a failure may have only text
+					c = anthropic.ToolResultBlockParamContentUnion{OfImage: &anthropic.ImageBlockParam{Source: anthropic.ImageBlockParamSourceUnion{
+						OfBase64: &anthropic.Base64ImageSourceParam{Data: base64.StdEncoding.EncodeToString(i.Bytes), MediaType: anthropic.Base64ImageSourceMediaType(i.Type)}}}}
+				}
+				b.Content = append(b.Content, c)
 			}
 			next = append(next, anthropic.ContentBlockParamUnion{OfToolResult: &b})
 		}

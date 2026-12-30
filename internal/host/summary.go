@@ -11,10 +11,20 @@ const summaryRequest = "This conversation is about to be shortened. Write a summ
 	"Include: what is done and what is left; decisions, and the reasons for them; facts, names, paths, IDs and revisions you still need, exactly as written; " +
 	"what others are doing for you or waiting for. The task itself and messages you have not answered will be kept, so do not repeat them."
 
-// tokensOf guesses a size at 4 bytes a token.
-func tokensOf(v any) int64 {
+// tokensOf guesses a size at 4 bytes a token, and a fixed number for an image.
+func tokensOf(v any) (n int64) {
 	b, _ := json.Marshal(v)
-	return int64(len(b)) / 4
+	if m, ok := v.(model.Message); ok {
+		v = []model.Message{m}
+	}
+	if ms, ok := v.([]model.Message); ok {
+		for _, m := range ms {
+			for _, r := range m.ToolResults {
+				n += model.ImageTokens * int64(len(r.Images))
+			}
+		}
+	}
+	return n + int64(len(b))/4
 }
 
 func lastReply(history []model.Message) int {

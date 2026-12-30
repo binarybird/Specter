@@ -3,6 +3,7 @@ package provider
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -44,7 +45,7 @@ type openAICall struct {
 
 type openAIMessage struct {
 	Role       string       `json:"role"`
-	Content    string       `json:"content"`
+	Content    any          `json:"content"` // text, or parts with images
 	Reasoning  string       `json:"reasoning_content,omitempty"`
 	ToolCalls  []openAICall `json:"tool_calls,omitempty"`
 	ToolCallID string       `json:"tool_call_id,omitempty"`
@@ -266,6 +267,8 @@ func (r *openAIReply) message() (m model.Message, err error) {
 	return m, nil
 }
 
+const imagesFollow = "Images from the tool results above, in order:"
+
 func openAIBody(r model.Request) ([]byte, error) {
 	body := map[string]any{}
 	if len(r.Parameters) > 0 {
@@ -302,16 +305,27 @@ func openAIBody(r model.Request) ([]byte, error) {
 			for _, c := range t.reply.ToolCalls {
 				m.ToolCalls = append(m.ToolCalls, openAICall{ID: wireID(c), Type: "function", Function: openAIFunction{toolName(c.Name), string(object(c.Args))}})
 			}
-			if m.Content == "" && m.ToolCalls == nil {
+			if t.reply.Text == "" && m.ToolCalls == nil {
 				m.Content = noText
 			}
 			messages = append(messages, m)
 		}
+		var images []map[string]any
 		for _, res := range t.results {
 			if res.Text == "" {
 				res.Text = noText
 			}
 			messages = append(messages, openAIMessage{Role: "tool", ToolCallID: res.CallID, Content: res.Text})
+			for _, i := range res.Images {
+				if i.Bytes == nil {
+					images = append(images, map[string]any{"type": "text", "text": i.Missing()})
+					continue
+				}
+				images = append(images, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + i.Type + ";base64," + base64.StdEncoding.EncodeToString(i.Bytes)}})
+			}
+		}
+		if images != nil { // a tool's message can hold only text
+			messages = append(messages, openAIMessage{Role: "user", Content: append([]map[string]any{{"type": "text", "text": imagesFollow}}, images...)})
 		}
 		for _, text := range t.texts {
 			messages = append(messages, openAIMessage{Role: "user", Content: text})

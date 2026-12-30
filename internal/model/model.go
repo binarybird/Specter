@@ -20,6 +20,8 @@ type ToolResult struct {
 	CallID string `json:"callId"`
 	Text   string `json:"text"`
 	Error  string `json:"error,omitempty"` // a stable code, or empty on success
+
+	Images []Image `json:"images,omitempty"`
 }
 
 // CutOff is the text of a reply that was cut off before it said anything.

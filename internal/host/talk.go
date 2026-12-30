@@ -127,8 +127,12 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 				limit = min(limit, left)
 			}
 		}
+		shown, err := a.withImages(t.ctx, history)
+		if err != nil {
+			return nil, err
+		}
 		req := model.Request{Model: a.Role.Model.Name, Effort: a.Role.Model.Effort, System: t.opening, Tools: tools,
-			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, history, add), Key: key,
+			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, shown, add), Key: key,
 			MaxOutput: limit, Parameters: a.Role.Model.Parameters}
 		began := time.Now()
 		reply, usage, err := a.model.Call(t.ctx, req)

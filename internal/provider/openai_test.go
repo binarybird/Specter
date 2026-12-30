@@ -291,3 +291,16 @@ func TestSSE(t *testing.T) {
 		t.Error("an endless event is taken")
 	}
 }
+
+func TestOpenAIImages(t *testing.T) {
+	f := serve(t, stream(answers("stop", `{"content":"Seen."}`)))
+	if _, _, err := adapter(t, "openai-compatible", f.URL).Call(t.Context(), withImages()); err != nil {
+		t.Fatal(err)
+	}
+	const png = `{"type":"image_url","image_url":{"url":"data:image/png;base64,cG5nIQ=="}}`
+	sameJSON(t, f.body(t, 0)["messages"].([]any)[3:], `[
+		{"role":"tool","tool_call_id":"a","content":"two"},
+		{"role":"tool","tool_call_id":"b","content":"(no text)"},
+		{"role":"user","content":[{"type":"text","text":"Images from the tool results above, in order:"},`+png+`,{"type":"text","text":"(image no longer kept)"},`+png+`]},
+		{"role":"user","content":"A message."}]`)
+}

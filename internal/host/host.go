@@ -32,6 +32,7 @@ type Control interface {
 	Work(ctx context.Context, ref control.AgentRef) (control.Work, error)
 	FetchKey(ctx context.Context, ref control.AgentRef) (model.Key, int64, error)
 	Turns(ctx context.Context, conversation string) ([]model.Message, error)
+	ImageBytes(ctx context.Context, ref control.AgentRef, hash string) ([]byte, error)
 	Reserve(ctx context.Context, ref control.AgentRef, conversation string, estimate spec.Budget) (control.Reservation, error)
 	CommitReply(ctx context.Context, ref control.AgentRef, reservation string, appended []model.Message, read []string, reply model.Message, u *model.Usage, active time.Duration) (control.Committed, error)
 	CommitSummary(ctx context.Context, ref control.AgentRef, reservation, summary string, u *model.Usage, active time.Duration) (model.Message, error)

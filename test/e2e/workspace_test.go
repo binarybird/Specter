@@ -300,7 +300,7 @@ func TestOldDataFolder(t *testing.T) {
 	d.cmd.Process.Kill()
 	d.cmd.Wait()
 
-	inDatabase(t, data, undoSecrets+`DROP TABLE work_items, records, artifacts, commits, branches, workspaces, installation;
+	inDatabase(t, data, undoM4+`DROP TABLE work_items, records, artifacts, commits, branches, workspaces, installation;
 		ALTER TABLE runs DROP COLUMN ended_at; DELETE FROM schema_migrations WHERE name >= '0005'`)
 	for _, name := range []string{"database-id", "master-key", "blobs", "repositories"} {
 		os.RemoveAll(filepath.Join(data, name))

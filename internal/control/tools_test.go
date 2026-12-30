@@ -341,3 +341,33 @@ func TestServerSecrets(t *testing.T) {
 		t.Errorf("not in usableBy: %v", err)
 	}
 }
+
+func TestImageBytes(t *testing.T) {
+	c, _, ref, talk := toolRun(t)
+	store, err := c.blobs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, _, err := store.Put(strings.NewReader("own"), 100)
+	other, _, err2 := store.Put(strings.NewReader("other"), 100)
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
+	m := result("c1", "pictures")
+	gone := hashOf("gone")[len("sha256:"):]
+	m.ToolResults[0].Images = []model.Image{{Type: "image/png", Hash: own}, {Type: "image/png", Hash: gone}}
+	if err := c.CommitResult(ctx, ref, talk, m); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := c.ImageBytes(ctx, ref, own); err != nil || string(b) != "own" {
+		t.Errorf("%q %v", b, err)
+	}
+	for name, hash := range map[string]string{"TestImageNotOwn": other, "gone": gone, "nonsense": "../x"} {
+		if _, err := c.ImageBytes(ctx, ref, hash); Code(err) != "NotFound" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := c.ImageBytes(ctx, AgentRef{UID: "00000000-0000-0000-0000-000000000000"}, own); Code(err) != "NotFound" {
+		t.Errorf("another agent: %v", err)
+	}
+}

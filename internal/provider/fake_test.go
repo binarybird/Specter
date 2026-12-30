@@ -166,6 +166,8 @@ func grow(t *testing.T, f *fake, p model.Provider, opening ...string) {
 			res := model.ToolResult{CallID: c.ID, Text: fmt.Sprint("result ", i)}
 			if i%5 == 0 {
 				res.Error = "NotFound"
+			} else if i%2 == 0 {
+				res.Images = []model.Image{{Type: "image/png", Bytes: []byte(c.ID)}}
 			}
 			r.Messages = append(r.Messages, model.Message{Role: "tool", ToolResults: []model.ToolResult{res}})
 		}

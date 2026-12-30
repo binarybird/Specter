@@ -349,3 +349,27 @@ func TestAnthropicKey(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// withImages adds one step with images in two results.
+func withImages() model.Request {
+	r := first()
+	png := model.Image{Type: "image/png", Hash: "h", Bytes: []byte("png!")}
+	r.Messages = append(r.Messages,
+		model.Message{Role: "assistant", ToolCalls: []model.ToolCall{{ID: "a", Name: "look", Args: `{"q":"x"}`}, {ID: "b", Name: "look", Args: `{"q":"y"}`}}},
+		model.Message{Role: "tool", ToolResults: []model.ToolResult{{CallID: "a", Text: "two", Images: []model.Image{png, {Type: "image/jpeg", Hash: "gone"}}}}},
+		model.Message{Role: "user", Text: "A message."},
+		model.Message{Role: "tool", ToolResults: []model.ToolResult{{CallID: "b", Images: []model.Image{png}}}})
+	return r
+}
+
+func TestAnthropicImages(t *testing.T) {
+	f := serve(t, stream(says("end_turn", text(0, "Seen."))))
+	if _, _, err := adapter(t, "anthropic", f.URL).Call(t.Context(), withImages()); err != nil {
+		t.Fatal(err)
+	}
+	const png = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cG5nIQ=="}}`
+	sameJSON(t, f.body(t, 0)["messages"].([]any)[2], `{"role":"user","content":[
+		{"type":"tool_result","tool_use_id":"a","is_error":false,"content":[{"type":"text","text":"two"},`+png+`,{"type":"text","text":"(image no longer kept)"}]},
+		{"type":"tool_result","tool_use_id":"b","is_error":false,"content":[`+png+`]},
+		{"type":"text","text":"A message."}]}`)
+}

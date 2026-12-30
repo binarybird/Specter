@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/blob"
 	"specter.dev/specter/internal/mcp"
 	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/spec"
@@ -500,4 +502,32 @@ func (c *Control) AcceptTools(ctx context.Context, by Caller, k spec.Key, names 
 		return done, w.audit(ctx, audit.Entry{Stream: k.Project, Action: "tool.accepted", Outcome: "succeeded",
 			Target: audit.Target{Kind: k.Kind, ID: o.UID, Name: k.Name}, Details: map[string]any{"tools": done, "revision": o.Revision}})
 	})
+}
+
+// ImageBytes reads an image that a tool result in one of the agent's
+// conversations refers to.
+func (c *Control) ImageBytes(ctx context.Context, ref AgentRef, hash string) ([]byte, error) {
+	none := refuse("NotFound", "there is no such image")
+	var own bool
+	wanted, _ := json.Marshal([]any{map[string]any{"images": []any{map[string]any{"hash": hash}}}})
+	if err := c.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM turns t JOIN conversations v ON v.uid = t.conversation_uid
+		WHERE v.agent_uid = $1 AND (t.body->'toolResults')::jsonb @> $2)`, ref.UID, string(wanted)).Scan(&own); err != nil {
+		return nil, err
+	}
+	if !own {
+		return nil, none
+	}
+	store, err := c.blobs()
+	if err != nil {
+		return nil, err
+	}
+	r, err := store.Get(hash)
+	if errors.Is(err, blob.ErrNotFound) {
+		return nil, none
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	return io.ReadAll(io.LimitReader(r, model.MaxImage))
 }
