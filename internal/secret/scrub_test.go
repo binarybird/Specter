@@ -126,3 +126,34 @@ func TestScrubReader(t *testing.T) {
 		t.Errorf("%q %v", got, err)
 	}
 }
+
+func TestPartlyEncoded(t *testing.T) {
+	s := NewScrubber([]Known{{"name", "p@s:s/word!"}, {"percent", "50%41 off+more"}})
+	for in, want := range map[string]string{
+		"x p%40s:s/word! y":      "x [secret:name] y",
+		"p@s%3as%2Fword!":        "[secret:name]",
+		"%70@s:s/word!":          "[secret:name]",
+		"%70%40%73:s/wor%64%21!": "[secret:name]!",
+		"50%41 off+more":         "[secret:percent]",
+		"50%2541+off%2Bmore":     "[secret:percent]",
+		"100% sure":              "100% sure",
+		"%zz %4 %":               "%zz %4 %",
+		"a%20b and p%40s:s/wor%": "a%20b and p%40s:s/wor%",
+	} {
+		if got, _ := s.Text(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+	const text = "before p%40s%3As%2Fword! after"
+	for at := range len(text) {
+		r := io.MultiReader(strings.NewReader(text[:at]), strings.NewReader(text[at:]))
+		if _, err := io.ReadAll(s.Reader(iotest.OneByteReader(r))); !errors.Is(err, ErrFound) {
+			t.Errorf("split at %d: %v", at, err)
+		}
+	}
+	for _, at := range []int{chunk - 1, chunk - 3, chunk - 10, chunk - 17, chunk} {
+		if _, err := io.ReadAll(s.Reader(strings.NewReader(strings.Repeat("x", at) + "p%40s%3As%2Fword!"))); !errors.Is(err, ErrFound) {
+			t.Errorf("at %d: %v", at, err)
+		}
+	}
+}

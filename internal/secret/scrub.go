@@ -23,16 +23,15 @@ const MinLength = 8
 type Scrubber struct {
 	starts  [1 << 16 / 64]uint64 // a bit for the first two bytes of each pattern, which rules out most text quickly
 	at      map[string][]pattern // by the first MinLength bytes, the longest first
-	longest int
+	longest int                  // as text, with every byte percent-encoded
 }
 
 type pattern struct{ text, name string }
 
 // forms lists the ways in which a value may be written.
 func forms(v string) []string {
-	upper, plain, escaped := percent(v, "0123456789ABCDEF"), quote(v, false), quote(v, true)
-	lower := percent(v, "0123456789abcdef")
-	return []string{v, upper, lower, strings.ReplaceAll(upper, "%20", "+"), strings.ReplaceAll(lower, "%20", "+"),
+	plain, escaped := quote(v, false), quote(v, true)
+	return []string{v, strings.ReplaceAll(v, " ", "+"), // percent-encoding is undone while comparing
 		base64.StdEncoding.EncodeToString([]byte(v)), base64.RawStdEncoding.EncodeToString([]byte(v)),
 		base64.URLEncoding.EncodeToString([]byte(v)), base64.RawURLEncoding.EncodeToString([]byte(v)),
 		plain[1 : len(plain)-1], escaped[1 : len(escaped)-1]}
@@ -55,7 +54,7 @@ func NewScrubber(all []Known) *Scrubber {
 		n := int(text[0]) | int(text[1])<<8
 		s.starts[n/64] |= 1 << (n % 64)
 		s.at[text[:MinLength]] = append(s.at[text[:MinLength]], pattern{text, name})
-		s.longest = max(s.longest, len(text))
+		s.longest = max(s.longest, 3*len(text))
 	}
 	for _, ps := range s.at {
 		slices.SortFunc(ps, func(a, b pattern) int { return len(b.text) - len(a.text) })
@@ -63,28 +62,94 @@ func NewScrubber(all []Known) *Scrubber {
 	return s
 }
 
-// next finds the first known value at or after a position.
-func (s *Scrubber) next(in string, from int) (at int, p pattern, found bool) {
+// next finds the first known value at or after a position, and where it ends.
+func (s *Scrubber) next(in string, from int) (at, end int, name string, found bool) {
 	if s == nil || s.longest == 0 {
-		return 0, p, false
+		return 0, 0, "", false
 	}
 	for i := from; i+MinLength <= len(in); i++ {
-		if n := int(in[i]) | int(in[i+1])<<8; s.starts[n/64]&(1<<(n%64)) == 0 {
-			continue
-		}
-		for _, p := range s.at[in[i:i+MinLength]] {
-			if strings.HasPrefix(in[i:], p.text) {
-				return i, p, true
+		if s.starting(in[i], in[i+1]) {
+			for _, p := range s.at[in[i:i+MinLength]] {
+				if strings.HasPrefix(in[i:], p.text) {
+					end, name = i+len(p.text), p.name
+					break
+				}
 			}
 		}
+		// The same with percent-encoding undone, wherever there is any.
+		a, next := unescape(in, i)
+		if b, after := unescape(in, next); s.starting(a, b) && (after > i+2 || strings.IndexByte(in[i:min(len(in), i+3*MinLength)], '%') >= 0) {
+			var first [MinLength]byte
+			n, j := 0, i
+			for ; n < MinLength && j < len(in); n++ {
+				first[n], j = unescape(in, j)
+			}
+			if n == MinLength {
+				for _, p := range s.at[string(first[:])] {
+					if e, ok := matches(in, i, p.text); ok {
+						if e > end {
+							end, name = e, p.name
+						}
+						break
+					}
+				}
+			}
+		}
+		if end > 0 {
+			return i, end, name, true
+		}
 	}
-	return 0, p, false
+	return 0, 0, "", false
+}
+
+func (s *Scrubber) starting(a, b byte) bool {
+	n := int(a) | int(b)<<8
+	return s.starts[n/64]&(1<<(n%64)) != 0
+}
+
+// unescape gives the byte at a position, which %XX may stand for, and where
+// the next one begins. After the end there are zeros.
+func unescape(in string, i int) (byte, int) {
+	if i >= len(in) {
+		return 0, i
+	}
+	if in[i] == '%' && i+2 < len(in) {
+		if a, b := unhex(in[i+1]), unhex(in[i+2]); a >= 0 && b >= 0 {
+			return byte(a<<4 | b), i + 3
+		}
+	}
+	return in[i], i + 1
+}
+
+func unhex(c byte) int {
+	switch {
+	case '0' <= c && c <= '9':
+		return int(c - '0')
+	case 'a' <= c|0x20 && c|0x20 <= 'f':
+		return int(c|0x20-'a') + 10
+	}
+	return -1
+}
+
+// matches compares with percent-encoding undone.
+func matches(in string, i int, text string) (end int, ok bool) {
+	for n := range len(text) {
+		if i >= len(in) {
+			return 0, false
+		}
+		c, next := unescape(in, i)
+		if c != text[n] {
+			return 0, false
+		}
+		i = next
+	}
+	return i, true
 }
 
 // Find names the secret of the first known value in a text.
 func (s *Scrubber) Find(in string) (name string, found bool) {
-	_, p, found := s.next(in, 0)
-	return p.name, found
+	_, _, name, found = s.next(in, 0)
+	return name, found
 }
 
 // Text replaces known values. At any position the longest one counts.
@@ -92,12 +157,12 @@ func (s *Scrubber) Text(in string) (out string, changed bool) {
 	var b strings.Builder
 	done := 0
 	for {
-		i, p, found := s.next(in, done)
+		i, end, name, found := s.next(in, done)
 		if !found {
 			break
 		}
-		b.WriteString(in[done:i] + "[secret:" + p.name + "]")
-		done, changed = i+len(p.text), true
+		b.WriteString(in[done:i] + "[secret:" + name + "]")
+		done, changed = end, true
 	}
 	if !changed {
 		return in, false
