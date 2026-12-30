@@ -20,8 +20,8 @@ type Meta struct {
 	Labels  map[string]string `json:"labels,omitempty"`
 }
 
-// Object is one resource. Spec is *Role, *RuleSet, *ModelEndpoint, *Team or
-// *TeamRun, according to Kind.
+// Object is one resource. Spec is *Role, *RuleSet, *ModelEndpoint, *Team,
+// *TeamRun or *Workspace, according to Kind.
 type Object struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -121,20 +121,20 @@ type EndpointModel struct {
 }
 
 type Team struct {
-	Entrypoint        string        `json:"entrypoint,omitempty"`
-	Plan              []Planned     `json:"plan,omitempty"`
-	Members           []Member      `json:"members"`
-	Groups            []Group       `json:"groups,omitempty"`
-	Hierarchy         []Authority   `json:"hierarchy,omitempty"`
-	MessageTypes      []MessageType `json:"messageTypes,omitempty"`
-	Topics            Later         `json:"topics,omitempty"`
-	Communication     Communication `json:"communication,omitzero"`
-	NoDirectPath      Later         `json:"noDirectPath,omitempty"`
-	Exports           Later         `json:"exports,omitempty"`
-	Workspaces        Later         `json:"workspaces,omitempty"`
-	Parameters        []Parameter   `json:"parameters,omitempty"`
-	RunBudget         Budget        `json:"runBudget,omitzero"`
-	MaxConcurrentRuns Later         `json:"maxConcurrentRuns,omitempty"`
+	Entrypoint        string         `json:"entrypoint,omitempty"`
+	Plan              []Planned      `json:"plan,omitempty"`
+	Members           []Member       `json:"members"`
+	Groups            []Group        `json:"groups,omitempty"`
+	Hierarchy         []Authority    `json:"hierarchy,omitempty"`
+	MessageTypes      []MessageType  `json:"messageTypes,omitempty"`
+	Topics            Later          `json:"topics,omitempty"`
+	Communication     Communication  `json:"communication,omitzero"`
+	NoDirectPath      Later          `json:"noDirectPath,omitempty"`
+	Exports           Later          `json:"exports,omitempty"`
+	Workspaces        []WorkspaceUse `json:"workspaces,omitempty"`
+	Parameters        []Parameter    `json:"parameters,omitempty"`
+	RunBudget         Budget         `json:"runBudget,omitzero"`
+	MaxConcurrentRuns Later          `json:"maxConcurrentRuns,omitempty"`
 }
 
 // RootTask is the name of a run's own task.
@@ -322,14 +322,20 @@ var kinds = map[string]func() any{
 	"ModelEndpoint": func() any { return &ModelEndpoint{} },
 	"Team":          func() any { return &Team{Communication: Communication{Limits: defaultLimits}} },
 	"TeamRun":       func() any { return &TeamRun{Mode: "task", OnSuccess: "keep"} },
+	"Workspace": func() any {
+		return &Workspace{Files: Files{MaxSize: 5 << 30, MaxFileSize: 50 << 20, MergeOn: "commit"},
+			Retention: Retention{Runs: Duration(30 * units['d']), Artifacts: Duration(90 * units['d'])}}
+	},
 }
 
-var laterKinds = map[string]bool{"Task": true, "ToolServer": true, "SandboxProfile": true, "Workspace": true,
+var laterKinds = map[string]bool{"Task": true, "ToolServer": true, "SandboxProfile": true,
 	"Secret": true, "Project": true, "Host": true, "User": true, "AccessGrant": true, "Token": true,
 	"PolicyHook": true, "EventSink": true, "Agent": true}
 
 // Kinds lists the kinds this version accepts.
-func Kinds() []string { return []string{"ModelEndpoint", "Role", "RuleSet", "Team", "TeamRun"} }
+func Kinds() []string {
+	return []string{"ModelEndpoint", "Role", "RuleSet", "Team", "TeamRun", "Workspace"}
+}
 
 // UnmarshalJSON reads an object that was checked before it was stored.
 func (o *Object) UnmarshalJSON(b []byte) error {

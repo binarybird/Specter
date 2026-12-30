@@ -102,6 +102,8 @@ func (v *validator) object() {
 		v.team(s)
 	case *TeamRun:
 		v.run(s)
+	case *Workspace:
+		v.workspace(s)
 	}
 }
 
@@ -217,6 +219,9 @@ func (o *Object) Refs() []Key {
 	case *Team:
 		for _, m := range s.Members {
 			add("Role", m.RoleRef)
+		}
+		for _, u := range s.Workspaces {
+			add("Workspace", u.WorkspaceRef)
 		}
 	case *TeamRun:
 		add("Team", s.TeamRef)

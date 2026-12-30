@@ -1,0 +1,53 @@
+apiVersion: specter/v1alpha1
+kind: ModelEndpoint
+metadata: {name: scripted}
+spec:
+  provider: anthropic
+  models:
+    - {name: test-model}
+---
+apiVersion: specter/v1alpha1
+kind: Role
+metadata: {name: worker}
+spec:
+  description: Works with others in a shared workspace.
+  prompt: {text: You share a workspace with your team.}
+  model: {endpointRef: scripted, name: test-model}
+---
+apiVersion: specter/v1alpha1
+kind: Workspace
+metadata: {name: notes}
+spec:
+  collections:
+    - name: findings
+      guarded: [confirmed]
+      schema:
+        type: object
+        additionalProperties: false
+        required: [claim, source]
+        properties:
+          claim: {type: string}
+          source: {type: string}
+          weight: {type: number}
+          confirmed: {type: boolean}
+          evidence: {type: string, format: specter-artifact}
+---
+apiVersion: specter/v1alpha1
+kind: Team
+metadata: {name: shared}
+spec:
+  entrypoint: lead
+  members:
+    - {name: lead, roleRef: worker}
+    - {name: reader, roleRef: worker, count: 3}
+    - {name: checker, roleRef: worker}
+    - {name: outsider, roleRef: worker}
+  hierarchy:
+    - {supervisor: lead, over: [reader, checker, outsider], powers: [assign, cancel]}
+  workspaces:
+    - workspaceRef: notes
+      access:
+        - {members: [reader], files: read, collections: append, artifacts: write, workLog: claim}
+        - {members: [checker], collections: write, artifacts: read}
+        - {members: [lead], files: write, paths: [/reports]}
+        - {members: [lead], files: read, collections: read, artifacts: read, workLog: read}

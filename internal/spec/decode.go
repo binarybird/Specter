@@ -234,6 +234,11 @@ func defaults(s any) {
 				p.Review.MaxRounds = DefaultMaxRounds
 			}
 		}
+		for i := range s.Workspaces {
+			if s.Workspaces[i].Isolation == "" {
+				s.Workspaces[i].Isolation = "run"
+			}
+		}
 	case *TeamRun:
 		if s.Task != nil && s.Task.Deadline == 0 {
 			s.Task.Deadline = Duration(units['d'])

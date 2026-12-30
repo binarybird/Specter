@@ -136,6 +136,9 @@ func (w *write) createRun(ctx context.Context, k spec.Key, uid string, r *spec.T
 	if err != nil {
 		return err
 	}
+	if len(team.Workspaces) != 0 {
+		return refuse("NotYetSupported", "runs cannot use workspaces in this version")
+	}
 	for _, m := range team.Members {
 		for i := range m.Count.Initial {
 			if _, err := w.Exec(ctx, `INSERT INTO agents (uid, run_uid, member, idx, state) VALUES ($1, $2, $3, $4, 'Idle')`,

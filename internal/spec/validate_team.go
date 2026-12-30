@@ -72,6 +72,7 @@ func (v *validator) team(t *Team) {
 	}
 	v.hierarchy(t, members, names)
 	v.communication(t, names)
+	v.workspaces(t, names)
 	params := map[string]bool{}
 	for i, p := range t.Parameters {
 		if at := fmt.Sprintf("spec.parameters[%d].name", i); !validParameter.MatchString(p.Name) {

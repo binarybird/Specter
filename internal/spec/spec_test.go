@@ -91,7 +91,7 @@ spec:
   teamRef: solo
   task: {input: {text: hi}}
 `
-	workspace := "---\napiVersion: specter/v1alpha1\nkind: Workspace\nmetadata: {name: w}\nspec: {}\n"
+	secret := "---\napiVersion: specter/v1alpha1\nkind: Secret\nmetadata: {name: s}\nspec: {}\n"
 	role2 := "---\napiVersion: specter/v1alpha1\nkind: Role\nmetadata: {name: writer}\nspec:\n  description: again\n  prompt: {text: x}\n  model: {endpointRef: scripted, name: test-model}\n"
 	teamField := func(s string) [2]string {
 		return [2]string{"  entrypoint: writer\n", "  entrypoint: writer\n  " + s + "\n"}
@@ -133,8 +133,8 @@ spec:
 		{"bad schema", [2]string{"{input: {text: hi}}", "{input: {text: hi}, resultSchema: {type: 5}}"}, run, "InvalidValue", "spec.task.resultSchema", ""},
 		{"api version", [2]string{"specter/v1alpha1\nkind: Team", "specter/v2\nkind: Team"}, "", "InvalidValue", "apiVersion", ""},
 		{"unknown kind", [2]string{"kind: Team", "kind: Teem"}, "", "UnknownKind", "kind", ""},
-		{"later kind", [2]string{}, workspace, "NotYetSupported", "kind", ""},
-		{"workspaces", teamField("workspaces: [{workspaceRef: w}]"), "", "NotYetSupported", "spec.workspaces", ""},
+		{"later kind", [2]string{}, secret, "NotYetSupported", "kind", ""},
+		{"exports", teamField("exports: [{name: w}]"), "", "NotYetSupported", "spec.exports", ""},
 		{"tools", roleField("tools: [{serverRef: b, allow: [x]}]"), "", "NotYetSupported", "spec.tools", ""},
 		{"sandbox", roleField("sandbox: {profileRef: p}"), "", "NotYetSupported", "spec.sandbox", ""},
 		{"secrets", roleField("secrets: []"), "", "NotYetSupported", "spec.secrets", ""},
