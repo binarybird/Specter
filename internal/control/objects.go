@@ -140,10 +140,14 @@ func (w *write) applyOne(ctx context.Context, o *spec.Object, ifRevision int64) 
 		}
 		return Change{k, "created", 1}, err
 	}
-	if run, ok := o.Spec.(*spec.TeamRun); ok {
-		if err := w.updateRun(ctx, k, uid, run); err != nil {
-			return Change{}, err
-		}
+	switch s := o.Spec.(type) {
+	case *spec.TeamRun:
+		err = w.updateRun(ctx, k, uid, s)
+	case *spec.Workspace:
+		err = w.changeWorkspace(ctx, k, uid, s)
+	}
+	if err != nil {
+		return Change{}, err
 	}
 	revision++
 	if _, err := w.Exec(ctx, `UPDATE objects SET revision = $2, labels = $3, updated_at = now() WHERE uid = $1`, uid, revision, labels); err != nil {

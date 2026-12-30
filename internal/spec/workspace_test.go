@@ -146,7 +146,7 @@ func TestArtifactRefs(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"evidence":"a1","more":["a2","a3"],"deep":{"file":"a4","text":"a5"},"text":"a6"}`), &record); err != nil {
 		t.Fatal(err)
 	}
-	if got := ArtifactRefs(schema, record); !reflect.DeepEqual(got, []string{"a4", "a1", "a2", "a3"}) {
+	if got := ArtifactRefs(schema, record); !reflect.DeepEqual(got, []ArtifactRef{{"deep.file", "a4"}, {"evidence", "a1"}, {"more[0]", "a2"}, {"more[1]", "a3"}}) {
 		t.Errorf("got %v", got)
 	}
 	if got := ArtifactRefs(schema, map[string]any{"evidence": nil, "more": "a1"}); len(got) != 0 {

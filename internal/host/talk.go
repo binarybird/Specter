@@ -221,7 +221,7 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 	if e.Code == "InvalidResult" {
 		r.result.Error = "ToolInvalidArguments"
 	}
-	if e.Code == "Denied" {
+	if e.Code == "Denied" || e.Code == "FieldGuarded" {
 		r.denied = true
 		err = c.DenyTool(t.ctx, ref, t.UID, call, e.Code, resultMessage(r.result))
 	} else {

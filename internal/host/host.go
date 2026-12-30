@@ -4,6 +4,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +55,10 @@ type Control interface {
 	FileDiff(ctx context.Context, ref control.AgentRef, conversation, workspace, from, to, path string) (string, bool, error)
 	PutArtifact(ctx context.Context, ref control.AgentRef, conversation, workspace, name, typ string, content io.Reader, record func(control.Artifact) model.Message) error
 	ReadArtifact(ctx context.Context, ref control.AgentRef, conversation, workspace, id string, line, lines int) (control.ArtifactText, error)
+	AppendRecord(ctx context.Context, ref control.AgentRef, conversation, workspace, collection string, data json.RawMessage, record func(control.StoredRecord) model.Message) error
+	QueryRecords(ctx context.Context, ref control.AgentRef, conversation, workspace string, q control.Query) ([]control.StoredRecord, bool, error)
+	UpdateRecord(ctx context.Context, ref control.AgentRef, conversation, workspace, id string, revision int, set map[string]any, record func(control.StoredRecord) model.Message) error
+	DeleteRecord(ctx context.Context, ref control.AgentRef, conversation, workspace, id string, revision int, record ...model.Message) error
 
 	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error
 }

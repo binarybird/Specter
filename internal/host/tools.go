@@ -98,7 +98,7 @@ var taskTools = []builtinTool{
 	},
 }
 
-var allTools = slices.Concat(taskTools, assignTools, messageTools, fileAccessTools, artifactTools)
+var allTools = slices.Concat(taskTools, assignTools, messageTools, fileAccessTools, artifactTools, recordTools)
 
 // toolsFor lists what an agent may call in a kind of conversation. It depends
 // only on what the run is pinned to, so it never changes.

@@ -119,33 +119,36 @@ func isGit(name string) bool {
 
 const artifactFormat = "specter-artifact"
 
-// ArtifactRefs lists the values of a record's fields that refer to artifacts.
-func ArtifactRefs(schema json.RawMessage, record map[string]any) []string {
+// ArtifactRef is a field of a record that refers to an artifact.
+type ArtifactRef struct{ Field, ID string }
+
+// ArtifactRefs lists the fields of a record that refer to artifacts.
+func ArtifactRefs(schema json.RawMessage, record map[string]any) []ArtifactRef {
 	var s any
 	if json.Unmarshal(schema, &s) != nil {
 		return nil
 	}
-	return artifactRefs(s, record)
+	return artifactRefs(s, record, "")
 }
 
-func artifactRefs(schema, value any) (refs []string) {
+func artifactRefs(schema, value any, at string) (refs []ArtifactRef) {
 	s, _ := schema.(map[string]any)
 	switch v := value.(type) {
 	case string:
 		if s["format"] == artifactFormat {
-			refs = append(refs, v)
+			refs = append(refs, ArtifactRef{at, v})
 		}
 	case []any:
 		if items, ok := s["items"]; ok {
-			for _, item := range v {
-				refs = append(refs, artifactRefs(items, item)...)
+			for i, item := range v {
+				refs = append(refs, artifactRefs(items, item, fmt.Sprintf("%s[%d]", at, i))...)
 			}
 		}
 	case map[string]any:
 		properties, _ := s["properties"].(map[string]any)
 		for _, name := range sortedKeys(properties) {
 			if field, ok := v[name]; ok {
-				refs = append(refs, artifactRefs(properties[name], field)...)
+				refs = append(refs, artifactRefs(properties[name], field, join(at, name))...)
 			}
 		}
 	}

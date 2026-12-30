@@ -253,6 +253,122 @@ var artifactTools = []builtinTool{
 	},
 }
 
+const (
+	collectionField = `"collection":{"type":"string"}`
+	recordFields    = `"id":{"type":"string","description":"Such as r12"},"revision":{"type":"integer","minimum":1,"description":"The record's revision when you read it"}`
+)
+
+var recordTools = []builtinTool{
+	{
+		Tool: model.Tool{Name: "workspace_query", Description: "Find records in a collection. They come with their author, ID and revision.",
+			Schema: toolSchema(collectionField+`,"where":{"type":"object","description":"Fields and the values they must have; null for a field that is not set"},`+
+				`"sort":{"type":"string","description":"A field; the order in which records were added if left out"},"descending":{"type":"boolean"},`+
+				`"limit":{"type":"integer","minimum":1,"maximum":100,"description":"50 if left out"},"offset":{"type":"integer","minimum":0,"description":"How many to skip"}`, "collection")},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.Collections, "read"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct {
+				Workspace, Collection, Sort string
+				Where                       map[string]any
+				Descending                  bool
+				Limit, Offset               int
+			}
+			if err := u.exactArgs(&in); err != nil {
+				return outcome{}, err
+			}
+			all, more, err := u.c.QueryRecords(ctx, u.ref, u.conv.UID, in.Workspace, control.Query{Collection: in.Collection, Where: in.Where,
+				Sort: in.Sort, Descending: in.Descending, Limit: in.Limit, Offset: in.Offset})
+			return u.answer(ctx, struct {
+				Records []control.StoredRecord `json:"records"`
+				More    bool                   `json:"more,omitempty"`
+			}{list(all), more}, err)
+		},
+	},
+	{
+		Tool: model.Tool{Name: "workspace_append", Description: "Add a record to a collection. Others see it at once.",
+			Schema: toolSchema(collectionField+`,"record":{"type":"object","description":"Must match the collection's JSON Schema"}`, "collection", "record")},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.Collections, "append"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct {
+				Workspace, Collection string
+				Record                json.RawMessage
+			}
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			return outcome{}, u.c.AppendRecord(ctx, u.ref, u.conv.UID, in.Workspace, in.Collection, in.Record, u.recordResult)
+		},
+	},
+	{
+		Tool: model.Tool{Name: "workspace_record_update", Description: "Change some fields of a record.",
+			Schema: toolSchema(recordFields+`,"set":{"type":"object","minProperties":1,"description":"The fields to change, with their new values; null removes a field"}`, "id", "revision", "set")},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.Collections, "write"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct {
+				Workspace, ID string
+				Revision      int
+				Set           map[string]any
+			}
+			if err := u.exactArgs(&in); err != nil {
+				return outcome{}, err
+			}
+			return outcome{}, u.c.UpdateRecord(ctx, u.ref, u.conv.UID, in.Workspace, in.ID, in.Revision, in.Set, u.recordResult)
+		},
+	},
+	{
+		Tool: model.Tool{Name: "workspace_record_delete", Description: "Delete a record for good.",
+			Schema: toolSchema(recordFields, "id", "revision")},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.Collections, "write"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct {
+				Workspace, ID string
+				Revision      int
+			}
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			return outcome{}, u.c.DeleteRecord(ctx, u.ref, u.conv.UID, in.Workspace, in.ID, in.Revision, u.result("Record "+in.ID+" was deleted."))
+		},
+	},
+}
+
+func (u *use) recordResult(r control.StoredRecord) model.Message { return u.result(text(r)) }
+
+// exactArgs reads arguments whose numbers must not lose digits.
+func (u *use) exactArgs(into any) error {
+	d := json.NewDecoder(strings.NewReader(u.call.Args))
+	d.UseNumber()
+	return d.Decode(into)
+}
+
+// collections gives the schemas of the records that an agent can reach. It
+// shows those of the run's start, since the opening must not change.
+func collections(a control.Assignment, workspace string) string {
+	may := func(level string) bool {
+		return policy.Workspace(&a.Team, a.Member, workspace, policy.Collections, level)
+	}
+	if !may("read") {
+		return ""
+	}
+	var b strings.Builder
+	for _, c := range a.Workspaces[workspace].Collections {
+		var schema any
+		json.Unmarshal(c.Schema, &schema) // it was checked when the workspace was applied
+		fmt.Fprintf(&b, "  Records in %s must match this JSON Schema: %s\n", c.Name, text(schema))
+		switch names := strings.Join(c.Guarded, ", "); {
+		case names == "" || !may("append"):
+		case may("write"):
+			fmt.Fprintf(&b, "  Only members who may change records can set these fields: %s\n", names)
+		default:
+			fmt.Fprintf(&b, "  You may not set these fields: %s\n", names)
+		}
+	}
+	return b.String()
+}
+
 // workspaces says which workspaces an agent can use, and what for.
 func workspaces(a control.Assignment, kind string) string {
 	var b strings.Builder
@@ -295,6 +411,7 @@ func workspaces(a control.Assignment, kind string) string {
 			whose = "shared with other runs"
 		}
 		fmt.Fprintf(&b, "- %s (%s): %s\n", u.WorkspaceRef, whose, strings.Join(can, "; "))
+		b.WriteString(collections(a, u.WorkspaceRef))
 	}
 	if b.Len() == 0 {
 		return ""
