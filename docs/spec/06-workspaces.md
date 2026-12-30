@@ -65,7 +65,7 @@ Only work on a task can change a workspace. General and review conversations can
 
 ### Putting files in
 
-`specter workspace push WORKSPACE DIR` commits a folder's files to `main`, and runs that start afterwards begin with them. With `--delete`, files that are not in the folder are removed. It sends regular files only: links, `.git` and `.specter`, which holds the access token, are named and skipped. Pushing the same files again changes nothing.
+`specter workspace push WORKSPACE DIR` commits a folder's files to `main`, and runs that start afterwards begin with them. With `--delete`, files that are not in the folder are removed. It sends regular files only, and names what it skips: links, `.git`, and any data folder of Specter, which holds the access token. Pushing such a folder itself, or one inside it, is refused. Pushing the same files again changes nothing.
 
 ### Merging
 
@@ -189,7 +189,7 @@ Merges, records, artifacts and work log changes publish to `workspace:<name>`. A
 
 At `files.maxSize` or `maxFileSize`, writes fail with `WorkspaceFull` or `FileTooLarge`. `maxSize` applies to the repository on disk, with its history, and separately to all artifacts together. After `retention.runs`, a finished run's branches, records and work log are deleted. `main` and its history never expire. Artifacts are deleted after `retention.artifacts`, unless something still refers to them.
 
-A reference counts only if Specter can recognize it: a record field with `format: specter-artifact`, a task's input or result files, or a `artifact:<id>` link in a Markdown file on `main`. Other text that happens to contain an ID does not. An artifact also stays while the run that made it is unfinished. Retention runs every hour and records what it deleted from a workspace in one audit entry.
+A reference counts only if Specter can recognize it: a record field with `format: specter-artifact`, a task's input or result files, or a `artifact:<id>` link in a Markdown file on `main`. Other text that happens to contain an ID does not. An artifact also stays while the run that made it is unfinished. Retention runs every hour and records what it deleted from a workspace in one audit entry. It also packs repositories that need it, and drops content that no branch has had for a week.
 
 A workspace cannot be deleted while a team or an unfinished run uses it. If it holds anything, that needs `--delete-data`; otherwise the answer is `HasData`.
 

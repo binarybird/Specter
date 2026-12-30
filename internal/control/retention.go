@@ -50,8 +50,8 @@ func (c *Control) Open(ctx context.Context) error {
 	return nil
 }
 
-// removeLeftovers removes repositories that were half made, and those of
-// workspaces that are gone. Nothing else may be running.
+// removeLeftovers removes repositories that were half made, those of workspaces
+// that are gone, and what a kill left in the others. Nothing else may be running.
 func (c *Control) removeLeftovers(ctx context.Context) error {
 	parent := filepath.Dir(c.repoDir("x"))
 	dirs, err := os.ReadDir(parent)
@@ -69,6 +69,8 @@ func (c *Control) removeLeftovers(ctx context.Context) error {
 		}
 		if gone {
 			problems = append(problems, os.RemoveAll(filepath.Join(parent, d.Name())))
+		} else if isRepo {
+			problems = append(problems, gitrepo.Recover(filepath.Join(parent, d.Name())))
 		}
 	}
 	return errors.Join(problems...)
@@ -103,12 +105,17 @@ func (c *Control) retainWorkspace(ctx context.Context, s Stored, now time.Time) 
 	if err != nil {
 		return err
 	}
-	if _, deleted := c.shrunk.LoadAndDelete(s.UID); !gone && !deleted {
-		return nil
+	if _, err := os.Stat(c.repoDir(s.UID)); errors.Is(err, os.ErrNotExist) {
+		return nil // nothing was ever written
 	}
 	repo, err := c.repo(ctx, s.UID)
 	if err != nil {
 		return err
+	}
+	if _, deleted := c.shrunk.LoadAndDelete(s.UID); !gone && !deleted {
+		if untidy, err := repo.Untidy(); err != nil || !untidy {
+			return err
+		}
 	}
 	return repo.Collect(ctx)
 }

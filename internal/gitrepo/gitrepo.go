@@ -28,8 +28,9 @@ var (
 	ErrPattern     = errors.New("invalid pattern")
 )
 
+var commandTime = 30 * time.Second
+
 const (
-	commandTime = 30 * time.Second
 	searchTime  = 10 * time.Second
 	collectTime = 30 * time.Minute
 
@@ -291,24 +292,28 @@ func (r *Repo) Commit(ctx context.Context, parent string, changes []Change, by A
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	index := command{env: []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index")}}
 
 	var entries, written strings.Builder // deletions come first, to make room
 	var paths []string
+	var size int64
 	for i, c := range changes {
 		if c.Delete {
 			fmt.Fprintf(&entries, "0 %040d\t%s\x00", 0, c.Path)
 			continue
 		}
 		name := filepath.Join(tmp, strconv.Itoa(i))
-		if err := write(name, c.Content); err != nil {
+		n, err := write(name, c.Content)
+		if err != nil {
 			return "", err
 		}
+		size += n
 		fmt.Fprintln(&written, name)
 		paths = append(paths, c.Path)
 	}
+	limit := storeTime(size, len(changes))
+	index := command{env: []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index")}, limit: limit}
 	if paths != nil {
-		out, err := r.run(ctx, command{stdin: strings.NewReader(written.String())}, "hash-object", "-w", "--no-filters", "--stdin-paths")
+		out, err := r.run(ctx, command{stdin: strings.NewReader(written.String()), limit: limit}, "hash-object", "-w", "--no-filters", "--stdin-paths")
 		if err != nil {
 			return "", err
 		}
@@ -356,13 +361,18 @@ func (r *Repo) Commit(ctx context.Context, parent string, changes []Change, by A
 	return strings.TrimSpace(out), err
 }
 
-func write(name string, content io.Reader) error {
+// storeTime allows for a slow disk. Git waits until each file is safely on it.
+func storeTime(size int64, files int) time.Duration {
+	return commandTime + time.Duration(size>>20)*200*time.Millisecond + time.Duration(files)*50*time.Millisecond
+}
+
+func write(name string, content io.Reader) (int64, error) {
 	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	_, err = io.Copy(f, content)
-	return errors.Join(err, f.Close())
+	n, err := io.Copy(f, content)
+	return n, errors.Join(err, f.Close())
 }
 
 // List gives the files of a commit by path, or those under some paths. An
@@ -483,6 +493,9 @@ func (r *Repo) Search(ctx context.Context, commit, pattern string, regex bool, p
 				return false, err
 			}
 			line, err := out.ReadString(0)
+			if errors.Is(err, io.EOF) { // git was stopped, as its exit will say
+				return false, nil
+			}
 			if err != nil {
 				return false, err
 			}
@@ -629,17 +642,78 @@ func (r *Repo) Size(ctx context.Context) (total int64, err error) {
 	return total, err
 }
 
+// Recover removes what a stopped program left: files of unfinished commits, and
+// locks that would keep branches from moving. Nothing may be using the repository.
+func Recover(dir string) error {
+	left, err := filepath.Glob(filepath.Join(dir, "tmp-*"))
+	if err != nil {
+		return err
+	}
+	left = append(left, filepath.Join(dir, "packed-refs.lock"))
+	err = filepath.WalkDir(filepath.Join(dir, "refs"), func(name string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(name, ".lock") {
+			left = append(left, name)
+		}
+		return err
+	})
+	problems := []error{err}
+	for _, name := range left {
+		problems = append(problems, os.RemoveAll(name))
+	}
+	return errors.Join(problems...)
+}
+
+const (
+	unusedTime = 7 * 24 * time.Hour // that git keeps what no branch has, as in Collect
+	looseFiles = 500
+	looseSize  = 64 << 20
+)
+
+// Untidy reports whether Collect would save noticeable room or time.
+func (r *Repo) Untidy() (bool, error) {
+	if left, err := r.unfinished(); err != nil || len(left) != 0 {
+		return len(left) != 0, err
+	}
+	objects := filepath.Join(r.dir, "objects")
+	loose, err := filepath.Glob(filepath.Join(objects, "??", "*"))
+	if err != nil || len(loose) > looseFiles {
+		return true, err
+	}
+	var size int64
+	for _, name := range loose {
+		if i, err := os.Stat(name); err == nil {
+			size += i.Size()
+		}
+	}
+	// Git moves what no branch has to a pack with this ending. Once that is old
+	// enough, all of it can go.
+	unused, err := filepath.Glob(filepath.Join(objects, "pack", "*.mtimes"))
+	if err != nil {
+		return false, err
+	}
+	return size > looseSize || slices.ContainsFunc(unused, func(name string) bool { return olderThan(name, unusedTime) }), nil
+}
+
+func olderThan(name string, age time.Duration) bool {
+	i, err := os.Stat(name)
+	return err == nil && time.Since(i.ModTime()) > age
+}
+
+// unfinished finds folders of commits that must have been interrupted.
+func (r *Repo) unfinished() ([]string, error) {
+	all, err := filepath.Glob(filepath.Join(r.dir, "tmp-*"))
+	return slices.DeleteFunc(all, func(dir string) bool { return !olderThan(dir, 24*time.Hour) }), err
+}
+
 // Collect packs the repository, and drops what no branch has used for a week,
 // with what interrupted commits left.
 func (r *Repo) Collect(ctx context.Context) error {
-	left, err := filepath.Glob(filepath.Join(r.dir, "tmp-*"))
+	left, err := r.unfinished()
 	if err != nil {
 		return err
 	}
 	for _, dir := range left {
-		if i, err := os.Stat(dir); err == nil && time.Since(i.ModTime()) > time.Hour {
-			os.RemoveAll(dir)
-		}
+		os.RemoveAll(dir)
 	}
 	_, err = r.run(ctx, command{limit: collectTime}, "gc", "--quiet", "--prune=7.days.ago")
 	return err

@@ -67,6 +67,9 @@ func (c *Control) Apply(ctx context.Context, by Caller, objs []*spec.Object, o A
 			e.Fields = problems
 			return nil, e
 		}
+		if err := w.lockRuns(ctx, objs); err != nil {
+			return nil, err
+		}
 		// Runs go last, because they pin what the same apply defines.
 		ordered := slices.Clone(objs)
 		slices.SortStableFunc(ordered, func(a, b *spec.Object) int { return isRun(a) - isRun(b) })
@@ -84,6 +87,23 @@ func (c *Control) Apply(ctx context.Context, by Caller, objs []*spec.Object, o A
 		}
 		return changes, nil
 	})
+}
+
+// lockRuns locks the runs that an apply may change before anything else, since
+// agents lock their run and then its workspace.
+func (w *write) lockRuns(ctx context.Context, objs []*spec.Object) error {
+	var projects, names []string
+	for _, o := range objs {
+		if k := o.Key(); k.Kind == "TeamRun" {
+			projects, names = append(projects, k.Project), append(names, k.Name)
+		}
+	}
+	if names == nil {
+		return nil
+	}
+	_, err := w.Exec(ctx, `SELECT FROM runs r JOIN objects o USING (uid) WHERE o.kind = 'TeamRun'
+		AND (o.project, o.name) IN (SELECT * FROM unnest($1::text[], $2::text[])) ORDER BY r.uid FOR UPDATE OF r`, projects, names)
+	return err
 }
 
 func isRun(o *spec.Object) int {

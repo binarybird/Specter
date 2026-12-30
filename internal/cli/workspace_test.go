@@ -303,3 +303,18 @@ func TestDeleteData(t *testing.T) {
 	want(t, specter("delete", "workspace", "notes", "--delete-data"), 0, "deleted")
 	want(t, specter("get", "workspace", "notes"), 1)
 }
+
+// Specter's own folder holds the token, whatever it is called and however it is given.
+func TestPushNeverSendsTheToken(t *testing.T) {
+	startShared(t)
+	dir := folder(t, map[string]string{"a.md": "one\n", ".specter/token": "secret", ".specter/deep/x": "secret", ".git/config": "secret",
+		"data/database-id": "1", "data/token": "secret", "data/deep/x": "secret"})
+	t.Chdir(dir)
+	os.Symlink(".specter", "link")
+	for _, given := range []string{".specter", ".specter/", ".specter/deep", "link", ".git", "data", "data/deep"} {
+		want(t, specter("workspace", "push", "notes", given), 1, "never")
+	}
+	want(t, specter("workspace", "push", "notes", "."), 0, "1 file", "skipped data")
+	t.Chdir(filepath.Join(dir, ".specter"))
+	want(t, specter("workspace", "push", "notes", "."), 1, "never")
+}

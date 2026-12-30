@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"specter.dev/specter/internal/audit"
@@ -239,4 +240,39 @@ func TestAuditOutage(t *testing.T) {
 	}
 	repair()
 	apply(t, c, "2", changed)
+}
+
+// Agents lock their run and then a workspace. An apply that changes both must
+// do the same, or the two could wait for each other.
+func TestApplyLocksRunsFirst(t *testing.T) {
+	c, pool := sharing(t)
+	changed := sharedYAML(t, "metadata: {name: notes}", "metadata: {name: notes, labels: {a: b}}") + "\n---\n" +
+		strings.Replace(sharedRun("r1"), "spec: {", "spec: {paused: true, ", 1)
+	objs := decode(t, changed)
+	agent, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agent.Rollback(ctx)
+	if _, err := agent.Exec(ctx, `SELECT FROM runs FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	applied := make(chan error, 1)
+	go func() {
+		_, err := c.Apply(ctx, by("both"), objs, ApplyOptions{})
+		applied <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); number(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the apply does not wait for the run")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := agent.Exec(ctx, `SELECT FROM workspaces FOR UPDATE NOWAIT`); err != nil {
+		t.Errorf("the apply has the workspace while it waits for the run: %v", err)
+	}
+	agent.Rollback(ctx)
+	if err := <-applied; err != nil {
+		t.Error(err)
+	}
 }

@@ -1,10 +1,12 @@
 package gitrepo
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 var by = Author{Name: "r1/writer-0", Task: "t-1"}
@@ -361,5 +364,105 @@ func TestBranches(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(r.dir, "tmp-*")); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+// slowGit puts a script before git that runs some lines for one command.
+func slowGit(t *testing.T, command, lines string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = %s ]; then\n%s\nfi\nexec %s \"$@\"\n", command, lines, real)
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// The time that git may take grows with what it has to store.
+func TestLargeCommitHasTime(t *testing.T) {
+	r := open(t)
+	slowGit(t, "hash-object", "sleep 1")
+	before := commandTime
+	commandTime = 500 * time.Millisecond
+	defer func() { commandTime = before }()
+	var many []Change
+	for i := range 100 {
+		many = append(many, files(fmt.Sprint(i), "x")...)
+	}
+	for what, cs := range map[string][]Change{"many files": many, "a large file": files("a", strings.Repeat("x", 20<<20))} {
+		if _, err := r.Commit(t.Context(), "", cs, by, "m"); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if _, err := r.Commit(t.Context(), "", files("a", "x"), by, "m"); err == nil {
+		t.Error("a small commit has no limit")
+	}
+}
+
+// A search may be stopped in the middle of a match.
+func TestSearchStopped(t *testing.T) {
+	r := open(t)
+	c := commit(t, r, "", files("a", "x\n"))
+	slowGit(t, "grep", `printf 'c:a\0001'; kill -9 $$`)
+	if _, _, err := r.Search(t.Context(), c, "x", true, nil, 10); !errors.Is(err, ErrPattern) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestUntidy(t *testing.T) {
+	untidy := func(r *Repo) bool {
+		t.Helper()
+		got, err := r.Untidy()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	r := open(t)
+	c := commit(t, r, "", files("a", "a"))
+	if err := os.Mkdir(filepath.Join(r.dir, "tmp-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if untidy(r) {
+		t.Error("a small repository, with a commit going on")
+	}
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	os.Chtimes(filepath.Join(r.dir, "tmp-1"), old, old)
+	if !untidy(r) {
+		t.Error("an interrupted commit is overlooked")
+	}
+	random := make([]byte, looseSize+1)
+	rand.NewChaCha8([32]byte{}).Read(random)
+	big := commit(t, r, c, []Change{{Path: "big", Content: bytes.NewReader(random)}}) // on no branch
+	os.Chtimes(filepath.Join(r.dir, "tmp-1"), time.Now(), time.Now())
+	if !untidy(r) {
+		t.Error("a large loose file is overlooked")
+	}
+	os.Chtimes(filepath.Join(r.dir, "tmp-1"), old, old)
+	if err := errors.Join(r.SetBranch(t.Context(), "main", c), r.Collect(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(r.dir, "tmp-*")); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+	if _, err := r.Stat(t.Context(), big, "big"); err != nil {
+		t.Errorf("dropped too early: %v", err)
+	}
+	unused, _ := filepath.Glob(filepath.Join(r.dir, "objects", "pack", "*.mtimes"))
+	if len(unused) == 0 {
+		t.Skip("this version of git keeps unused objects apart")
+	}
+	if untidy(r) {
+		t.Error("it would be packed again and again")
+	}
+	for _, name := range unused {
+		os.Chtimes(name, old, old)
+	}
+	if !untidy(r) {
+		t.Error("unused content is never dropped")
 	}
 }

@@ -366,6 +366,9 @@ func (c *cli) wsPush(args []string) error {
 	} else if !i.IsDir() {
 		return fmt.Errorf("%s is not a folder", rest[1])
 	}
+	if err := mayPush(rest[1]); err != nil {
+		return err
+	}
 	root, err := os.OpenRoot(rest[1]) // links in it cannot lead out of it
 	if err != nil {
 		return err
@@ -439,6 +442,32 @@ func (c *cli) fits(ws string, root *os.Root, files []string) error {
 	return nil
 }
 
+// private reports whether a folder is Git's or Specter's. The file is in every
+// data folder, whatever its name.
+func private(name string, hasFile func(string) bool) bool {
+	name = strings.ToLower(name)
+	return name == ".git" || name == client.Folder || hasFile("database-id")
+}
+
+// mayPush refuses a folder that is private or lies in one.
+func mayPush(dir string) error {
+	dir, err := filepath.Abs(dir)
+	if err == nil {
+		dir, err = filepath.EvalSymlinks(dir)
+	}
+	if err != nil {
+		return err
+	}
+	for at := dir; ; at = filepath.Dir(at) {
+		if private(filepath.Base(at), func(name string) bool { _, err := os.Lstat(filepath.Join(at, name)); return err == nil }) {
+			return fmt.Errorf("%s belongs to Git or Specter, and may hold a token, so it is never pushed", at)
+		}
+		if at == filepath.Dir(at) {
+			return nil
+		}
+	}
+}
+
 // pushable lists the regular files in a folder. Specter's own folder holds a
 // token, and Git's holds history, so they never go.
 func pushable(dir fs.FS) (files, skipped []string, err error) {
@@ -446,10 +475,16 @@ func pushable(dir fs.FS) (files, skipped []string, err error) {
 		if err != nil {
 			return err
 		}
-		base := strings.ToLower(d.Name())
+		inside := func(name string) bool {
+			if !d.IsDir() {
+				return false
+			}
+			_, err := fs.Stat(dir, path+"/"+name)
+			return err == nil
+		}
 		switch {
 		case path == ".":
-		case base == ".git" || base == client.Folder:
+		case private(d.Name(), inside):
 			skipped = append(skipped, path)
 			if d.IsDir() {
 				return fs.SkipDir

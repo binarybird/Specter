@@ -2,6 +2,8 @@ package control
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"specter.dev/specter/internal/db/dbtest"
 	"specter.dev/specter/internal/gitrepo"
+	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -290,6 +293,70 @@ func TestLeftovers(t *testing.T) {
 		if _, err := os.Stat(dir); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// What a kill leaves inside a repository does not take room or block a branch.
+func TestLeftoversInRepository(t *testing.T) {
+	c, pool := sharing(t, writers...)
+	a := workerOf(t, c, "r1", "a")
+	rev := mustSave(t, c, a, "x", "one", "")
+	dir := c.repoDir(workspaceUID(t, c))
+	left := filepath.Join(dir, "tmp-123")
+	lock := filepath.Join(dir, "refs", "heads", "run", "r1.lock")
+	if err := errors.Join(os.Mkdir(left, 0o700), os.WriteFile(filepath.Join(left, "0"), []byte("x"), 0o600), os.WriteFile(lock, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	mustSave(t, c, a, "x", "two", rev) // Git's own branch cannot follow
+	c = New(pool, c.data)
+	if err := c.Open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{left, lock} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Errorf("%s is still there", name)
+		}
+	}
+	repo, err := c.repo(ctx, workspaceUID(t, c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.Branches(ctx); err != nil || got["run/r1"] != load(t, c, a, "x").Commit {
+		t.Errorf("branches %v, %v", got, err)
+	}
+}
+
+// Shared files are packed too, although no branch ever goes.
+func TestSharedRepositoryIsPacked(t *testing.T) {
+	c, _ := sharing(t, append(writers, "workspaceRef: notes\n", "workspaceRef: notes\n      isolation: none\n")...)
+	a := workerOf(t, c, "r1", "a")
+	for i := range 3 {
+		var many []FileChange
+		for j := range 200 {
+			many = append(many, FileChange{Path: fmt.Sprintf("d%d/f%d", i, j), Text: fmt.Sprint(i, j)})
+		}
+		if err := c.CommitFiles(ctx, a.AgentRef, a.conv, "notes", many, "many", func(string, []gitrepo.File) model.Message {
+			return model.Message{Role: "tool", Text: "saved"}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loose := func() int {
+		all, err := filepath.Glob(filepath.Join(c.repoDir(workspaceUID(t, c)), "objects", "??", "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(all)
+	}
+	if n := loose(); n < 600 {
+		t.Fatalf("only %d loose objects", n)
+	}
+	retain(t, c, time.Now())
+	if n := loose(); n != 0 {
+		t.Errorf("%d loose objects are left", n)
+	}
+	if got := load(t, c, a, "d2/f7").Text; got != "2 7" {
+		t.Errorf("got %q", got)
 	}
 }
 
