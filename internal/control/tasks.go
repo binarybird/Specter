@@ -465,6 +465,9 @@ func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason stri
 		return err
 	}
 	w.changed = true
+	if err := w.releaseClaims(ctx, t.UID); err != nil {
+		return err
+	}
 	subtasks, err := getTasks(ctx, w, `t.parent_uid = $1 AND`+unfinished+`ORDER BY t.position`, t.UID)
 	if err != nil {
 		return err

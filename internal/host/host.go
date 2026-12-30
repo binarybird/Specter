@@ -59,6 +59,10 @@ type Control interface {
 	QueryRecords(ctx context.Context, ref control.AgentRef, conversation, workspace string, q control.Query) ([]control.StoredRecord, bool, error)
 	UpdateRecord(ctx context.Context, ref control.AgentRef, conversation, workspace, id string, revision int, set map[string]any, record func(control.StoredRecord) model.Message) error
 	DeleteRecord(ctx context.Context, ref control.AgentRef, conversation, workspace, id string, revision int, record ...model.Message) error
+	ClaimWork(ctx context.Context, ref control.AgentRef, conversation, workspace string, names []string, record func([]control.WorkItem) model.Message) error
+	FinishWork(ctx context.Context, ref control.AgentRef, conversation, workspace string, done []control.Finished, record ...model.Message) error
+	ReleaseWork(ctx context.Context, ref control.AgentRef, conversation, workspace string, names []string, record ...model.Message) error
+	ListWork(ctx context.Context, ref control.AgentRef, conversation, workspace, prefix, state string) ([]control.WorkItem, bool, error)
 
 	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error
 }

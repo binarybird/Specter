@@ -344,6 +344,80 @@ func (u *use) exactArgs(into any) error {
 	return d.Decode(into)
 }
 
+const workNames = `"names":{"type":"array","items":{"type":"string","minLength":1,"maxLength":200},"minItems":1,"maxItems":100}`
+
+var workLogTools = []builtinTool{
+	{
+		Tool: model.Tool{Name: "work_list", Description: "See which work your team has claimed or finished, by whom and with what result.",
+			Schema: toolSchema(`"prefix":{"type":"string","description":"How the names start"},"state":{"type":"string","enum":["claimed","done"]}`)},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.WorkLog, "read"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct{ Workspace, Prefix, State string }
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			all, more, err := u.c.ListWork(ctx, u.ref, u.conv.UID, in.Workspace, in.Prefix, in.State)
+			return u.answer(ctx, struct {
+				Items []control.WorkItem `json:"items"`
+				More  bool               `json:"more,omitempty"`
+			}{list(all), more}, err)
+		},
+	},
+	{
+		Tool: model.Tool{Name: "work_claim", Description: "Claim work before you start it, so that nobody else does it too. For each item, the answer says whether it is yours, or who has claimed or finished it. Do only what is yours.",
+			Schema: toolSchema(workNames, "names")},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.WorkLog, "claim"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct {
+				Workspace string
+				Names     []string
+			}
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			return outcome{}, u.c.ClaimWork(ctx, u.ref, u.conv.UID, in.Workspace, in.Names, func(all []control.WorkItem) model.Message {
+				return u.result(text(struct {
+					Items []control.WorkItem `json:"items"`
+				}{all}))
+			})
+		},
+	},
+	{
+		Tool: model.Tool{Name: "work_done", Description: "Mark work that you claimed as done, each with a short result or a reference to a record, file or artifact.",
+			Schema: toolSchema(`"items":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","properties":{"name":{"type":"string"},"result":{"type":"string"}},"required":["name","result"],"additionalProperties":false}}`, "items")},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.WorkLog, "claim"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct {
+				Workspace string
+				Items     []control.Finished
+			}
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			return outcome{}, u.c.FinishWork(ctx, u.ref, u.conv.UID, in.Workspace, in.Items, u.result("Marked as done."))
+		},
+	},
+	{
+		Tool: model.Tool{Name: "work_release", Description: "Give up work that you claimed and will not finish, so that others can take it.",
+			Schema: toolSchema(workNames, "names")},
+		AuditActions: []string{"tool.denied"},
+		Offered:      canUse(policy.WorkLog, "claim"),
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct {
+				Workspace string
+				Names     []string
+			}
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			return outcome{}, u.c.ReleaseWork(ctx, u.ref, u.conv.UID, in.Workspace, in.Names, u.result("Released."))
+		},
+	},
+}
+
 // collections gives the schemas of the records that an agent can reach. It
 // shows those of the run's start, since the opening must not change.
 func collections(a control.Assignment, workspace string) string {

@@ -39,10 +39,10 @@ func smallRun(name, extra string) string {
 	return "apiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: " + name + "}\nspec: {teamRef: small, task: {input: {text: Say hello}}" + extra + "}\n"
 }
 
-func planned(t *testing.T, teamSpec, runExtra string) (*Control, *pgxpool.Pool) {
+func planned(t *testing.T, teamSpec, runExtra string, replace ...string) (*Control, *pgxpool.Pool) {
 	t.Helper()
 	c, pool := setup(t)
-	apply(t, c, "defs", small(t, teamSpec))
+	apply(t, c, "defs", small(t, teamSpec, replace...))
 	apply(t, c, "run", decode(t, smallRun("r1", runExtra)))
 	return c, pool
 }

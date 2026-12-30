@@ -219,3 +219,22 @@ func TestRecordChanges(t *testing.T) {
 		t.Errorf("%+v", res)
 	}
 }
+
+func TestWorkLogTools(t *testing.T) {
+	names := []string{"work_claim", "work_done", "work_release", "work_list"}
+	for _, tt := range []struct{ member, kind, want string }{{"reader", "task", "work_list work_claim work_done work_release"}, {"reader", "general", "work_list"},
+		{"lead", "task", "work_list"}, {"checker", "task", ""}, {"outsider", "task", ""}} {
+		if got := workspaceTools(sharedAgent(t, tt.member), tt.kind, names...); got != tt.want {
+			t.Errorf("%s, %s: %s", tt.member, tt.kind, got)
+		}
+	}
+	r := startShared(t, leadOnly+`[{name: work_claim, args: {names: [x, y]}}, {name: work_done, args: {items: [{name: X, result: see r1}]}}, {name: work_release, args: {names: [y]}}, {name: work_release, args: {names: [x]}}]}
+`+leadOnly+`[{name: work_list, args: {state: done}}]}
+`+done, "workLog: read", "workLog: claim")
+	r.succeeds()
+	res := r.results("r1/lead-0")
+	if len(res) < 5 || strings.Count(res[0].Text, `"yours":true`) != 2 || res[1].Error != "" || res[2].Error != "" || res[3].Error != "NotHeld" ||
+		!strings.Contains(res[4].Text, `"result":"see r1"`) || strings.Contains(res[4].Text, `"name":"y"`) {
+		t.Errorf("%+v", res)
+	}
+}
