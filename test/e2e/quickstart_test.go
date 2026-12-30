@@ -15,7 +15,7 @@ import (
 func quickstart(t *testing.T, script string) (output map[string]string) {
 	t.Helper()
 	root, _ := filepath.Abs("../..")
-	readme, err := os.ReadFile(filepath.Join(root, "README"))
+	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
