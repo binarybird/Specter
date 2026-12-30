@@ -39,6 +39,7 @@ var kindOf = func() map[string]string {
 const (
 	project   = "/v1/projects/{project}"
 	workspace = project + "/workspaces/{name}"
+	secrets   = project + "/secrets/{name}"
 )
 
 var routes = []route{
@@ -67,6 +68,8 @@ var routes = []route{
 	{"GET " + workspace + "/artifacts/{id}", []string{"artifact.read"}, artifact},
 	{"GET " + workspace + "/work", []string{"workspace.read"}, work},
 	{"GET " + workspace + "/usage", nil, usage},
+	{"PUT " + secrets + "/values/{key}", []string{"secret.set", "object.applied"}, setSecret},
+	{"GET " + secrets + "/check", nil, checkSecret},
 	{"GET " + project + "/audit", []string{"audit.queried"}, auditList},
 	{"GET " + project + "/audit/{id}", []string{"audit.queried"}, auditGet},
 }
@@ -93,11 +96,11 @@ func invalid(message string) error {
 
 // Object is the public form of a stored object.
 type Object struct {
-	APIVersion string             `json:"apiVersion"`
-	Kind       string             `json:"kind"`
-	Metadata   Metadata           `json:"metadata"`
-	Spec       any                `json:"spec"`
-	Status     *control.RunStatus `json:"status,omitempty"`
+	APIVersion string   `json:"apiVersion"`
+	Kind       string   `json:"kind"`
+	Metadata   Metadata `json:"metadata"`
+	Spec       any      `json:"spec"`
+	Status     any      `json:"status,omitempty"`
 }
 
 type Metadata struct {

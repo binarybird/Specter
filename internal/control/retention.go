@@ -44,6 +44,9 @@ func (c *Control) Open(ctx context.Context) error {
 	case had != id:
 		return fmt.Errorf("the data folder %s belongs to another database: use that database, or another folder", c.data)
 	}
+	if err := c.openMaster(ctx); err != nil {
+		return err
+	}
 	if err := errors.Join(c.removeLeftovers(ctx), c.RestoreBranches(ctx)); err != nil {
 		c.Log.Error("some branches in Git may be behind; what agents and users see is right all the same", "error", err)
 	}

@@ -180,11 +180,12 @@ func (c *Control) agentOf(ctx context.Context, k spec.Key, agent string) (Run, A
 	if err != nil {
 		return Run{}, AgentStatus{}, err
 	}
-	if s.Status == nil {
+	r, ok := s.Status.(*RunStatus)
+	if !ok {
 		return Run{}, AgentStatus{}, errors.New("the run has no status")
 	}
-	a, err := findAgent(ctx, c.db, s.Status.Run, agent)
-	return s.Status.Run, a, err
+	a, err := findAgent(ctx, c.db, r.Run, agent)
+	return r.Run, a, err
 }
 
 // ContactsOf lists whom an agent, named without its run, may message now.

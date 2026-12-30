@@ -188,7 +188,11 @@ func (c *Control) CanSend(ctx context.Context, run spec.Key, from, to, kind, typ
 	if err != nil {
 		return none, err
 	}
-	p, err := loadSnapshot(ctx, c.db, s.Status.Snapshot)
+	r, ok := s.Status.(*RunStatus)
+	if !ok {
+		return none, refuse("InvalidRequest", "%s is not a run", run)
+	}
+	p, err := loadSnapshot(ctx, c.db, r.Snapshot)
 	if err != nil {
 		return none, err
 	}

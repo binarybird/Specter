@@ -3,6 +3,7 @@ package dbtest
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"os"
@@ -98,4 +99,32 @@ func BreakAudit(t *testing.T, pool *pgxpool.Pool) (repair func()) {
 	t.Helper()
 	Exec(t, OwnerURL(pool), "REVOKE INSERT ON audit_entries FROM specter_app")
 	return func() { Exec(t, OwnerURL(pool), "GRANT INSERT ON audit_entries TO specter_app") }
+}
+
+// Holding lists the columns of all tables that hold a text, whether as text or
+// as bytes.
+func Holding(t *testing.T, pool *pgxpool.Pool, text string) []string {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := pool.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Table, Column string }])
+	if err != nil || len(columns) < 50 {
+		t.Fatalf("found %d columns: %v", len(columns), err)
+	}
+	var found []string
+	for _, c := range columns {
+		var yes bool
+		column := pgx.Identifier{c.Column}.Sanitize()
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+pgx.Identifier{c.Table}.Sanitize()+` WHERE strpos(`+column+`::text, $1) > 0 OR strpos(`+column+`::text, $2) > 0)`,
+			text, hex.EncodeToString([]byte(text))).Scan(&yes); err != nil {
+			t.Fatal(err)
+		}
+		if yes {
+			found = append(found, c.Table+"."+c.Column)
+		}
+	}
+	return found
 }

@@ -82,7 +82,7 @@ func status(t *testing.T, c *Control, name string) *RunStatus {
 	if err != nil || s.Status == nil {
 		t.Fatalf("%+v, %v", s, err)
 	}
-	return s.Status
+	return s.Status.(*RunStatus)
 }
 
 func root(s *RunStatus) Task {

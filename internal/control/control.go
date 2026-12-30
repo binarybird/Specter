@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/blob"
+	"specter.dev/specter/internal/secret"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -29,6 +30,8 @@ type Control struct {
 	data  string
 	blobs func() (*blob.Store, error)
 	turns turnstile // for changes to files
+
+	master *secret.Master // set by Open
 
 	shrunk sync.Map // workspaces with branches that went since Retain last looked
 

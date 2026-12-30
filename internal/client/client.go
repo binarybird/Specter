@@ -62,11 +62,16 @@ func FromEnv() (*Client, error) {
 	return c, nil
 }
 
+// Bytes is a body that is sent as it is.
+type Bytes []byte
+
 // Do makes a call. A change that gets no clear answer is sent again with the
 // same key, so that it happens once.
 func (c *Client) Do(ctx context.Context, method, path string, body, into any) error {
 	var sent []byte
-	if body != nil {
+	if b, ok := body.(Bytes); ok {
+		sent = b
+	} else if body != nil {
 		var err error
 		if sent, err = json.Marshal(body); err != nil {
 			return err

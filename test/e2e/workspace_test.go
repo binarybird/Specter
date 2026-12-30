@@ -312,15 +312,16 @@ func TestOldDataFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(ctx, `DROP TABLE work_items, records, artifacts, commits, branches, workspaces, installation;
-		ALTER TABLE runs DROP COLUMN ended_at; DELETE FROM schema_migrations WHERE name >= '0005'`); err != nil {
+	if _, err := conn.Exec(ctx, `DROP TABLE work_items, records, artifacts, commits, branches, workspaces, installation, secret_values, secret_versions;
+		ALTER TABLE runs DROP COLUMN ended_at; ALTER TABLE agents DROP COLUMN message;
+		ALTER TABLE conversations DROP COLUMN view_from, DROP COLUMN context_tokens, DROP COLUMN edits; DELETE FROM schema_migrations WHERE name >= '0005'`); err != nil {
 		t.Fatal(err)
 	}
 	conn.Close(ctx)
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"database-id", "blobs", "repositories"} {
+	for _, name := range []string{"database-id", "master-key", "blobs", "repositories"} {
 		os.RemoveAll(filepath.Join(data, name))
 	}
 

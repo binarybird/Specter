@@ -136,7 +136,7 @@ func TestOneBadAgent(t *testing.T) {
 	key.Name = "r2"
 	r.until("the other run succeeds", func(*control.RunStatus) bool {
 		s, err := r.Get(ctx, key)
-		return err == nil && s.Status.Phase == "Succeeded"
+		return err == nil && s.Status.(*control.RunStatus).Phase == "Succeeded"
 	})
 	if s := r.status(); s.Phase != "Running" {
 		t.Errorf("status %+v", s)

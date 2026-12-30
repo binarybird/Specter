@@ -37,6 +37,8 @@ var Actions = map[string]ActionSpec{
 	"audit.queried":        {[]string{"filter"}},
 	"token.created":        {},
 	"auth.failed":          {},
+	"secret.set":           {[]string{"key", "change"}},
+	"secret.deleted":       {[]string{"key"}},
 }
 
 var outcomes = map[string]bool{"allowed": true, "denied": true, "succeeded": true, "failed": true, "unknown": true}

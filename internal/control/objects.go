@@ -33,7 +33,7 @@ type Stored struct {
 	CreatedAt time.Time   `json:"createdAt"`
 	UpdatedAt time.Time   `json:"updatedAt"`
 	Object    spec.Object `json:"object"`
-	Status    *RunStatus  `json:"status,omitempty"`
+	Status    any         `json:"status,omitempty"` // *RunStatus or *SecretStatus
 }
 
 // Apply stores all of the objects, or none.
@@ -195,6 +195,8 @@ func (w *write) applyOne(ctx context.Context, o *spec.Object, ifRevision int64) 
 			err = w.createRun(ctx, k, uid, s)
 		case *spec.Workspace:
 			err = w.createWorkspace(ctx, uid)
+		case *spec.Secret:
+			err = w.secretsChanged(ctx, k.Project)
 		}
 		return Change{k, "created", 1}, err
 	}
@@ -203,6 +205,8 @@ func (w *write) applyOne(ctx context.Context, o *spec.Object, ifRevision int64) 
 		err = w.updateRun(ctx, k, uid, s)
 	case *spec.Workspace:
 		err = w.changeWorkspace(ctx, k, uid, s)
+	case *spec.Secret:
+		err = w.keepKeys(ctx, k, uid, s.Keys)
 	}
 	if err != nil {
 		return Change{}, err
@@ -260,10 +264,28 @@ func get(ctx context.Context, q queryer, k spec.Key) (Stored, error) {
 
 func (c *Control) Get(ctx context.Context, k spec.Key) (Stored, error) {
 	s, err := get(ctx, c.db, k)
-	if err == nil && k.Kind == "TeamRun" {
-		s.Status, err = c.runStatus(ctx, s.UID)
+	if err == nil {
+		err = c.addStatus(ctx, &s)
 	}
 	return s, err
+}
+
+func (c *Control) addStatus(ctx context.Context, s *Stored) error {
+	switch s.Object.Kind {
+	case "TeamRun":
+		status, err := c.runStatus(ctx, s.UID)
+		if err == nil {
+			s.Status = status
+		}
+		return err
+	case "Secret":
+		status, err := c.secretStatus(ctx, *s)
+		if err == nil {
+			s.Status = status
+		}
+		return err
+	}
+	return nil
 }
 
 // List returns a project's objects of one kind, by name.
@@ -274,10 +296,10 @@ func (c *Control) List(ctx context.Context, project, kind string) ([]Stored, err
 	}
 	all, err := pgx.CollectRows(rows, scanStored)
 	for i := range all {
-		if err != nil || kind != "TeamRun" {
+		if err != nil {
 			break
 		}
-		all[i].Status, err = c.runStatus(ctx, all[i].UID)
+		err = c.addStatus(ctx, &all[i])
 	}
 	return all, err
 }
@@ -324,6 +346,10 @@ func (c *Control) Delete(ctx context.Context, by Caller, k spec.Key, data bool) 
 				return none, err
 			}
 			folder = c.repoDir(s.UID)
+		case "Secret":
+			if err := w.keepKeys(ctx, k, s.UID, nil); err != nil {
+				return none, err
+			}
 		}
 		if _, err := w.Exec(ctx, `DELETE FROM objects WHERE uid = $1`, s.UID); err != nil {
 			return none, err

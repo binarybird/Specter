@@ -143,7 +143,7 @@ func (r *rig) status() *control.RunStatus {
 	if err != nil {
 		r.Fatal(err)
 	}
-	return s.Status
+	return s.Status.(*control.RunStatus)
 }
 
 func (r *rig) until(what string, ok func(*control.RunStatus) bool) *control.RunStatus {
