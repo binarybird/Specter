@@ -200,7 +200,7 @@ func (b *builtin) resume(ctx context.Context, m Opened) error {
 		return b.cut(ctx, t)
 	case len(t.inbox) > 0:
 		return b.callModel(ctx, t, "")
-	case m.Resting, last < 0 && m.Kind == "general": // which begins with a message
+	case m.Resting, len(m.History) == 0 && m.Kind == "general": // which begins with a message
 		t.resting = true
 		return nil
 	case last < 0 || len(m.History[last].ToolCalls) > 0:

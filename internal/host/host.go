@@ -34,6 +34,7 @@ type Control interface {
 	Turns(ctx context.Context, conversation string) ([]model.Message, error)
 	Reserve(ctx context.Context, ref control.AgentRef, conversation string, estimate spec.Budget) (control.Reservation, error)
 	CommitReply(ctx context.Context, ref control.AgentRef, reservation string, appended []model.Message, read []string, reply model.Message, u *model.Usage, active time.Duration) (control.Committed, error)
+	CommitSummary(ctx context.Context, ref control.AgentRef, reservation, summary string, u *model.Usage, active time.Duration) (model.Message, error)
 	CommitFailure(ctx context.Context, ref control.AgentRef, reservation string, lost bool, active time.Duration) error
 	CommitResult(ctx context.Context, ref control.AgentRef, conversation string, m model.Message) error
 	FinishTask(ctx context.Context, ref control.AgentRef, conversation string, r control.Result, record ...model.Message) error

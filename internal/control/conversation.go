@@ -294,9 +294,18 @@ func canBeTaken(ctx context.Context, q queryer, t Task) (yes bool, err error) {
 	return yes, err
 }
 
-// Turns returns a conversation in order.
+// Turns returns what the model still sees of a conversation, in order.
 func (c *Control) Turns(ctx context.Context, conversation string) ([]model.Message, error) {
-	rows, err := c.db.Query(ctx, `SELECT body FROM turns WHERE conversation_uid = $1 ORDER BY seq`, conversation)
+	return turnsFrom(ctx, c.db, conversation, `(SELECT view_from FROM conversations WHERE uid = $1)`)
+}
+
+// allTurns also returns what summaries have replaced.
+func allTurns(ctx context.Context, q queryer, conversation string) ([]model.Message, error) {
+	return turnsFrom(ctx, q, conversation, `0`)
+}
+
+func turnsFrom(ctx context.Context, q queryer, conversation, first string) ([]model.Message, error) {
+	rows, err := q.Query(ctx, `SELECT body FROM turns WHERE conversation_uid = $1 AND seq >= `+first+` ORDER BY seq`, conversation)
 	if err != nil {
 		return nil, err
 	}

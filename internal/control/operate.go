@@ -168,7 +168,7 @@ func (c *Control) Transcripts(ctx context.Context, by Caller, k spec.Key, agent 
 		return nil, err
 	}
 	for i := range all {
-		if all[i].Turns, err = c.Turns(ctx, all[i].UID); err != nil {
+		if all[i].Turns, err = allTurns(ctx, c.db, all[i].UID); err != nil {
 			return nil, err
 		}
 	}

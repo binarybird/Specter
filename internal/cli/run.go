@@ -215,6 +215,9 @@ func stuckTask(run string, t control.Task) string {
 		}
 		return fmt.Sprintf("task %s has reached %s, which is fixed for this run. Cancel it with `%s`, raise the limit, and start another run", t.Name, limitText(*t.Limit), cancel)
 	}
+	if t.Reason == control.ContextFull {
+		return fmt.Sprintf("task %s no longer fits into its model's context window. Cancel it with `specter task cancel %s/%s`, then give smaller tasks or use a model with a larger window", t.Name, run, t.Name)
+	}
 	return fmt.Sprintf("task %s is blocked: %s. Help it with `specter task resume %s/%s \"what it needs\"`", t.Name, t.Why(), run, t.Name)
 }
 

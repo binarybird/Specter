@@ -129,6 +129,7 @@ func TestResume(t *testing.T) {
 		"unanswered call":        {[]model.Message{say("a"), use("1", "2"), results("1")}, ToolCall{Conversation: "t", Call: call("2")}},
 		"answered":               {[]model.Message{use("1"), results("1")}, ModelCall{Conversation: "t"}},
 		"stopped":                {[]model.Message{say("a")}, ModelCall{Conversation: "t", Append: []model.Message{reminder}}},
+		"after a summary":        {[]model.Message{{Role: "user", Text: "s", Summary: true}}, ModelCall{Conversation: "t"}},
 		"stopped after reminder": {[]model.Message{say("a"), reminder, say("b")}, TaskUpdate{Conversation: "t", State: "Blocked", Reason: "NoProgress"}},
 		"progress since":         {[]model.Message{say("a"), reminder, use("1"), results("1"), say("b")}, ModelCall{Conversation: "t", Append: []model.Message{reminder}}},
 	} {

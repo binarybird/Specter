@@ -15,8 +15,10 @@ import (
 
 // steps gives prepared outcomes in order, whatever the request.
 type steps struct {
-	mu   sync.Mutex
-	list []step
+	mu     sync.Mutex
+	list   []step
+	before func(n int) // runs during the nth call
+	n      int
 }
 
 type step struct {
@@ -31,12 +33,22 @@ func (s *steps) Call(context.Context, model.Request) (model.Message, *model.Usag
 	if len(s.list) == 0 {
 		return model.Message{}, nil, errors.New("no more steps")
 	}
+	if s.before != nil {
+		s.before(s.n)
+	}
+	s.n++
 	next := s.list[0]
 	s.list = s.list[1:]
 	return next.reply, next.usage, next.err
 }
 
 func startSteps(t *testing.T, list ...step) *rig {
+	t.Helper()
+	return startStepsWith(t, nil, list...)
+}
+
+// startStepsWith sets what happens during calls before any is made.
+func startStepsWith(t *testing.T, before func(r *rig, n int), list ...step) *rig {
 	t.Helper()
 	var r *rig
 	ready := make(chan struct{})
@@ -46,7 +58,11 @@ func startSteps(t *testing.T, list ...step) *rig {
 			return r.model, nil
 		}
 	})
-	r.model.Provider = &steps{list: list}
+	s := &steps{list: list}
+	if before != nil {
+		s.before = func(n int) { before(r, n) }
+	}
+	r.model.Provider = s
 	close(ready)
 	return r
 }

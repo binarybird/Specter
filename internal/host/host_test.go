@@ -297,7 +297,7 @@ func TestBudgetPauses(t *testing.T) {
 }
 
 func TestBudgetWarning(t *testing.T) {
-	r := start(t, "  - {toolCalls: [{name: fly}], usage: {tokens: 850000}}\n  - {toolCalls: [{name: fly}]}\n  - {toolCalls: [{name: fly}]}\n"+done, nil)
+	r := startWith(t, "  - {toolCalls: [{name: fly}], usage: {tokens: 100000}}\n  - {toolCalls: [{name: fly}]}\n  - {toolCalls: [{name: fly}]}\n"+done, "{turns: 10, tokens: 120000}", func(*Options) {})
 	r.succeeds()
 	reqs := r.model.requests()
 	n := 0

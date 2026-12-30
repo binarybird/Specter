@@ -154,8 +154,8 @@ func (v *validator) role(r *Role) {
 	if r.MaxConcurrentTasks < 1 {
 		v.add("spec.maxConcurrentTasks", "InvalidValue", "must be at least 1")
 	}
-	if r.Context.CompactAt != 0.8 {
-		v.add("spec.context.compactAt", "NotYetSupported", "conversations are not summarized in this version")
+	if at := r.Context.CompactAt; !(at >= 0.2 && at <= 0.9) {
+		v.add("spec.context.compactAt", "InvalidValue", "must be from 0.2 to 0.9")
 	}
 	if r.Restart.MaxRestarts < 0 {
 		v.add("spec.restart.maxRestarts", "InvalidValue", "must not be negative")

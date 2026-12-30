@@ -22,6 +22,9 @@ type ToolResult struct {
 	Error  string `json:"error,omitempty"` // a stable code, or empty on success
 }
 
+// CutOff is the text of a reply that was cut off before it said anything.
+const CutOff = "(cut off)"
+
 // Message is one step of a conversation. Role is user, assistant or tool.
 type Message struct {
 	Role        string       `json:"role"`
@@ -31,6 +34,7 @@ type Message struct {
 
 	Raw       json.RawMessage `json:"raw,omitempty"`       // the provider's own form of a reply, sent back as it is
 	Reasoning string          `json:"reasoning,omitempty"` // reasoning that the provider wants back as text
+	Summary   bool            `json:"summary,omitempty"`   // it replaces all turns before it, which stay stored
 	Cut       bool            `json:"cut,omitempty"`       // the reply reached its size limit, and so has no tool calls
 }
 

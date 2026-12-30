@@ -240,7 +240,7 @@ func (r *openAIReply) message() (m model.Message, err error) {
 	case "length":
 		m.Cut, m.Reasoning = true, ""
 		if m.Text == "" {
-			m.Text = "(cut off)"
+			m.Text = model.CutOff
 		}
 		return m, nil
 	case "content_filter":

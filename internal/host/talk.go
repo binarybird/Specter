@@ -2,7 +2,6 @@ package host
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -72,9 +71,12 @@ func (t *talk) busy() bool { return t.calling || t.acting || t.next != nil || le
 func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 	a, c := t.a, t.a.h.Control
 	tools := toolList(t.allowed)
-	history, edits, dropped := t.history, t.edits, false
+	history, edits, caching := t.history, t.edits, t.caching
+	dropped := false // Raw parts, once
+	tooLong := false // the provider says that the conversation does not fit
+	summaries := 0   // calls for one that said nothing
 	for start, n := time.Now(), 1; ; n++ {
-		r, err := c.Reserve(t.ctx, a.ref, t.UID, t.estimate(m.Append))
+		r, err := c.Reserve(t.ctx, a.ref, t.UID, t.estimate(history, m.Append, caching))
 		if err != nil {
 			return nil, err
 		}
@@ -102,20 +104,56 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			edits = r.Edits
 		}
 		add := slices.Clone(m.Append)
-		if t.Kind == "general" && len(m.Read) > 0 && !t.said(tasks) {
+		if t.Kind == "general" && (len(m.Read) > 0 || shortened(history)) && !said(history, tasks) {
 			add = append([]model.Message{{Role: "user", Text: tasks}}, add...)
 		}
 		for _, l := range r.Near {
-			if !t.warned(l) {
+			if !warned(history, l) {
 				add = append(add, warning(l))
+			}
+		}
+		// A summary covers what is stored. What is new comes after it.
+		next, size := t.plan(r.Context, history, add, tooLong)
+		if next == giveUp {
+			if err := c.CommitFailure(t.ctx, a.ref, r.ID, false, 0); err != nil {
+				return nil, err
+			}
+			return t.stop(control.ContextFull, model.Failure{Message: contextFull})
+		}
+		limit := replyLimit(a.Assignment)
+		if next == summarize {
+			add = []model.Message{{Role: "user", Text: summaryRequest}}
+			if left := a.Endpoint.Window(a.Role.Model.Name) - size; left > 0 {
+				limit = min(limit, left)
 			}
 		}
 		req := model.Request{Model: a.Role.Model.Name, Effort: a.Role.Model.Effort, System: t.opening, Tools: tools,
 			Messages: slices.Concat([]model.Message{firstMessage(t.Conversation)}, history, add), Key: key,
-			MaxOutput: replyLimit(a.Assignment), Parameters: a.Role.Model.Parameters}
+			MaxOutput: limit, Parameters: a.Role.Model.Parameters}
 		began := time.Now()
 		reply, usage, err := a.model.Call(t.ctx, req)
 		active := time.Since(began)
+		if err == nil && next == summarize {
+			tooLong = false
+			text := strings.TrimSpace(reply.Text)
+			if text == "" || reply.Cut && text == model.CutOff {
+				if err := c.CommitFailure(t.ctx, a.ref, r.ID, true, active); err != nil {
+					return nil, err
+				}
+				if summaries++; summaries == 2 {
+					return t.stop(control.ContextFull, model.Failure{Message: "the model did not summarize the conversation"})
+				}
+				tooLong = true
+				continue
+			}
+			m, err := c.CommitSummary(t.ctx, a.ref, r.ID, text, usage, active)
+			if err != nil {
+				return nil, err
+			}
+			history, caching = []model.Message{m}, false // and the next reservation makes it read this again
+			a.h.Log.Info("conversation summarized", "agent", a.Address, "tokens", size)
+			continue
+		}
 		if err == nil {
 			reply = repair(reply, history)
 			out, err := c.CommitReply(t.ctx, a.ref, r.ID, add, m.Read, reply, usage, active)
@@ -146,7 +184,11 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			case model.Refused:
 				return t.stop(control.ModelRefused, f)
 			case model.TooLong:
-				return t.stop(control.ContextFull, f)
+				if next != summarize && lastReply(history) >= 0 {
+					tooLong = true
+					continue
+				}
+				return t.stop(control.ContextFull, model.Failure{Message: contextFull})
 			}
 			return called{talk: t, pause: "ModelError", why: control.Halt{Message: f.Message}}, nil
 		}
@@ -171,8 +213,13 @@ func replyLimit(a control.Assignment) int64 {
 	if known, ok := model.Lookup(a.Endpoint.Provider, a.Role.Model.Name); ok {
 		n = min(n, known.MaxOutput)
 	}
+	if window := a.Endpoint.Window(a.Role.Model.Name); window > 0 {
+		n = min(n, max(1, window-threshold(a, window))) // what a conversation just short of a summary leaves free
+	}
 	return n
 }
+
+const contextFull = "the conversation does not fit into the model's context window, even with a summary"
 
 // failure gives a call's error with a message that people may see.
 func failure(err error) model.Failure {
@@ -224,7 +271,7 @@ func repair(m model.Message, history []model.Message) model.Message {
 		switch id := c.ID; {
 		case id == "" || here[id]:
 			c.ID, m.Raw = uuid.NewString(), nil // no result could be matched to it
-		case before[id]:
+		case before[id] || shortened(history): // earlier IDs are out of sight, so any may be taken
 			c.ID, c.WireID = uuid.NewString(), id
 			here[id] = true
 		default:
@@ -246,17 +293,17 @@ func (t *talk) block(reason string, over *control.Limit) (any, error) {
 }
 
 // said reports whether the last summary of the agent's tasks was this one.
-func (t *talk) said(tasks string) bool {
-	for i := len(t.history) - 1; i >= 0; i-- {
-		if m := t.history[i]; m.Role == "user" && strings.HasPrefix(m.Text, tasksPrefix) {
+func said(history []model.Message, tasks string) bool {
+	for i := len(history) - 1; i >= 0; i-- {
+		if m := history[i]; m.Role == "user" && strings.HasPrefix(m.Text, tasksPrefix) {
 			return m.Text == tasks
 		}
 	}
 	return false
 }
 
-func (t *talk) warned(l control.Limit) bool {
-	for _, m := range t.history {
+func warned(history []model.Message, l control.Limit) bool {
+	for _, m := range history {
 		if m.Role == "user" && strings.HasPrefix(m.Text, warningPrefix(l)) {
 			return true
 		}
@@ -266,22 +313,17 @@ func (t *talk) warned(l control.Limit) bool {
 
 // estimate guesses the next call's use, at 4 bytes a token. Input the provider
 // has cached is left out, because it does not count as tokens.
-func (t *talk) estimate(add []model.Message) spec.Budget {
-	size := func(m any) int64 { b, _ := json.Marshal(m); return int64(len(b)) / 4 }
-	last := len(t.history) - 1
-	for last >= 0 && t.history[last].Role != "assistant" {
-		last--
-	}
-	input := size(add)
-	if t.caching && last >= 0 {
-		input += size(t.history[last:])
+func (t *talk) estimate(history, add []model.Message, caching bool) spec.Budget {
+	input := tokensOf(add)
+	if last := lastReply(history); caching && last >= 0 {
+		input += tokensOf(history[last:])
 	} else {
-		input += size(t.opening) + size(toolList(t.allowed)) + size(firstMessage(t.Conversation)) + size(t.history)
+		input += tokensOf(t.opening) + tokensOf(toolList(t.allowed)) + tokensOf(firstMessage(t.Conversation)) + tokensOf(history)
 	}
 	var output int64
-	for i, seen := len(t.history)-1, 0; i >= 0 && seen < 3; i-- {
-		if t.history[i].Role == "assistant" {
-			output = max(output, size(t.history[i]))
+	for i, seen := len(history)-1, 0; i >= 0 && seen < 3; i-- {
+		if history[i].Role == "assistant" {
+			output = max(output, tokensOf(history[i]))
 			seen++
 		}
 	}

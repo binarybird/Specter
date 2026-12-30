@@ -138,7 +138,7 @@ spec:
 		{"tools", roleField("tools: [{serverRef: b, allow: [x]}]"), "", "NotYetSupported", "spec.tools", ""},
 		{"sandbox", roleField("sandbox: {profileRef: p}"), "", "NotYetSupported", "spec.sandbox", ""},
 		{"secrets", roleField("secrets: []"), "", "NotYetSupported", "spec.secrets", ""},
-		{"compaction", roleField("context: {compactAt: 0.5}"), "", "NotYetSupported", "spec.context.compactAt", ""},
+		{"compaction", roleField("context: {compactAt: 0.95}"), "", "InvalidValue", "spec.context.compactAt", ""},
 		{"service", runField("mode: service"), run, "NotYetSupported", "spec.mode", ""},
 	}
 	for _, tt := range tests {

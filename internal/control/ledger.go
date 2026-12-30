@@ -58,6 +58,7 @@ type Reservation struct {
 	Over *Limit
 	Near []Limit
 
+	Context    int64 // tokens in the conversation's last call, or 0 if unknown
 	KeyVersion int64 // of the project's secrets; a key from an earlier one is out of date
 	Edits      int64 // of the conversation; if the host counts fewer, it reads the turns again
 }
@@ -198,7 +199,7 @@ func (c *Control) Reserve(ctx context.Context, ref AgentRef, conversation string
 		if _, err := w.Exec(ctx, `UPDATE conversations SET resting = false WHERE uid = $1 AND resting`, conversation); err != nil {
 			return err
 		}
-		if err := w.QueryRow(ctx, `SELECT edits FROM conversations WHERE uid = $1`, conversation).Scan(&r.Edits); err != nil {
+		if err := w.QueryRow(ctx, `SELECT edits, context_tokens FROM conversations WHERE uid = $1`, conversation).Scan(&r.Edits, &r.Context); err != nil {
 			return err
 		}
 		if r.KeyVersion, err = secretVersion(ctx, w, run.Project); err != nil {
@@ -224,6 +225,13 @@ func (c *Control) CommitReply(ctx context.Context, ref AgentRef, reservation str
 		}
 		stored, err := w.storeTurns(ctx, ref, conversation, append(append([]model.Message{}, appended...), reply))
 		if err != nil {
+			return err
+		}
+		var size int64
+		if u != nil {
+			size = u.Tokens + u.CachedTokens
+		}
+		if _, err := w.Exec(ctx, `UPDATE conversations SET context_tokens = $2 WHERE uid = $1`, conversation, size); err != nil {
 			return err
 		}
 		out.Added, out.Reply = stored[:len(appended)], stored[len(appended)]

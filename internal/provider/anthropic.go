@@ -148,7 +148,7 @@ func anthropicReply(m anthropic.Message, args map[int64]*strings.Builder, finish
 	if out.Cut {
 		kept = kept[:last]
 		if out.Text == "" {
-			out.Text = "(cut off)"
+			out.Text = model.CutOff
 			return out, nil
 		}
 	}
