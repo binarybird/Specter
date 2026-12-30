@@ -235,7 +235,7 @@ func (c *Control) CommitReply(ctx context.Context, ref AgentRef, reservation str
 				return err
 			}
 		}
-		if len(reply.ToolCalls) > 0 {
+		if len(reply.ToolCalls) > 0 || reply.Cut {
 			return nil
 		}
 		t := talk{uid: conversation}

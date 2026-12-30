@@ -50,8 +50,8 @@ func TestScriptChoosesByHistory(t *testing.T) {
 
 func TestScriptExhausted(t *testing.T) {
 	_, _, err := load(t, script).Call(context.Background(), after(2))
-	var temporary *TemporaryError
-	if err == nil || errors.As(err, &temporary) || !strings.Contains(err.Error(), "reply 3") {
+	var f *Failure
+	if !errors.As(err, &f) || f.Kind != Permanent || !strings.Contains(f.Message, "reply 3") {
 		t.Errorf("got %v", err)
 	}
 }
@@ -60,14 +60,14 @@ func TestScriptErrorsHappenOnce(t *testing.T) {
 	p := load(t, "replies:\n  - {error: temporary}\n  - {text: ok}\n  - {error: permanent}\n  - {text: later}\n")
 	ctx := context.Background()
 	_, _, err := p.Call(ctx, after(0))
-	var temporary *TemporaryError
-	if !errors.As(err, &temporary) {
+	var f *Failure
+	if !errors.As(err, &f) || f.Kind != Temporary {
 		t.Fatalf("got %v", err)
 	}
 	if m, u, err := p.Call(ctx, after(0)); err != nil || m.Text != "ok" || u != nil {
 		t.Errorf("%+v %v %v", m, u, err)
 	}
-	if _, _, err := p.Call(ctx, after(1)); err == nil || errors.As(err, &temporary) {
+	if _, _, err := p.Call(ctx, after(1)); !errors.As(err, &f) || f.Kind != Permanent {
 		t.Errorf("got %v", err)
 	}
 	if m, _, err := p.Call(ctx, after(1)); err != nil || m.Text != "later" {
@@ -152,5 +152,21 @@ func TestScriptPattern(t *testing.T) {
 	}
 	if _, err := LoadScript(strings.NewReader("replies:\n  - {pattern: '(', text: a}\n")); err == nil {
 		t.Error("a broken pattern was accepted")
+	}
+}
+
+func TestScriptOutcomes(t *testing.T) {
+	ctx := context.Background()
+	p := load(t, "replies:\n  - {error: refused}\n  - {error: tooLong}\n  - {error: badHistory}\n  - {text: half, cut: true, reasoning: why, toolCalls: [{name: x, id: mine}]}\n")
+	for _, kind := range []FailureKind{Refused, TooLong, BadHistory} {
+		_, _, err := p.Call(ctx, after(0))
+		var f *Failure
+		if !errors.As(err, &f) || f.Kind != kind || f.Message == "" {
+			t.Errorf("%v, want kind %d", err, kind)
+		}
+	}
+	m, _, err := p.Call(ctx, after(0))
+	if err != nil || !m.Cut || m.Reasoning != "why" || m.ToolCalls[0].ID != "mine" {
+		t.Errorf("%+v %v", m, err)
 	}
 }

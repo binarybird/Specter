@@ -335,6 +335,36 @@ func (w *write) storeTurns(ctx context.Context, ref AgentRef, conversation strin
 	return stored, err
 }
 
+// DropRaw forgets the provider's own form of a conversation's replies, which it
+// no longer accepts. Their texts and tool calls stay.
+func (c *Control) DropRaw(ctx context.Context, ref AgentRef, conversation string) error {
+	return c.inConversation(ctx, ref, conversation, func(w *write, _ Run, _ talk) error {
+		rows, err := w.Query(ctx, `SELECT seq, body FROM turns WHERE conversation_uid = $1`, conversation)
+		if err != nil {
+			return err
+		}
+		type turn struct {
+			Seq  int64
+			Body model.Message
+		}
+		turns, err := pgx.CollectRows(rows, pgx.RowToStructByPos[turn])
+		if err != nil {
+			return err
+		}
+		for _, t := range turns {
+			if t.Body.Raw == nil {
+				continue
+			}
+			t.Body.Raw = nil
+			if _, err := w.Exec(ctx, `UPDATE turns SET body = $3 WHERE conversation_uid = $1 AND seq = $2`, conversation, t.Seq, t.Body); err != nil {
+				return err
+			}
+		}
+		_, err = w.Exec(ctx, `UPDATE conversations SET edits = edits + 1 WHERE uid = $1`, conversation)
+		return err
+	})
+}
+
 // CommitResult adds the results of tool calls.
 func (c *Control) CommitResult(ctx context.Context, ref AgentRef, conversation string, m model.Message) error {
 	return c.inConversation(ctx, ref, conversation, func(w *write, _ Run, _ talk) error {

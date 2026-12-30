@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/engine"
 	"specter.dev/specter/internal/model"
@@ -71,7 +72,7 @@ func (t *talk) busy() bool { return t.calling || t.acting || t.next != nil || le
 func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 	a, c := t.a, t.a.h.Control
 	tools := toolList(t.allowed)
-	history, edits := t.history, t.edits
+	history, edits, dropped := t.history, t.edits, false
 	for start, n := time.Now(), 1; ; n++ {
 		r, err := c.Reserve(t.ctx, a.ref, t.UID, t.estimate(m.Append))
 		if err != nil {
@@ -115,7 +116,7 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 		reply, usage, err := a.model.Call(t.ctx, req)
 		active := time.Since(began)
 		if err == nil {
-			reply.Role = "assistant"
+			reply = repair(reply, history)
 			out, err := c.CommitReply(t.ctx, a.ref, r.ID, add, m.Read, reply, usage, active)
 			return called{talk: t, history: append(append(history, out.Added...), out.Reply), edits: out.Edits, read: m.Read, reply: out.Reply, reminder: out.Reminder, cached: usage != nil && usage.CachedTokens > 0}, err
 		}
@@ -126,16 +127,30 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			}
 			return nil, errors.Join(t.ctx.Err(), err)
 		}
-		if err := c.CommitFailure(t.ctx, a.ref, r.ID, errors.Is(err, context.DeadlineExceeded), active); err != nil {
+		f := failure(err)
+		if err := c.CommitFailure(t.ctx, a.ref, r.ID, f.Lost, active); err != nil {
 			return nil, err
 		}
-		var temporary *model.TemporaryError
-		if !errors.As(err, &temporary) || time.Since(start) > retryFor {
+		if f.Kind == model.BadHistory && !dropped {
+			a.h.Log.Warn("the provider rejects its own earlier replies; sending their text instead", "agent", a.Address, "error", err)
+			dropped = true
+			if err := c.DropRaw(t.ctx, a.ref, t.UID); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if f.Kind != model.Temporary || time.Since(start) > retryFor {
 			a.h.Log.Error("model call failed", "agent", a.Address, "error", err)
-			return called{talk: t, pause: "ModelError"}, nil
+			switch f.Kind {
+			case model.Refused:
+				return t.stop(control.ModelRefused, f)
+			case model.TooLong:
+				return t.stop(control.ContextFull, f)
+			}
+			return called{talk: t, pause: "ModelError", why: control.Halt{Message: f.Message}}, nil
 		}
 		select {
-		case <-time.After(max(temporary.After, a.h.Backoff(n))):
+		case <-time.After(max(f.After, a.h.Backoff(n))):
 		case <-a.halt:
 			return called{talk: t, failed: true}, nil // the run is paused, or was for a moment
 		case <-t.ctx.Done():
@@ -144,9 +159,74 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 	}
 }
 
+// failure gives a call's error with a message that people may see.
+func failure(err error) model.Failure {
+	f := model.Failure{Lost: errors.Is(err, context.DeadlineExceeded)}
+	if known := (*model.Failure)(nil); errors.As(err, &known) {
+		f = *known
+	}
+	if f.Message == "" {
+		f.Message = "the model call failed; the log says more"
+	}
+	if r := []rune(f.Message); len(r) > maxMessage {
+		f.Message = string(r[:maxMessage-1]) + "…"
+	}
+	return f
+}
+
+const maxMessage = 500 // characters
+
+// stop ends a conversation's work for a reason that another try does not
+// change. Without a task to block, the agent itself has to stop.
+func (t *talk) stop(reason string, f model.Failure) (any, error) {
+	if t.Kind == "general" {
+		return called{talk: t, pause: reason, why: control.Halt{Message: f.Message}}, nil
+	}
+	err := t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason)
+	return called{talk: t, failed: true, pause: pauseReason(err)}, unlessPaused(err)
+}
+
+// repair makes a reply fit to store. Results and messages are found by the ID of
+// their tool call, so each ID must be new in its conversation.
+func repair(m model.Message, history []model.Message) model.Message {
+	m.Role = "assistant"
+	if m.Cut {
+		if len(m.ToolCalls) > 0 {
+			m.ToolCalls, m.Raw = nil, nil
+		}
+		return m
+	}
+	before, here := map[string]bool{}, map[string]bool{}
+	for _, h := range history {
+		for _, c := range h.ToolCalls {
+			before[c.ID] = true
+			before[c.WireID] = true
+		}
+	}
+	m.ToolCalls = slices.Clone(m.ToolCalls)
+	for i := range m.ToolCalls {
+		c := &m.ToolCalls[i]
+		switch id := c.ID; {
+		case id == "" || here[id]:
+			c.ID, m.Raw = uuid.NewString(), nil // no result could be matched to it
+		case before[id]:
+			c.ID, c.WireID = uuid.NewString(), id
+			here[id] = true
+		default:
+			here[id] = true
+		}
+	}
+	return m
+}
+
 // block records that the conversation cannot go on by itself.
 func (t *talk) block(reason string, over *control.Limit) (any, error) {
-	err := t.a.h.Control.BlockTask(t.ctx, t.a.ref, t.UID, reason, over)
+	var err error
+	if reason == control.ReplyTooLong {
+		err = t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason)
+	} else {
+		err = t.a.h.Control.BlockTask(t.ctx, t.a.ref, t.UID, reason, over)
+	}
 	return acted{talk: t, silent: true, pause: pauseReason(err)}, unlessPaused(err)
 }
 

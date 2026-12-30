@@ -17,10 +17,15 @@ type talk struct {
 	waiting map[string]bool // tool calls without a result
 	resting bool
 	rest    bool   // a tool result said to rest
+	cuts    int    // replies in a row that reached their size limit
 	nudge   string // the reminder that the last model call ended with
 	inbox   []Deliver
 	taken   []Deliver // read by the model call in progress
 }
+
+const cutNotice = "Your reply reached the size limit and was cut off, so none of its tool calls ran. Continue in smaller steps."
+
+const maxCuts = 3
 
 // NewBuiltin returns the engine that runs a model in a loop: call the model,
 // run the tools it asks for, repeat.
@@ -72,6 +77,11 @@ func (b *builtin) handle(ctx context.Context, m ToEngine) error {
 			return nil
 		}
 		t.taken = nil
+		if m.Reply.Cut {
+			t.cuts++
+			return b.cut(ctx, t)
+		}
+		t.cuts = 0
 		return b.replied(ctx, t, m.Reply.ToolCalls, m.Reminder)
 	case ToolResult:
 		t := b.talks[m.Conversation]
@@ -105,6 +115,31 @@ func (b *builtin) callModel(ctx context.Context, t *talk, reminder string) error
 	t.taken, t.inbox = t.inbox, nil
 	t.resting, t.rest, t.nudge = false, false, reminder
 	return b.port.Send(ctx, c)
+}
+
+// cut asks for the rest of a reply, unless that keeps failing.
+func (b *builtin) cut(ctx context.Context, t *talk) error {
+	if t.cuts < maxCuts || len(t.inbox) > 0 {
+		return b.callModel(ctx, t, cutNotice)
+	}
+	t.cuts, t.resting = 0, true
+	return b.port.Send(ctx, TaskUpdate{Conversation: t.id, State: "Blocked", Reason: "ReplyTooLong"})
+}
+
+// cutsAtEnd counts the replies in a row that were cut off, up to the last one.
+func cutsAtEnd(history []model.Message) (n int) {
+	told := true
+	for i := len(history) - 1; i >= 0; i-- {
+		switch m := history[i]; {
+		case m.Role == "assistant" && (!m.Cut || !told):
+			return n
+		case m.Role == "assistant":
+			n, told = n+1, false
+		case m.Text == cutNotice:
+			told = true
+		}
+	}
+	return n
 }
 
 // replied acts on a reply, given its tool calls that have no result yet.
@@ -160,6 +195,9 @@ func (b *builtin) resume(ctx context.Context, m Opened) error {
 	case len(open) > 0:
 		t.rest = m.Resting
 		return b.replied(ctx, t, open, "")
+	case last >= 0 && m.History[last].Cut && !m.Resting:
+		t.cuts = cutsAtEnd(m.History)
+		return b.cut(ctx, t)
 	case len(t.inbox) > 0:
 		return b.callModel(ctx, t, "")
 	case m.Resting, last < 0 && m.Kind == "general": // which begins with a message

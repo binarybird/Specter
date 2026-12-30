@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,17 +30,22 @@ type scriptReply struct {
 	Pattern   pattern `yaml:"pattern"` // a regular expression that it must match too
 	Text      string  `yaml:"text"`
 	ToolCalls []struct {
+		ID   string         `yaml:"id"` // made up if empty
 		Name string         `yaml:"name"`
 		Args map[string]any `yaml:"args"`
 		Raw  string         `yaml:"raw"` // used instead of args, to send something malformed
 	} `yaml:"toolCalls"`
-	Usage *struct {
+	Reasoning string `yaml:"reasoning"`
+	Cut       bool   `yaml:"cut"`
+	Usage     *struct {
 		Tokens       int64 `yaml:"tokens"`
 		CachedTokens int64 `yaml:"cachedTokens"`
 	} `yaml:"usage"`
 	Delay time.Duration `yaml:"delay"`
-	Error string        `yaml:"error"` // temporary or permanent; given once, then the next reply
+	Error string        `yaml:"error"` // one of failures; given once, then the next reply
 }
+
+var failures = map[string]FailureKind{"temporary": Temporary, "permanent": Permanent, "refused": Refused, "tooLong": TooLong, "badHistory": BadHistory}
 
 type texts []string
 
@@ -77,8 +83,8 @@ func LoadScript(r io.Reader) (*Scripted, error) {
 		return nil, errors.New("script: list at least one reply")
 	}
 	for i, r := range f.Replies {
-		if r.Error != "" && r.Error != "temporary" && r.Error != "permanent" {
-			return nil, fmt.Errorf("script: reply %d: error must be temporary or permanent", i+1)
+		if _, ok := failures[r.Error]; r.Error != "" && !ok {
+			return nil, fmt.Errorf("script: reply %d: error must be one of %s", i+1, strings.Join(slices.Sorted(maps.Keys(failures)), ", "))
 		}
 	}
 	return &Scripted{replies: f.Replies, failed: map[int]bool{}}, nil
@@ -105,13 +111,10 @@ func (s *Scripted) Call(ctx context.Context, r Request) (Message, *Usage, error)
 	case <-ctx.Done():
 		return Message{}, nil, ctx.Err()
 	}
-	switch reply.Error {
-	case "temporary":
-		return Message{}, nil, &TemporaryError{Err: errors.New("the script says: temporary error")}
-	case "permanent":
-		return Message{}, nil, errors.New("the script says: permanent error")
+	if reply.Error != "" {
+		return Message{}, nil, &Failure{Kind: failures[reply.Error], Message: "the script says: " + reply.Error}
 	}
-	m := Message{Role: "assistant", Text: reply.Text}
+	m := Message{Role: "assistant", Text: reply.Text, Reasoning: reply.Reasoning, Cut: reply.Cut}
 	for i, c := range reply.ToolCalls {
 		args := c.Raw
 		if args == "" {
@@ -120,7 +123,7 @@ func (s *Scripted) Call(ctx context.Context, r Request) (Message, *Usage, error)
 			}
 			b, err := json.Marshal(c.Args)
 			if err != nil {
-				return Message{}, nil, fmt.Errorf("script: arguments of %s: %w", c.Name, err)
+				return Message{}, nil, &Failure{Message: fmt.Sprintf("script: arguments of %s: %v", c.Name, err)}
 			}
 			args = string(b)
 			for word, r := range newest {
@@ -129,7 +132,10 @@ func (s *Scripted) Call(ctx context.Context, r Request) (Message, *Usage, error)
 				}
 			}
 		}
-		m.ToolCalls = append(m.ToolCalls, ToolCall{ID: fmt.Sprintf("call-%d-%d", n+1, i+1), Name: c.Name, Args: args})
+		if c.ID == "" {
+			c.ID = fmt.Sprintf("call-%d-%d", n+1, i+1)
+		}
+		m.ToolCalls = append(m.ToolCalls, ToolCall{ID: c.ID, Name: c.Name, Args: args})
 	}
 	if reply.Usage == nil {
 		return m, nil, nil
@@ -159,5 +165,5 @@ func (s *Scripted) choose(n int, text string) (scriptReply, error) {
 		}
 		position++
 	}
-	return scriptReply{}, fmt.Errorf("the script has no reply %d for this conversation", n+1)
+	return scriptReply{}, &Failure{Message: fmt.Sprintf("the script has no reply %d for this conversation", n+1)}
 }

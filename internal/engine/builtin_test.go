@@ -141,6 +141,60 @@ func TestResume(t *testing.T) {
 	}
 }
 
+func cut(text string) model.Message {
+	return model.Message{Role: "assistant", Text: text, Cut: true}
+}
+
+var goOn = model.Message{Role: "user", Text: cutNotice}
+
+func TestCutReplies(t *testing.T) {
+	r := start(t)
+	r.in <- Opened{Conversation: "t"}
+	r.want(ModelCall{Conversation: "t"})
+	again := ModelCall{Conversation: "t", Append: []model.Message{goOn}}
+	r.in <- ModelResult{Conversation: "t", Reply: cut("a")}
+	r.want(again)
+	r.in <- ModelResult{Conversation: "t", Reply: cut("b"), Reminder: nudge}
+	r.want(again)
+	r.in <- ModelResult{Conversation: "t", Reply: use("1")} // some progress
+	r.want(ToolCall{Conversation: "t", Call: call("1")})
+	r.in <- result("1")
+	r.want(ModelCall{Conversation: "t"})
+	for range 2 {
+		r.in <- ModelResult{Conversation: "t", Reply: cut("c")}
+		r.want(again)
+	}
+	blocked := TaskUpdate{Conversation: "t", State: "Blocked", Reason: "ReplyTooLong"}
+	r.in <- ModelResult{Conversation: "t", Reply: cut("c")}
+	r.want(blocked)
+	r.quiet()
+	help := model.Message{Role: "user", Text: "shorter"}
+	r.in <- Deliver{Conversation: "t", ID: "m1", Message: help}
+	r.want(ModelCall{Conversation: "t", Append: []model.Message{help}, Read: []string{"m1"}})
+	r.in <- ModelResult{Conversation: "t", Reply: cut("d")}
+	r.want(again)
+}
+
+func TestResumeAfterCut(t *testing.T) {
+	again := ModelCall{Conversation: "t", Append: []model.Message{goOn}}
+	for name, tt := range map[string]struct {
+		history []model.Message
+		want    FromEngine
+	}{
+		"one":        {[]model.Message{cut("a")}, again},
+		"two":        {[]model.Message{cut("a"), goOn, cut("b")}, again},
+		"three":      {[]model.Message{cut("a"), goOn, cut("b"), reminder, goOn, cut("c")}, TaskUpdate{Conversation: "t", State: "Blocked", Reason: "ReplyTooLong"}},
+		"after help": {[]model.Message{cut("a"), goOn, cut("b"), goOn, cut("c"), reminder, cut("d")}, again},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := start(t)
+			r.in <- Opened{Conversation: "t", History: tt.history, Reminder: nudge}
+			r.want(tt.want)
+			r.quiet()
+		})
+	}
+}
+
 func TestCancel(t *testing.T) {
 	r := start(t)
 	r.in <- Opened{Conversation: "t"}

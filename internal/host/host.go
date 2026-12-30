@@ -37,6 +37,8 @@ type Control interface {
 	CommitFailure(ctx context.Context, ref control.AgentRef, reservation string, lost bool, active time.Duration) error
 	CommitResult(ctx context.Context, ref control.AgentRef, conversation string, m model.Message) error
 	FinishTask(ctx context.Context, ref control.AgentRef, conversation string, r control.Result, record ...model.Message) error
+	DropRaw(ctx context.Context, ref control.AgentRef, conversation string) error
+	StopTask(ctx context.Context, ref control.AgentRef, conversation, reason string) error
 	BlockTask(ctx context.Context, ref control.AgentRef, conversation, reason string, over *control.Limit, record ...model.Message) error
 	CreateTask(ctx context.Context, ref control.AgentRef, conversation string, n control.NewTask, record ...model.Message) error
 	DecideReview(ctx context.Context, ref control.AgentRef, conversation string, approve bool, reasons string, record ...model.Message) error

@@ -259,7 +259,7 @@ func (d *daemon) checkExample() {
 	counts := map[string]int{}
 	var last int64
 	for _, e := range d.entries() {
-		if e.Sequence != last+1 && last != 0 {
+		if e.Sequence <= last { // a kill may leave a gap, where a transaction was not committed
 			d.Errorf("entry %d follows %d", e.Sequence, last)
 		}
 		last = e.Sequence

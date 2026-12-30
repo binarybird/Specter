@@ -12,7 +12,8 @@ type ToolCall struct {
 	Name string `json:"name"`
 	Args string `json:"args"` // as the model wrote it, so possibly not valid JSON
 
-	Redacted bool `json:"redacted,omitempty"` // a secret's value in Args was replaced
+	WireID   string `json:"wireId,omitempty"`   // the provider's ID for it, if that is not ID
+	Redacted bool   `json:"redacted,omitempty"` // a secret's value in Args was replaced
 }
 
 type ToolResult struct {
@@ -30,6 +31,7 @@ type Message struct {
 
 	Raw       json.RawMessage `json:"raw,omitempty"`       // the provider's own form of a reply, sent back as it is
 	Reasoning string          `json:"reasoning,omitempty"` // reasoning that the provider wants back as text
+	Cut       bool            `json:"cut,omitempty"`       // the reply reached its size limit, and so has no tool calls
 }
 
 type Tool struct {
@@ -56,16 +58,35 @@ type Usage struct {
 	CachedTokens int64 `json:"cachedTokens"`
 }
 
-// Provider calls a model. Usage is nil if the provider did not report it.
+// Provider calls a model. Usage is nil if the provider did not report it. An
+// error is a *Failure, unless ctx ended the call.
 type Provider interface {
 	Call(ctx context.Context, r Request) (Message, *Usage, error)
 }
 
-// TemporaryError may succeed if tried again.
-type TemporaryError struct {
-	After time.Duration // zero if the provider did not say
-	Err   error
+// Failure says why a call gave no reply, and so what to do about it.
+type Failure struct {
+	Kind    FailureKind
+	After   time.Duration // to wait before another try; zero if the provider did not say
+	Lost    bool          // tokens were probably used all the same
+	Message string        // for people: at most 500 characters, and nothing from the request
+	Err     error
 }
 
-func (e *TemporaryError) Error() string { return e.Err.Error() }
-func (e *TemporaryError) Unwrap() error { return e.Err }
+type FailureKind int
+
+const (
+	Permanent  FailureKind = iota // a rejected key, no money left, an unknown model, a bad request
+	Temporary                     // overload, a server error, a timeout, a lost connection
+	Refused                       // the model declined
+	TooLong                       // the input does not fit
+	BadHistory                    // the provider rejects Raw parts that were sent back to it
+)
+
+func (e *Failure) Error() string {
+	if e.Err == nil {
+		return e.Message
+	}
+	return e.Message + ": " + e.Err.Error()
+}
+func (e *Failure) Unwrap() error { return e.Err }

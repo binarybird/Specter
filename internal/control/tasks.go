@@ -553,23 +553,44 @@ const (
 	noProgress   = "NoProgress"
 )
 
+// Reasons that a model's calls give for a conversation that cannot go on.
+const (
+	ModelRefused = "ModelRefused"
+	ReplyTooLong = "ReplyTooLong"
+	ContextFull  = "ContextFull"
+)
+
+// StopTask is BlockTask for these reasons.
+func (c *Control) StopTask(ctx context.Context, ref AgentRef, conversation, reason string) error {
+	// A message that has just come may help to be brief. In the other cases it may
+	// be what the failed call was about.
+	return c.stopWork(ctx, ref, conversation, reason, "", nil, reason == ReplyTooLong)
+}
+
 // BlockTask records that a conversation's work cannot go on, and the limit it
 // reached if that is why. Any other reason than NoProgress is the agent's own
 // text, which must never be taken for one of Specter's reasons.
 func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, reason string, over *Limit, record ...model.Message) error {
+	note := ""
+	switch {
+	case over != nil:
+		reason = "BudgetExceeded"
+	case reason != noProgress:
+		reason, note = agentBlocked, strings.ReplaceAll(reason, "\x00", "")
+	}
+	return c.stopWork(ctx, ref, conversation, reason, note, over, over == nil, record...)
+}
+
+// stopWork blocks a task, or ends what else the conversation is for. If news is
+// set, a message that nobody has read is a reason to go on instead.
+func (c *Control) stopWork(ctx context.Context, ref AgentRef, conversation, reason, note string, over *Limit, news bool, record ...model.Message) error {
 	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
 		if err := t.handedIn(); err != nil {
 			return err
 		}
-		if err := w.clean(ctx, run.Project, &reason); err != nil {
+		note := note
+		if err := w.clean(ctx, run.Project, &note); err != nil {
 			return err
-		}
-		reason, note := reason, ""
-		switch {
-		case over != nil:
-			reason = "BudgetExceeded"
-		case reason != noProgress:
-			reason, note = agentBlocked, strings.ReplaceAll(reason, "\x00", "")
 		}
 		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
@@ -580,13 +601,12 @@ func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, rea
 			}
 			return w.stallReview(ctx, run, t.task)
 		}
-		if t.kind == "task" && over == nil {
-			// Something that came just now is a reason to go on.
-			var news bool
-			if err := w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted')`, conversation).Scan(&news); err != nil {
+		if t.kind == "task" && news {
+			var unread bool
+			if err := w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted')`, conversation).Scan(&unread); err != nil {
 				return err
 			}
-			if news {
+			if unread {
 				return w.wake(ctx, ref.UID)
 			}
 		}
