@@ -199,7 +199,7 @@ func TestDataFolderFromM3(t *testing.T) {
 	}
 }
 
-const undoM4 = `DROP TABLE tool_calls, tool_definitions, image_digests, secret_values, secret_versions; ALTER TABLE agents DROP COLUMN message;
+const undoM4 = `DROP TABLE tool_calls, tool_definitions, image_digests, secret_values, secret_versions; ALTER TABLE agents DROP COLUMN message; ALTER TABLE turns DROP COLUMN images;
 	ALTER TABLE conversations DROP COLUMN view_from, DROP COLUMN context_tokens, DROP COLUMN edits; `
 
 // inDatabase runs SQL in the database of a specterd that has stopped.

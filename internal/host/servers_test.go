@@ -516,7 +516,7 @@ func TestCancelDuringCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.until("closed", func(*control.RunStatus) bool { _, open, _ := s.count(); return open == 0 })
-	if err := r.SettleTools(ctx); err != nil { // as at the next start
+	if err := r.Open(ctx); err != nil { // as at the next start
 		t.Fatal(err)
 	}
 	if e := r.ends(); len(e) != 1 || e[0].Outcome != "unknown" {

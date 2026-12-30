@@ -143,7 +143,11 @@ func TestRemoteSession(t *testing.T) {
 	server.CloseClientConnections()
 	server.Close()
 	var e *Error
-	if _, err := s.Call(t.Context(), "echo", json.RawMessage(`{}`)); !errors.As(err, &e) || e.Sent || strings.Contains(err.Error(), "top-secret") {
+	_, err = s.Call(t.Context(), "echo", json.RawMessage(`{}`))
+	if errors.As(err, &e) && e.Sent { // on a connection whose end was not noticed yet; the next one is new
+		_, err = s.Call(t.Context(), "echo", json.RawMessage(`{}`))
+	}
+	if !errors.As(err, &e) || e.Sent || strings.Contains(err.Error(), "top-secret") {
 		t.Errorf("a refused connection: %+v", err)
 	}
 	s.Close()
@@ -270,5 +274,98 @@ func TestAsksForInput(t *testing.T) {
 	}
 	if r, err := s.Call(t.Context(), "x", json.RawMessage(`{}`)); err != nil || r.Text != "fine" {
 		t.Errorf("%+v %v", r, err)
+	}
+}
+
+// fakeRemote is a server whose tools/call does what a test wants.
+func fakeRemote(t *testing.T, call func(w http.ResponseWriter, r *http.Request, id json.RawMessage), answer int) *Session {
+	t.Helper()
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m struct {
+			ID     json.RawMessage
+			Method string
+		}
+		json.NewDecoder(r.Body).Decode(&m)
+		switch {
+		case r.Method != "POST":
+			w.WriteHeader(405)
+		case m.Method == "initialize":
+			w.Header().Set("Mcp-Session-Id", "s1")
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"x","version":"1"}}}`, m.ID)
+		case m.Method == "tools/call":
+			call(w, r, m.ID)
+		case m.Method == "": // an answer to the server's own request
+			w.WriteHeader(answer)
+		case m.ID == nil:
+			w.WriteHeader(202)
+		default:
+			w.WriteHeader(400)
+		}
+	}))
+	t.Cleanup(h.Close)
+	s, err := Remote(t.Context(), h.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+// Only a 404 for the call itself means that it was turned away.
+func TestSessionMissing(t *testing.T) {
+	sent := func(s *Session) bool {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, err := s.Call(ctx, "write", json.RawMessage(`{}`))
+		var e *Error
+		if !errors.As(err, &e) {
+			t.Fatalf("got %v", err)
+		}
+		return e.Sent
+	}
+	away := fakeRemote(t, func(w http.ResponseWriter, _ *http.Request, _ json.RawMessage) { w.WriteHeader(404) }, 202)
+	if sent(away) {
+		t.Error("a call that was turned away counts as sent")
+	}
+	if sent(away) {
+		t.Error("a call on a session that is known to be gone counts as sent")
+	}
+	if !sent(fakeRemote(t, func(w http.ResponseWriter, r *http.Request, _ json.RawMessage) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: {\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"ping\"}\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-time.After(2 * time.Second):
+		case <-r.Context().Done():
+		}
+	}, 404)) {
+		t.Error("a call that the server works on counts as not sent")
+	}
+}
+
+func TestBigAnswer(t *testing.T) {
+	for _, status := range []int{200, 500} {
+		var wrote atomic.Int64
+		s := fakeRemote(t, func(w http.ResponseWriter, _ *http.Request, id json.RawMessage) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"`, id)
+			for chunk := strings.Repeat("a", 1<<20); wrote.Load() < 100<<20; {
+				n, err := io.WriteString(w, chunk)
+				if wrote.Add(int64(n)); err != nil {
+					return
+				}
+			}
+			io.WriteString(w, `"}]}}`)
+		}, 202)
+		var e *Error
+		if _, err := s.Call(t.Context(), "t", json.RawMessage(`{}`)); !errors.As(err, &e) || !e.Sent {
+			t.Errorf("%d: got %v", status, err)
+		}
+		if n := wrote.Load(); n > 60<<20 {
+			t.Errorf("%d: %d MB were read", status, n>>20)
+		}
 	}
 }

@@ -223,7 +223,7 @@ func TestStartAgain(t *testing.T) {
 	if err := c.FinishTool(ctx, ref, talk, "r", Finish{Outcome: "succeeded"}, result("r", "x")); Code(err) != "ConversationEnded" {
 		t.Errorf("%v", err)
 	}
-	if err := c.SettleTools(ctx); err != nil {
+	if err := c.Open(ctx); err != nil { // the next start
 		t.Fatal(err)
 	}
 	f := entriesOf(t, pool, "tool.finished")
@@ -363,6 +363,48 @@ func TestServerSecrets(t *testing.T) {
 	}
 }
 
+// A server that goes back to what it said before takes no tools from
+// conversations that began in between, or earlier.
+func TestDefinitionsGoBack(t *testing.T) {
+	for name, edit := range map[string][]string{"pinned": nil, "not pinned": {"  tools: [{name: look, effect: read}]\n---\napiVersion: specter/v1alpha1\nkind: ModelEndpoint", "  pinDefinitions: false\n---\napiVersion: specter/v1alpha1\nkind: ModelEndpoint"}} {
+		t.Run(name, func(t *testing.T) {
+			c, pool, ref, talk := toolRun(t, edit...)
+			server := spec.Key{Project: "default", Kind: "ToolServer", Name: "outside"}
+			see := func(text string) {
+				t.Helper()
+				if _, err := c.SawTools(ctx, ref, "outside", []mcp.Definition{define("look", text)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			has := func(want string) {
+				t.Helper()
+				if all, err := c.ToolDefinitions(ctx, ref, talk); err != nil || len(all["outside"]) != 1 || all["outside"][0].Description != want {
+					t.Errorf("%+v %v, want %s", all, err, want)
+				}
+			}
+			see("A")
+			see("B")
+			if states, err := c.Tools(ctx, server); err != nil {
+				t.Fatal(err)
+			} else if hash := states[0].Hash; hash != "" {
+				if _, err := c.AcceptTools(ctx, by("yes"), server, map[string]string{"look": hash}, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var between time.Time
+			if err := pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&between); err != nil {
+				t.Fatal(err)
+			}
+			see("A")
+			has("A")
+			exec(t, pool, `UPDATE conversations SET created_at = '`+between.Format(time.RFC3339Nano)+`'`)
+			has("B")
+			exec(t, pool, `UPDATE conversations SET created_at = clock_timestamp()`)
+			has("A")
+		})
+	}
+}
+
 func TestImageBytes(t *testing.T) {
 	c, _, ref, talk := toolRun(t)
 	store, err := c.blobs()
@@ -378,6 +420,9 @@ func TestImageBytes(t *testing.T) {
 	gone := hashOf("gone")[len("sha256:"):]
 	m.ToolResults[0].Images = []model.Image{{Type: "image/png", Hash: own}, {Type: "image/png", Hash: gone}}
 	if err := c.CommitResult(ctx, ref, talk, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CommitResult(ctx, ref, talk, result("nul", "a\x00b")); err != nil { // PostgreSQL's jsonb refuses it
 		t.Fatal(err)
 	}
 	if b, err := c.ImageBytes(ctx, ref, own); err != nil || string(b) != "own" {

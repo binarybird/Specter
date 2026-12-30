@@ -333,8 +333,14 @@ func (w *write) storeTurns(ctx context.Context, ref AgentRef, conversation strin
 			edits++
 		}
 		stored[i] = m
-		if _, err := w.Exec(ctx, `INSERT INTO turns (conversation_uid, seq, epoch, body)
-			SELECT $1, coalesce(max(seq), 0) + 1, $2, $3 FROM turns WHERE conversation_uid = $1`, conversation, ref.Epoch, m); err != nil {
+		var images []string
+		for _, r := range m.ToolResults {
+			for _, i := range r.Images {
+				images = append(images, i.Hash)
+			}
+		}
+		if _, err := w.Exec(ctx, `INSERT INTO turns (conversation_uid, seq, epoch, body, images)
+			SELECT $1, coalesce(max(seq), 0) + 1, $2, $3, $4 FROM turns WHERE conversation_uid = $1`, conversation, ref.Epoch, m, images); err != nil {
 			return nil, err
 		}
 	}

@@ -50,7 +50,7 @@ func (c *Control) Open(ctx context.Context) error {
 	if err := errors.Join(c.removeLeftovers(ctx), c.RestoreBranches(ctx)); err != nil {
 		c.Log.Error("some branches in Git may be behind; what agents and users see is right all the same", "error", err)
 	}
-	return nil
+	return c.SettleTools(ctx)
 }
 
 // removeLeftovers removes repositories that were half made, those of workspaces

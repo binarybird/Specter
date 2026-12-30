@@ -8,6 +8,7 @@ CREATE TABLE tool_definitions (
   schema      jsonb NOT NULL,
   seen_at     timestamptz NOT NULL,
   accepted_at timestamptz,                    -- null while a changed one waits
+  earlier     timestamptz[] NOT NULL DEFAULT '{}', -- when it was accepted before, if the server went back to it
   PRIMARY KEY (server_uid, revision, name, hash)
 );
 
@@ -33,5 +34,8 @@ CREATE TABLE tool_calls (
   PRIMARY KEY (conversation, call_id)
 );
 CREATE INDEX tool_calls_unfinished ON tool_calls (started_at) WHERE finished_at IS NULL;
+
+-- The hashes of images in a turn's tool results.
+ALTER TABLE turns ADD COLUMN images text[];
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON tool_definitions, image_digests, tool_calls TO specter_app;

@@ -74,11 +74,12 @@ func (c *Control) ToolDefinitions(ctx context.Context, ref AgentRef, conversatio
 			if err != nil {
 				return err
 			}
-			rows, err := w.Query(ctx, `SELECT DISTINCT ON (name) name, description, schema, hash FROM tool_definitions
-				WHERE server_uid = $1 AND revision = $2 AND accepted_at <= greatest(
+			rows, err := w.Query(ctx, `SELECT DISTINCT ON (name) name, description, schema, hash
+				FROM tool_definitions, unnest(earlier || accepted_at) AS accepted (at)
+				WHERE server_uid = $1 AND revision = $2 AND accepted.at <= greatest(
 					(SELECT created_at FROM conversations WHERE uid = $3),
 					(SELECT min(seen_at) FROM tool_definitions WHERE server_uid = $1 AND revision = $2))
-				ORDER BY name, accepted_at DESC, hash`, s.Pin.UID, s.Pin.Revision, conversation)
+				ORDER BY name, accepted.at DESC, hash`, s.Pin.UID, s.Pin.Revision, conversation)
 			if err != nil {
 				return err
 			}
@@ -133,7 +134,9 @@ func (c *Control) SawTools(ctx context.Context, ref AgentRef, server string, all
 			if err := w.QueryRow(ctx, `INSERT INTO tool_definitions (server_uid, revision, name, hash, description, schema, seen_at, accepted_at)
 				SELECT $1::uuid, $2::bigint, $3::text, $4::text, $5::text, $6::jsonb, $8::timestamptz, CASE WHEN $7 OR NOT EXISTS
 					(SELECT FROM tool_definitions WHERE server_uid = $1 AND revision = $2 AND name = $3) THEN $8 END
-				ON CONFLICT (server_uid, revision, name, hash) DO UPDATE SET accepted_at = CASE
+				ON CONFLICT (server_uid, revision, name, hash) DO UPDATE SET earlier = CASE
+					WHEN tool_definitions.accepted_at < (SELECT max(accepted_at) FROM tool_definitions WHERE server_uid = $1 AND revision = $2 AND name = $3)
+					THEN tool_definitions.earlier || tool_definitions.accepted_at ELSE tool_definitions.earlier END, accepted_at = CASE
 					WHEN tool_definitions.accepted_at IS NULL AND NOT $7 THEN NULL
 					WHEN tool_definitions.accepted_at = (SELECT max(accepted_at) FROM tool_definitions WHERE server_uid = $1 AND revision = $2 AND name = $3) THEN tool_definitions.accepted_at
 					ELSE $8 END, seen_at = CASE WHEN tool_definitions.accepted_at IS NULL THEN $8 ELSE tool_definitions.seen_at END
@@ -616,9 +619,8 @@ func (c *Control) AcceptTools(ctx context.Context, by Caller, k spec.Key, tools 
 func (c *Control) ImageBytes(ctx context.Context, ref AgentRef, hash string) ([]byte, error) {
 	none := refuse("NotFound", "there is no such image")
 	var own bool
-	wanted, _ := json.Marshal([]any{map[string]any{"images": []any{map[string]any{"hash": hash}}}})
 	if err := c.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM turns t JOIN conversations v ON v.uid = t.conversation_uid
-		WHERE v.agent_uid = $1 AND (t.body->'toolResults')::jsonb @> $2)`, ref.UID, string(wanted)).Scan(&own); err != nil {
+		WHERE v.agent_uid = $1 AND $2 = ANY(t.images))`, ref.UID, hash).Scan(&own); err != nil {
 		return nil, err
 	}
 	if !own {

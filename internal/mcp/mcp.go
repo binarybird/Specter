@@ -11,11 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gowebpki/jcs"
@@ -77,6 +79,7 @@ type Session struct {
 	s       *sdk.ClientSession
 	changed chan struct{}
 	close   func()
+	remote  bool
 	once    sync.Once
 }
 
@@ -97,7 +100,12 @@ func Remote(ctx context.Context, url string, headers map[string]model.Key) (*Ses
 	c := &http.Client{Transport: withHeaders{t, headers}, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
 		return errors.New("the server redirects, which is not followed; use the final address")
 	}}
-	return connect(ctx, &sdk.StreamableClientTransport{Endpoint: url, HTTPClient: c, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: maxMessage}, t.CloseIdleConnections)
+	s, err := connect(ctx, &sdk.StreamableClientTransport{Endpoint: url, HTTPClient: c, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: maxMessage}, t.CloseIdleConnections)
+	if err != nil {
+		return nil, err
+	}
+	s.remote = true
+	return s, nil
 }
 
 type withHeaders struct {
@@ -110,7 +118,47 @@ func (t withHeaders) RoundTrip(r *http.Request) (*http.Response, error) {
 	for name, value := range t.headers {
 		r.Header.Set(name, value.Value())
 	}
-	return t.RoundTripper.RoundTrip(r)
+	d, _ := r.Context().Value(deliveryKey{}).(*delivery)
+	if d != nil && !isCall(r) { // such as the notice that the call is cancelled
+		d = nil
+	}
+	if d != nil {
+		d.reached.Store(true) // unless it turns out otherwise
+	}
+	res, err := t.RoundTripper.RoundTrip(r)
+	if err != nil {
+		if d != nil && neverSent(err) {
+			d.reached.Store(false)
+		}
+		return nil, err
+	}
+	if d != nil && res.StatusCode == http.StatusNotFound && r.Header.Get("Mcp-Session-Id") != "" {
+		d.reached.Store(false) // the server has forgotten the session, and turns the call away
+	}
+	// The library limits each event of a stream, but nothing else.
+	if typ, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type")); typ != "text/event-stream" {
+		res.Body = http.MaxBytesReader(nil, res.Body, maxMessage)
+	}
+	return res, nil
+}
+
+// delivery tells whether a call may have reached a remote server. The library's
+// errors do not, since one message that fails can end all calls.
+type delivery struct{ reached atomic.Bool }
+
+type deliveryKey struct{}
+
+func isCall(r *http.Request) bool {
+	if r.GetBody == nil {
+		return true
+	}
+	b, err := r.GetBody()
+	if err != nil {
+		return true
+	}
+	defer b.Close()
+	var m struct{ Method string }
+	return json.NewDecoder(b).Decode(&m) != nil || m.Method == "tools/call"
 }
 
 func connect(ctx context.Context, t sdk.Transport, end func()) (*Session, error) {
@@ -186,12 +234,17 @@ func (s *Session) Changed() <-chan struct{} { return s.changed }
 
 // Call runs a tool. An error is an *Error.
 func (s *Session) Call(ctx context.Context, tool string, args json.RawMessage) (Result, error) {
+	var d *delivery
+	if s.remote {
+		d = &delivery{}
+		ctx = context.WithValue(ctx, deliveryKey{}, d)
+	}
 	r, err := s.s.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
 		if answered := (*jsonrpc.Error)(nil); errors.As(err, &answered) && answered.Code != notDelivered && ctx.Err() == nil && !errors.Is(err, sdk.ErrConnectionClosed) {
 			return Result{Text: short(errors.New(answered.Message)).Error(), Failed: true}, nil
 		}
-		return Result{}, &Error{Sent: !neverSent(err), Err: short(err)}
+		return Result{}, &Error{Sent: d == nil || d.reached.Load(), Err: short(err)}
 	}
 	if r.NeedsInput() {
 		return Result{Text: "The tool asks for input from a person or a model, which is not supported.", Failed: true}, nil
@@ -235,12 +288,11 @@ func (s *Session) Call(ctx context.Context, tool string, args json.RawMessage) (
 	return out, nil
 }
 
-// neverSent reports whether a request certainly did not reach the server, or
-// was turned away because the server had forgotten the session.
+// neverSent reports whether a request certainly did not reach the server.
 func neverSent(err error) bool {
 	var op *net.OpError
 	var dns *net.DNSError
-	return errors.Is(err, sdk.ErrSessionMissing) || errors.As(err, &dns) || errors.As(err, &op) && op.Op == "dial"
+	return errors.As(err, &dns) || errors.As(err, &op) && op.Op == "dial"
 }
 
 // Close ends the connection, without waiting long for a server that is stuck.
