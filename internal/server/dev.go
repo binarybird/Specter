@@ -31,6 +31,8 @@ type DevOptions struct {
 	Database string    // empty to run PostgreSQL in Data
 	Script   io.Reader // replies to use instead of calling models, or nil
 	Log      io.Writer
+
+	Containers string // address of a rootless Docker or Podman; empty to look for one
 }
 
 // Dev runs the control plane and one host in this process until ctx ends.
@@ -93,6 +95,12 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 		}
 	}
 
+	servers, closeServers, err := openContainers(ctx, o.Containers, token, log)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, closeServers()) }()
+
 	l, err := net.Listen("tcp", o.Listen)
 	if err != nil {
 		return err
@@ -102,8 +110,8 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	agents := host.New(host.Options{Control: c, Providers: providers, System: system, Log: log})
-	api := &http.Server{Handler: New(c, token, agents.Wake, log), ReadHeaderTimeout: 10 * time.Second}
+	agents := host.New(host.Options{Control: c, Providers: providers, System: system, Servers: servers, Log: log})
+	api := &http.Server{Handler: New(c, token, agents.Wake, log, servers), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

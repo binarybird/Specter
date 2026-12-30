@@ -33,7 +33,7 @@ type agent struct {
 func startShared(t *testing.T) *control.Control {
 	t.Helper()
 	c := control.New(dbtest.New(t), t.TempDir())
-	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler)))
+	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
 	t.Cleanup(s.Close)
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")

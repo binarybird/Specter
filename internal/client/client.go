@@ -125,6 +125,30 @@ func (c *Client) Fetch(ctx context.Context, path string, into io.Writer) error {
 	return err
 }
 
+// Stream makes a call that is answered in lines, and gives each to line.
+func (c *Client) Stream(ctx context.Context, path string, line func(json.RawMessage) error) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Server+path, nil)
+	if err != nil {
+		return err
+	}
+	res, err := c.answer(&c.slow, req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	for d := json.NewDecoder(res.Body); ; {
+		var v json.RawMessage
+		if err := d.Decode(&v); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("the answer from %s was cut off: %w", c.Server, err)
+		}
+		if err := line(v); err != nil {
+			return err
+		}
+	}
+}
+
 // answer sends a request, and turns a refusal into an error.
 func (c *Client) answer(by *http.Client, req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer "+c.Token)

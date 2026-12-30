@@ -37,7 +37,7 @@ func start(t *testing.T) *rig {
 	pool := dbtest.New(t)
 	data := t.TempDir()
 	r := &rig{T: t, control: control.New(pool, data), pool: pool, data: data}
-	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken.Add(1) }, slog.New(slog.NewTextHandler(&r.log, nil))))
+	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken.Add(1) }, slog.New(slog.NewTextHandler(&r.log, nil)), nil))
 	t.Cleanup(s.Close)
 	r.url = s.URL
 	return r

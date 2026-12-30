@@ -31,6 +31,7 @@ var Actions = map[string]ActionSpec{
 	"tool.denied":          {[]string{"arguments", "argumentsSize", "argumentsHash"}},
 	"tool.started":         {[]string{"server", "effect", "attempt", "arguments", "argumentsSize", "argumentsHash"}},
 	"tool.finished":        {[]string{"server", "effect", "resultHash", "artifacts", "argumentsSize", "argumentsHash"}},
+	"tool.tested":          {[]string{"revision"}},
 	"tool.accepted":        {[]string{"tools", "revision"}},
 	"workspace.expired":    {[]string{"runs", "commits", "records", "workItems", "artifacts"}},
 	"workspace.pushed":     {[]string{"from", "to", "added", "changed", "deleted"}},

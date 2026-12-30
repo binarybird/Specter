@@ -20,6 +20,7 @@ import (
 
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/host"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -30,6 +31,7 @@ type server struct {
 	token   [32]byte
 	wake    func()
 	log     *slog.Logger
+	starter host.Starter
 
 	mu         sync.Mutex
 	lastFailed time.Time
@@ -37,8 +39,9 @@ type server struct {
 
 // New returns the API. Calls need the token. wake is called after each change,
 // so that new work starts at once.
-func New(c *control.Control, token string, wake func(), log *slog.Logger) http.Handler {
-	s := &server{control: c, token: sha256.Sum256([]byte(token)), wake: wake, log: log}
+// starter runs the tool servers that people try; nil if there is none.
+func New(c *control.Control, token string, wake func(), log *slog.Logger, starter host.Starter) http.Handler {
+	s := &server{control: c, token: sha256.Sum256([]byte(token)), wake: wake, log: log, starter: starter}
 	mux := http.NewServeMux()
 	for _, r := range routes {
 		mux.HandleFunc(r.pattern, func(w http.ResponseWriter, req *http.Request) { s.serve(w, req, r) })
@@ -89,7 +92,7 @@ func (s *server) failedLogin(ctx context.Context, id string) {
 
 func (s *server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	id := requestID(r)
-	c := &call{r, s.control, control.Caller{Actor: admin, OperationKey: r.Header.Get("Idempotency-Key"), RequestID: id}}
+	c := &call{r, s.control, control.Caller{Actor: admin, OperationKey: r.Header.Get("Idempotency-Key"), RequestID: id}, s.starter}
 	out, err := rt.run(r.Context(), c)
 	if err != nil {
 		var known *control.Error
@@ -102,7 +105,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	if r.Method != http.MethodGet {
 		s.wake()
 	}
-	if f, ok := out.(raw); ok {
+	if f, ok := out.(interface{ send(http.ResponseWriter) }); ok {
 		f.send(w)
 		return
 	}

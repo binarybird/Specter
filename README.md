@@ -40,7 +40,7 @@ This runs a one-agent team, and then a larger one, on your machine. You need Go 
 Build Specter and start it:
 
 ```console
-$ go build -o bin/ ./cmd/...
+$ CGO_ENABLED=0 go build -o bin/ ./cmd/...
 $ ./bin/specterd dev --script examples/one-agent/script.yaml
 ```
 

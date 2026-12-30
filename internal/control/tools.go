@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/blob"
 	"specter.dev/specter/internal/mcp"
@@ -134,12 +136,14 @@ func (c *Control) SawTools(ctx context.Context, ref AgentRef, server string, all
 				ON CONFLICT (server_uid, revision, name, hash) DO UPDATE SET accepted_at = CASE
 					WHEN tool_definitions.accepted_at IS NULL AND NOT $7 THEN NULL
 					WHEN tool_definitions.accepted_at = (SELECT max(accepted_at) FROM tool_definitions WHERE server_uid = $1 AND revision = $2 AND name = $3) THEN tool_definitions.accepted_at
-					ELSE $8 END
+					ELSE $8 END, seen_at = CASE WHEN tool_definitions.accepted_at IS NULL THEN $8 ELSE tool_definitions.seen_at END
 				RETURNING accepted_at IS NOT NULL`, s.Pin.UID, s.Pin.Revision, d.Name, hash, description, schema, !s.Spec.Pinned(), at).Scan(&accepted); err != nil {
 				return err
 			}
 			if !accepted {
 				changed = append(changed, d.Name)
+			} else if _, err := w.Exec(ctx, `DELETE FROM tool_definitions WHERE server_uid = $1 AND revision = $2 AND name = $3 AND accepted_at IS NULL`, s.Pin.UID, s.Pin.Revision, d.Name); err != nil {
+				return err // the server has taken the change back
 			}
 		}
 		return nil
@@ -158,17 +162,25 @@ func (c *Control) PinImage(ctx context.Context, ref AgentRef, server, digest str
 		if s.Profile == nil {
 			return refuse("InvalidRequest", "%s has no image", server)
 		}
-		if digest != "" {
-			if _, err := w.Exec(ctx, `INSERT INTO image_digests VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, s.ProfilePin.UID, s.ProfilePin.Revision, digest); err != nil {
-				return err
-			}
-		}
-		err = w.QueryRow(ctx, `SELECT digest FROM image_digests WHERE profile_uid = $1 AND revision = $2`, s.ProfilePin.UID, s.ProfilePin.Revision).Scan(&digest)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
+		digest, err = pinImage(ctx, w, s, digest)
 		return err
 	})
+	return digest, err
+}
+
+func pinImage(ctx context.Context, q interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, s Server, digest string) (string, error) {
+	if digest != "" {
+		if _, err := q.Exec(ctx, `INSERT INTO image_digests VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, s.ProfilePin.UID, s.ProfilePin.Revision, digest); err != nil {
+			return "", err
+		}
+	}
+	err := q.QueryRow(ctx, `SELECT digest FROM image_digests WHERE profile_uid = $1 AND revision = $2`, s.ProfilePin.UID, s.ProfilePin.Revision).Scan(&digest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
 	return digest, err
 }
 
@@ -272,6 +284,16 @@ func (c *Control) Clean(ctx context.Context, ref AgentRef, text string) (string,
 		return err
 	})
 	return text, err
+}
+
+// CleanFor is Clean for what a person asked for.
+func (c *Control) CleanFor(ctx context.Context, project, text string) (string, error) {
+	s, err := c.scrubber(ctx, c.db, project, false)
+	if err != nil {
+		return "", err
+	}
+	text, _ = scrubDocument(s, text)
+	return text, nil
 }
 
 // FinishTool records how a call ended, and adds its result to the conversation.
@@ -387,7 +409,7 @@ func (c *Control) SettleTools(ctx context.Context) error {
 func (c *Control) FetchServerSecrets(ctx context.Context, ref AgentRef, server string) (map[spec.SecretRef]model.Key, int64, error) {
 	var refused *Error
 	var version int64
-	keys := map[spec.SecretRef]model.Key{}
+	var keys map[spec.SecretRef]model.Key
 	err := c.asAgent(ctx, ref, func(w *write, run Run) error {
 		s, err := w.serverOf(ctx, run, ref, server)
 		if err != nil {
@@ -398,31 +420,8 @@ func (c *Control) FetchServerSecrets(ctx context.Context, ref AgentRef, server s
 			return err
 		}
 		w.actor.Kind = "host"
-		for _, u := range spec.SecretUses(&s.Spec) {
-			if _, had := keys[u.Ref]; had {
-				continue
-			}
-			key, err := c.openKey(ctx, w, spec.Key{Project: run.Project, Kind: "Secret", Name: u.Ref.Name}, u.Ref.Key, spec.Key{Project: run.Project, Kind: "ToolServer", Name: server})
-			if err == nil && s.Spec.Remote != nil && strings.ContainsFunc(key.Value(), unicode.IsControl) {
-				err = refuse("SecretInvalid", "%s.%s has a line break or another control character inside, so it cannot be sent in a header", u.Ref.Name, u.Ref.Key)
-			}
-			e := run.entry("secret.fetched", "succeeded")
-			if errors.As(err, &refused) {
-				e.Outcome, e.Reason = "denied", &audit.Reason{Code: refused.Code}
-			} else if err != nil {
-				return err
-			}
-			e.Target = audit.Target{Kind: "Secret", ID: u.Ref.Name + "/" + u.Ref.Key, Name: u.Ref.Name}
-			e.Details = map[string]any{"key": u.Ref.Key, "purpose": "tool"}
-			if err := w.audit(ctx, e); err != nil {
-				return err
-			}
-			if refused != nil {
-				return nil
-			}
-			keys[u.Ref] = key
-		}
-		return nil
+		keys, refused, err = c.serverKeys(ctx, w, run.Project, server, s, func() audit.Entry { return run.entry("secret.fetched", "succeeded") })
+		return err
 	})
 	if err == nil && refused != nil {
 		err = refused
@@ -431,6 +430,82 @@ func (c *Control) FetchServerSecrets(ctx context.Context, ref AgentRef, server s
 		return nil, 0, err
 	}
 	return keys, version, nil
+}
+
+// serverKeys opens the secrets of a tool server. A refusal is separate, so that
+// its audit entry is kept.
+func (c *Control) serverKeys(ctx context.Context, w *write, project, name string, s Server, entry func() audit.Entry) (keys map[spec.SecretRef]model.Key, refused *Error, err error) {
+	keys = map[spec.SecretRef]model.Key{}
+	for _, u := range spec.SecretUses(&s.Spec) {
+		if _, had := keys[u.Ref]; had {
+			continue
+		}
+		key, err := c.openKey(ctx, w, spec.Key{Project: project, Kind: "Secret", Name: u.Ref.Name}, u.Ref.Key, spec.Key{Project: project, Kind: "ToolServer", Name: name})
+		if err == nil && s.Spec.Remote != nil && strings.ContainsFunc(key.Value(), unicode.IsControl) {
+			err = refuse("SecretInvalid", "%s.%s has a line break or another control character inside, so it cannot be sent in a header", u.Ref.Name, u.Ref.Key)
+		}
+		e := entry()
+		if errors.As(err, &refused) {
+			e.Outcome, e.Reason = "denied", &audit.Reason{Code: refused.Code}
+		} else if err != nil {
+			return nil, nil, err
+		}
+		e.Target = audit.Target{Kind: "Secret", ID: u.Ref.Name + "/" + u.Ref.Key, Name: u.Ref.Name}
+		e.Details = map[string]any{"key": u.Ref.Key, "purpose": "tool"}
+		if err := w.audit(ctx, e); err != nil {
+			return nil, nil, err
+		}
+		if refused != nil {
+			return nil, refused, nil
+		}
+		keys[u.Ref] = key
+	}
+	return keys, nil, nil
+}
+
+// TestServer returns a tool server as it is now, with its secrets, for a person
+// who wants to try it.
+func (c *Control) TestServer(ctx context.Context, by Caller, k spec.Key) (s Server, keys map[spec.SecretRef]model.Key, err error) {
+	var refused *Error
+	w := &write{actor: by.Actor, request: by.RequestID, operation: uuid.NewString()}
+	err = c.transact(ctx, w, func() error {
+		o, err := get(ctx, w, k)
+		if err != nil {
+			return err
+		}
+		server, ok := o.Object.Spec.(*spec.ToolServer)
+		if !ok {
+			return refuse("InvalidRequest", "%s is not a ToolServer", k)
+		}
+		s = Server{Pin: Pin{UID: o.UID, Revision: o.Revision}, Spec: *server}
+		if server.Local != nil {
+			p, err := get(ctx, w, spec.Key{Project: k.Project, Kind: "SandboxProfile", Name: server.Local.ProfileRef})
+			if err != nil {
+				return err
+			}
+			s.Profile, s.ProfilePin = p.Object.Spec.(*spec.SandboxProfile), Pin{UID: p.UID, Revision: p.Revision}
+		}
+		keys, refused, err = c.serverKeys(ctx, w, k.Project, k.Name, s, func() audit.Entry {
+			return audit.Entry{Stream: k.Project, Action: "secret.fetched", Outcome: "succeeded"}
+		})
+		if err != nil {
+			return err
+		}
+		e := audit.Entry{Stream: k.Project, Action: "tool.tested", Outcome: "succeeded", Target: audit.Target{Kind: k.Kind, ID: o.UID, Name: k.Name}, Details: map[string]any{"revision": o.Revision}}
+		if refused != nil {
+			e.Outcome, e.Reason = "failed", &audit.Reason{Code: refused.Code}
+		}
+		return w.audit(ctx, e)
+	})
+	if err == nil && refused != nil {
+		err = refused
+	}
+	return s, keys, err
+}
+
+// PinTested is PinImage for a server that TestServer returned.
+func (c *Control) PinTested(ctx context.Context, s Server, digest string) (string, error) {
+	return pinImage(ctx, c.db, s, digest)
 }
 
 // ToolState describes a tool of a server for people.
@@ -442,6 +517,7 @@ type ToolState struct {
 	Waiting     string `json:"waiting,omitempty"` // the description that waits to be accepted
 	Schema      any    `json:"schema,omitempty"`
 	NewSchema   any    `json:"newSchema,omitempty"` // that waits to be accepted
+	Hash        string `json:"hash,omitempty"`      // of what waits to be accepted
 }
 
 // Tools lists what is known about the tools of a server's current revision.
@@ -454,18 +530,18 @@ func (c *Control) Tools(ctx context.Context, k spec.Key) ([]ToolState, error) {
 	if !ok {
 		return nil, refuse("InvalidRequest", "%s is not a ToolServer", k)
 	}
-	rows, err := c.db.Query(ctx, `SELECT name, description, schema, accepted_at IS NOT NULL FROM tool_definitions
-		WHERE server_uid = $1 AND revision = $2 ORDER BY name, accepted_at NULLS LAST, seen_at`, o.UID, o.Revision)
+	rows, err := c.db.Query(ctx, `SELECT name, description, schema, hash, accepted_at IS NOT NULL FROM tool_definitions
+		WHERE server_uid = $1 AND (revision = $2 OR accepted_at IS NULL) ORDER BY name, accepted_at NULLS LAST, seen_at`, o.UID, o.Revision)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	all := []ToolState{}
 	for rows.Next() {
-		var name, description string
+		var name, description, hash string
 		var schema json.RawMessage
 		var accepted bool
-		if err := rows.Scan(&name, &description, &schema, &accepted); err != nil {
+		if err := rows.Scan(&name, &description, &schema, &hash, &accepted); err != nil {
 			return nil, err
 		}
 		if len(all) == 0 || all[len(all)-1].Name != name {
@@ -475,7 +551,7 @@ func (c *Control) Tools(ctx context.Context, k spec.Key) ([]ToolState, error) {
 		if accepted {
 			t.State, t.Description, t.Schema = "Accepted", description, schema
 		} else {
-			t.State, t.Waiting, t.NewSchema = "Changed", description, schema
+			t.State, t.Waiting, t.NewSchema, t.Hash = "Changed", description, schema, hash
 		}
 	}
 	for _, t := range server.Tools {
@@ -488,10 +564,11 @@ func (c *Control) Tools(ctx context.Context, k spec.Key) ([]ToolState, error) {
 }
 
 // AcceptTools lets later conversations use tools as their server describes them
-// now. Without names, that is every tool that waits. The same description is
-// also accepted for runs that are pinned to another revision of the server.
-func (c *Control) AcceptTools(ctx context.Context, by Caller, k spec.Key, names []string) ([]string, error) {
-	return change(ctx, c, by, "acceptTools", []any{k, names}, false, func(w *write) ([]string, error) {
+// now. tools has the hash of each description, as Tools gives it, so that nobody
+// accepts what they have not seen. The same description is also accepted for
+// runs that are pinned to another revision of the server.
+func (c *Control) AcceptTools(ctx context.Context, by Caller, k spec.Key, tools map[string]string, dryRun bool) ([]string, error) {
+	return change(ctx, c, by, "acceptTools", []any{k, tools, dryRun}, dryRun, func(w *write) ([]string, error) {
 		o, err := get(ctx, w, k)
 		if err != nil {
 			return nil, err
@@ -499,12 +576,13 @@ func (c *Control) AcceptTools(ctx context.Context, by Caller, k spec.Key, names 
 		if _, ok := o.Object.Spec.(*spec.ToolServer); !ok {
 			return nil, refuse("InvalidRequest", "%s is not a ToolServer", k)
 		}
-		// Only the latest description of each tool counts.
-		rows, err := w.Query(ctx, `UPDATE tool_definitions d SET accepted_at = clock_timestamp()
-			FROM (SELECT DISTINCT ON (revision, name) revision, name, hash FROM tool_definitions
-				WHERE server_uid = $1 AND accepted_at IS NULL AND ($2::text[] IS NULL OR name = ANY($2)) ORDER BY revision, name, seen_at DESC) n
-			WHERE d.server_uid = $1 AND d.revision = n.revision AND d.name = n.name AND d.hash = n.hash
-			RETURNING d.name`, o.UID, names)
+		names := slices.Sorted(maps.Keys(tools))
+		hashes := make([]string, len(names))
+		for i, n := range names {
+			hashes[i] = tools[n]
+		}
+		rows, err := w.Query(ctx, `UPDATE tool_definitions SET accepted_at = clock_timestamp()
+			WHERE server_uid = $1 AND accepted_at IS NULL AND (name, hash) IN (SELECT * FROM unnest($2::text[], $3::text[])) RETURNING name`, o.UID, names, hashes)
 		if err != nil {
 			return nil, err
 		}
@@ -516,11 +594,16 @@ func (c *Control) AcceptTools(ctx context.Context, by Caller, k spec.Key, names 
 		done = slices.Compact(done)
 		for _, n := range names {
 			if !slices.Contains(done, n) {
-				return nil, refuse("NotFound", "no changed tool %q of %s waits to be accepted", n, k.Name)
+				return nil, refuse("NotFound", "%s has no such description of the tool %q waiting to be accepted", k.Name, n)
 			}
 		}
 		if len(done) == 0 {
-			return nil, refuse("NotFound", "no changed tool of %s waits to be accepted", k.Name)
+			return nil, refuse("InvalidRequest", "name the tools to accept")
+		}
+		// What the server said in between does not matter any more.
+		if _, err := w.Exec(ctx, `DELETE FROM tool_definitions d USING tool_definitions n
+			WHERE d.server_uid = $1 AND d.accepted_at IS NULL AND n.server_uid = $1 AND n.revision = d.revision AND n.name = d.name AND n.name = ANY($2) AND n.accepted_at > d.seen_at`, o.UID, names); err != nil {
+			return nil, err
 		}
 		w.changed = true
 		return done, w.audit(ctx, audit.Entry{Stream: k.Project, Action: "tool.accepted", Outcome: "succeeded",

@@ -13,6 +13,7 @@ import (
 
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/control"
+	"specter.dev/specter/internal/host"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -20,6 +21,7 @@ type call struct {
 	*http.Request
 	control *control.Control
 	by      control.Caller
+	starter host.Starter
 }
 
 type route struct {
@@ -40,6 +42,7 @@ const (
 	project   = "/v1/projects/{project}"
 	workspace = project + "/workspaces/{name}"
 	secrets   = project + "/secrets/{name}"
+	servers   = project + "/toolservers/{name}"
 )
 
 var routes = []route{
@@ -70,6 +73,9 @@ var routes = []route{
 	{"GET " + workspace + "/usage", nil, usage},
 	{"PUT " + secrets + "/values/{key}", []string{"secret.set", "object.applied"}, setSecret},
 	{"GET " + secrets + "/check", nil, checkSecret},
+	{"GET " + servers + "/tools", nil, listTools},
+	{"POST " + servers + "/tools", []string{"tool.accepted"}, acceptTools},
+	{"POST " + servers + "/test", []string{"tool.tested", "secret.fetched"}, testServer},
 	{"GET " + project + "/audit", []string{"audit.queried"}, auditList},
 	{"GET " + project + "/audit/{id}", []string{"audit.queried"}, auditGet},
 }

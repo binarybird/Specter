@@ -20,7 +20,7 @@ func startOpened(t *testing.T) {
 	if err := c.Open(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler)))
+	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
 	t.Cleanup(s.Close)
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")

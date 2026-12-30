@@ -51,6 +51,9 @@ specter workspace work WS [--run RUN]                who has claimed or finished
 specter secret set NAME KEY [--allow-short]          store a value, read from standard input
 specter secret show NAME                             its keys and which have a value; never the values
 specter secret check NAME                            whether its derived keys can be built
+specter tools list SERVER                            what a tool server offers, and whether it has changed
+specter tools test SERVER                            start it once, and show its tools
+specter tools accept SERVER [TOOL...] [--dry-run]    let agents use tools that it describes differently now
 specter audit list [--run RUN] [--task ID] [--action A] [--actor A] [--outcome O] [--since TIME] [--until TIME]
 specter audit show ID
 
@@ -130,6 +133,8 @@ func (c *cli) run(args []string) error {
 		return c.workspace(args[1:])
 	case "secret":
 		return c.secret(args[1:])
+	case "tools":
+		return c.tools(args[1:])
 	case "audit":
 		return c.audit(args[1:])
 	}
