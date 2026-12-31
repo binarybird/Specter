@@ -62,21 +62,27 @@ func Embedded(ctx context.Context, dir string) (string, func() error, error) {
 	if err != nil {
 		return fail(err)
 	}
-	port, err := freePort()
-	if err != nil {
-		return fail(err)
-	}
 	programs, unpacked, err := programs()
 	if err != nil {
 		return fail(err)
 	}
-	var log bytes.Buffer
-	pg := embedded.NewDatabase(embedded.DefaultConfig().Version(embedded.V17).
-		Port(uint32(port)).Username("postgres").Password(password).
-		DataPath(data).RuntimePath(filepath.Join(dir, "runtime")).BinariesPath(programs).
-		StartParameters(map[string]string{"listen_addresses": "127.0.0.1", "unix_socket_directories": "", "max_connections": "200"}).
-		StartTimeout(time.Minute).Logger(&log))
-	err = pg.Start()
+	var pg *embedded.EmbeddedPostgres
+	var port int
+	for range 5 {
+		if port, err = FreePort(); err != nil {
+			break
+		}
+		var log bytes.Buffer
+		pg = embedded.NewDatabase(embedded.DefaultConfig().Version(embedded.V17).
+			Port(uint32(port)).Username("postgres").Password(password).
+			DataPath(data).RuntimePath(filepath.Join(dir, "runtime")).BinariesPath(programs).
+			StartParameters(map[string]string{"listen_addresses": "127.0.0.1", "unix_socket_directories": "", "max_connections": "200"}).
+			StartTimeout(time.Minute).Logger(&log))
+		if err = pg.Start(); err == nil || !taken(port) {
+			break
+		}
+		// Another program was quicker to use the port.
+	}
 	unpacked(err == nil)
 	if err != nil {
 		return fail(err)
@@ -151,7 +157,16 @@ func lock(path string) (unlock func(), err error) {
 	return func() { f.Close() }, nil
 }
 
-func freePort() (int, error) {
+func taken(port int) bool {
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err == nil {
+		l.Close()
+	}
+	return err != nil
+}
+
+// FreePort is a variable for tests.
+var FreePort = func() (int, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
