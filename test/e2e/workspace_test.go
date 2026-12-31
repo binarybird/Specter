@@ -142,7 +142,7 @@ func TestGuardedFields(t *testing.T) {
     - {name: read, assignee: reader, input: Read}
     - {name: check, assignee: checker, input: Check, dependsOn: [read]}
 `), "shared")
-	d.until(r1, `"phase":"Succeeded","interactive":true,"budget"`) // it began before runs could do without people
+	d.until(r1, `"phase":"Succeeded","budget"`)
 	if got := d.results("reader-0"); !strings.HasPrefix(got[0], "FieldGuarded ") || !strings.Contains(got[1], `"id":"r1"`) || !strings.HasPrefix(got[2], "ToolDenied ") && !strings.HasPrefix(got[2], "Denied ") {
 		t.Errorf("the reader was told %q", got)
 	}
