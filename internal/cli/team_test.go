@@ -297,3 +297,11 @@ func TestAuditPauseIsNotStuck(t *testing.T) {
 		t.Error("an interactive run waits for a person")
 	}
 }
+
+func TestCanSendShowsRate(t *testing.T) {
+	startTeam(t, `  entrypoint: lead
+  members: [{name: lead, roleRef: lead}, {name: writer, roleRef: writer}]
+  communication: {allow: [{from: [lead], to: [writer], kinds: [tell], types: [text], rate: 2/m}]}
+`)
+	want(t, specter("can-send", "r1/lead-0", "writer", "tell"), 0, "communication.allow[0], at most 2/m")
+}

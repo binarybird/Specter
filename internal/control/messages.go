@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/policy"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -230,6 +232,10 @@ func (w *write) send(ctx context.Context, run Run, ref AgentRef, t talk, m Outgo
 	if err != nil {
 		return out, err
 	}
+	rule := policy.Message(&team, member, agent.member, m.Kind, m.Type)
+	if err := w.checkRate(ctx, ref, rule); err != nil {
+		return out, err
+	}
 	target, exists, err := w.conversationFor(ctx, agent.uid, t)
 	if err != nil {
 		return out, err
@@ -248,7 +254,7 @@ func (w *write) send(ctx context.Context, run Run, ref AgentRef, t talk, m Outgo
 	}
 	out.Agent = agent.address
 	if out.Number, err = w.deliver(ctx, run, letter{id: m.ID, to: agent.uid, from: &ref.UID, kind: m.Kind, typ: m.Type, body: body{m.Text, m.Data},
-		thread: thread, depth: depth, source: &t.uid, conversation: target, keep: keep}); err != nil {
+		thread: thread, depth: depth, source: &t.uid, conversation: target, keep: keep, rule: &rule.Index}); err != nil {
 		return out, err
 	}
 	if m.Wait {
@@ -269,7 +275,7 @@ func (w *write) cause(ctx context.Context, conversation, id string) (thread stri
 	return thread, depth, err
 }
 
-type recipient struct{ uid, address string }
+type recipient struct{ uid, address, member string }
 
 // recipient chooses one agent: idle first, then the shortest inbox.
 func (w *write) recipient(ctx context.Context, run Run, ref AgentRef, to target, limit int) (recipient, error) {
@@ -294,7 +300,7 @@ func (w *write) recipient(ctx context.Context, run Run, ref AgentRef, to target,
 		}
 		failed = false
 		if best.uid == "" && waiting < limit {
-			best = recipient{uid, address(run.Name, member, idx)}
+			best = recipient{uid, address(run.Name, member, idx), member}
 		}
 	}
 	switch {
@@ -306,6 +312,38 @@ func (w *write) recipient(ctx context.Context, run Run, ref AgentRef, to target,
 		return best, refuse("InboxFull", "%s has %d unread messages already", to.name, limit)
 	}
 	return best, nil
+}
+
+// checkRate holds an agent to how often a rule lets it send. What was refused
+// does not count.
+func (w *write) checkRate(ctx context.Context, ref AgentRef, d policy.Decision) error {
+	if d.Rate == "" {
+		return nil
+	}
+	n, per, err := spec.ParseRate(d.Rate)
+	if err != nil {
+		return err
+	}
+	// The oldest of the last n says when there is room again.
+	var wait float64
+	err = w.QueryRow(ctx, `SELECT extract(epoch FROM created_at + $3::interval - now()) FROM inbox
+		WHERE from_agent = $1 AND rule = $2 AND created_at > now() - $3::interval ORDER BY created_at DESC OFFSET $4 LIMIT 1`, ref.UID, d.Index, per, n-1).Scan(&wait)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	such := "messages"
+	if n == 1 {
+		such = "message"
+	}
+	unit := map[time.Duration]string{time.Second: "a second", time.Minute: "a minute", time.Hour: "an hour"}[per]
+	again := fmt.Sprintf("%d seconds", max(1, int(math.Ceil(wait))))
+	if wait > 120 {
+		again = fmt.Sprintf("%d minutes", int(math.Ceil(wait/60)))
+	}
+	return refuse("RateLimited", "you may send at most %d such %s %s. Try again in %s, for example after set_timer", n, such, unit, again)
 }
 
 // conversationFor finds where an agent gets a message: with its newest open
@@ -335,6 +373,8 @@ type letter struct {
 	conversation string
 	keep         time.Duration // 0 for as long as the run
 	reason       string
+	rule         *int    // the allow entry that permits it
+	resendOf     *string // the dead letter that it repeats
 }
 
 // deliver puts a message in a conversation, which also takes up its task again
@@ -346,10 +386,10 @@ func (w *write) deliver(ctx context.Context, run Run, l letter) (number int64, e
 		deadline = &at
 	}
 	err = w.QueryRow(ctx, `INSERT INTO inbox (id, run_uid, number, to_agent, from_agent, kind, type, body, thread, depth, reply_to,
-			from_conversation, conversation, deadline, state, reason, created_at)
-		VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM inbox WHERE run_uid = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'accepted', $14, now())
+			from_conversation, conversation, deadline, state, reason, rule, resend_of, created_at)
+		VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM inbox WHERE run_uid = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'accepted', $14, $15, $16, now())
 		RETURNING number`, l.id, run.UID, l.to, l.from, l.kind, l.typ, l.body, l.thread, l.depth, l.replyTo,
-		l.source, l.conversation, deadline, l.reason).Scan(&number)
+		l.source, l.conversation, deadline, l.reason, l.rule, l.resendOf).Scan(&number)
 	if err != nil {
 		return 0, err
 	}

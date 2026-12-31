@@ -2,6 +2,7 @@ package spec
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -297,7 +298,8 @@ func TestTeamProblems(t *testing.T) {
 		{"unknown type", rule("{from: [lead], to: [writer], kinds: [tell], types: [poem]}"), "", "NotFound", "spec.communication.allow[0].types[0]"},
 		{"gather", rule("{from: [lead], to: [writer], kinds: [gather], types: [text]}"), "", "NotYetSupported", "spec.communication.allow[0].kinds[0]"},
 		{"bad kind", rule("{from: [lead], to: [writer], kinds: [shout], types: [text]}"), "", "InvalidValue", "spec.communication.allow[0].kinds[0]"},
-		{"rate", rule("{from: [lead], to: [writer], kinds: [tell], types: [text], rate: 30/m}"), "", "NotYetSupported", "spec.communication.allow[0].rate"},
+		{"rate", rule("{from: [lead], to: [writer], kinds: [tell], types: [text], rate: 30/d}"), "", "InvalidValue", "spec.communication.allow[0].rate"},
+		{"rate of a denial", rule("{from: [lead], to: [writer], kinds: [tell], types: [text]}\n    deny:\n      - {from: [writer], rate: 30/m}"), "", "InvalidValue", "spec.communication.deny[0].rate"},
 		{"ephemeral", rule("{from: [lead], to: [writer], kinds: [tell], types: [text], durability: ephemeral}"), "", "NotYetSupported", "spec.communication.allow[0].durability"},
 		{"zero limit", [2]string{"  communication:\n", "  communication:\n    limits: {depth: 0}\n"}, "", "InvalidValue", "spec.communication.limits.depth"},
 		{"self", [2]string{"over: [workers]", "over: [lead]"}, "", "HierarchyCycle", "spec.hierarchy[0]"},
@@ -374,6 +376,20 @@ func TestFill(t *testing.T) {
 		got, err := Fill(tt.text, params, tt.runInput)
 		if got != tt.want || (err == nil) != tt.ok {
 			t.Errorf("%q: %q, %v", tt.text, got, err)
+		}
+	}
+}
+
+func TestParseRate(t *testing.T) {
+	for s, want := range map[string]time.Duration{"30/m": time.Minute, "1/s": time.Second, "1000/h": time.Hour} {
+		n, per, err := ParseRate(s)
+		if err != nil || per != want || !strings.HasPrefix(s, fmt.Sprint(n)+"/") {
+			t.Errorf("%s: %d in %s, %v", s, n, per, err)
+		}
+	}
+	for _, s := range []string{"", "0/m", "30", "30/d", "-1/m", "+1/m", "01/m", "100001/m", "30/", "30/m "} {
+		if _, _, err := ParseRate(s); err == nil {
+			t.Errorf("%q is accepted", s)
 		}
 	}
 }

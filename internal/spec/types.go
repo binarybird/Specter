@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"specter.dev/specter/internal/model"
@@ -223,7 +225,7 @@ type Rule struct {
 	Kinds      []string `json:"kinds,omitempty"`
 	Types      []string `json:"types,omitempty"`
 	Durability string   `json:"durability,omitempty"`
-	Rate       Later    `json:"rate,omitempty"`
+	Rate       string   `json:"rate,omitempty"`
 }
 
 type MessageLimits struct {
@@ -396,3 +398,16 @@ func DecodeSpec(kind string, b []byte) (any, error) {
 	s := create()
 	return s, json.Unmarshal(b, s)
 }
+
+// ParseRate reads a rate such as 30/m: a number a second, minute or hour.
+func ParseRate(s string) (n int, per time.Duration, err error) {
+	count, unit, _ := strings.Cut(s, "/")
+	per = map[string]time.Duration{"s": time.Second, "m": time.Minute, "h": time.Hour}[unit]
+	n, err = strconv.Atoi(count)
+	if err != nil || strconv.Itoa(n) != count || n < 1 || n > maxRate || per == 0 {
+		return 0, 0, fmt.Errorf("%q is not a rate such as 1/s, 30/m or 100/h, with a number from 1 to %d", s, maxRate)
+	}
+	return n, per, nil
+}
+
+const maxRate = 100_000

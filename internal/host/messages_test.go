@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -261,5 +262,21 @@ func TestOpeningWithoutPeople(t *testing.T) {
 				t.Errorf("task_block in %s:\n%s", kind, got)
 			}
 		}
+	}
+}
+
+// A model that does not wait as it is told to is stopped like any other that
+// keeps being refused.
+func TestRetryAfterRateLimit(t *testing.T) {
+	team := "  interactive: true\n  entrypoint: lead\n" + crew + "  communication: {allow: [{from: [lead], to: [writer], kinds: [tell], types: [text], rate: 1/h}]}\n"
+	calls := strings.Repeat("{name: send, args: {to: writer, text: Hello}}, ", 40)
+	r := startSmall(t, "  - {match: You are r1/lead-0, toolCalls: ["+calls+"]}\n  - {match: You are r1/writer, text: Thanks.}\n", team, nil)
+	r.until("lead-0 paused", func(s *control.RunStatus) bool {
+		return slices.ContainsFunc(s.Agents, func(a control.AgentStatus) bool {
+			return a.Address == "r1/lead-0" && a.State == "Paused" && a.Reason == "TooManyRefusals"
+		})
+	})
+	if n := r.count("message.denied"); n != 30 {
+		t.Errorf("%d entries", n)
 	}
 }

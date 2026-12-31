@@ -162,6 +162,13 @@ func (v *validator) communication(t *Team, names map[string]bool) {
 					v.add(fmt.Sprintf("%skinds[%d]", at, j), "InvalidValue", "%q is not a kind of message", k)
 				}
 			}
+			if r.Rate != "" {
+				if _, _, err := ParseRate(r.Rate); err != nil {
+					v.add(at+"rate", "InvalidValue", "%v", err)
+				} else if !all {
+					v.add(at+"rate", "InvalidValue", "what is denied has no rate; set it in an allow entry")
+				}
+			}
 			switch r.Durability {
 			case "", "durable":
 			case "ephemeral":
