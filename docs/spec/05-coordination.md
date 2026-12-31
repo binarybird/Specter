@@ -31,7 +31,7 @@ This is separate from crash supervision. Restarting a crashed actor is the host'
 
 When a task has `review`, a finished result goes to an agent of the member named in `by`, who must hold `review` over the assignee. The reviewer works in a separate conversation for that review, and sees the task, the result and the task's branch. Rejection returns the task with reasons, in the conversation that produced the result. After `maxRounds` rejections the task becomes `Blocked` with `ReviewRejected` and escalates. Once it is resumed, it has as many rounds again. An agent never reviews its own work.
 
-A review does not count toward the reviewer's `maxConcurrentTasks`, because it must not wait for unrelated work. If the reviewer's agent fails, another agent of the member takes over. If nobody is left, or the reviewer stops without deciding, the task becomes `Blocked` with `ReviewStalled`. The author makes no model call while its result is under review.
+A review does not count toward the reviewer's `maxConcurrentTasks`, because it must not wait for unrelated work. If the reviewer's agent fails, another agent of the member takes over. If nobody is left, or the reviewer stops without deciding, the task becomes `Blocked` with `ReviewStalled`. In both cases it [fails instead](#working-without-people) if no agent can help. The author makes no model call while its result is under review.
 
 ## Message kinds
 
@@ -97,7 +97,7 @@ communication:
 4. A reply to a permitted ask is always permitted, once, to the asker, before the deadline. A question that was read but not answered stays in view, word for word, when the conversation is [summarized](03-agents-and-sandboxes.md#summaries).
 5. For group sends, **every** member of the group must be permitted. Otherwise nothing is sent.
 6. Topics need `publish` to send and `subscribe` to receive.
-7. `operator` can always be reached through `ask_operator`, limited to 10 per hour per agent.
+7. In an [interactive](#working-without-people) team, `operator` can always be reached through `ask_operator`, limited to 10 per hour per agent.
 
 ### Finding contacts
 
@@ -262,7 +262,7 @@ onFailure:
 | Action | Effect |
 |---|---|
 | `return` | The sender gets the error and decides. Default for all classes |
-| `escalate` | As `return`, and the sender's supervisor is told. With no supervisor, the operator is |
+| `escalate` | As `return`, and the sender's supervisor is told. With no supervisor, the operator is, or if the team is not interactive, the run's status and the audit log show it |
 | `pause` | As `escalate`, and the sender is paused |
 
 `escalateAfter: N` escalates once the same agent has had N failures of that class within an hour.
@@ -277,6 +277,34 @@ onFailure:
 
 Set `communication.limits` (`depth`, `threadMessages`, `inbox`) to change these.
 
+## Working without people
+
+By default a run never waits for a person. `Team.spec.interactive: true` changes that. The value is fixed when a run starts.
+
+In a team that is **not** interactive:
+
+| What happens | Result |
+|---|---|
+| A task cannot go on, and an agent created it that may message its agent | The task is `Blocked` and its creator is told. It may help with a message, cancel the task, or do without it |
+| The same, but no agent created the task, or that agent may not message this one | The task fails at once, with the reason |
+| A task becomes `Blocked` for the fourth time | It fails, so that two agents cannot go round in circles |
+| The creator stops without helping | It is reminded once. If it still does nothing, its own task cannot go on, and these rules apply to that one |
+| A task reaches a fixed limit | It fails with `BudgetExceeded` |
+| The run's budget is spent | The run fails with `BudgetExceeded` |
+| An agent fails, or can no longer work: its model refuses the key, for example, or it was refused 30 times in a minute | The agent is `Failed`, and so are its tasks, with the reason. Other agents of the member go on |
+| No agent is left that could take a queued task | The task fails with `AgentFailed` |
+| A secret is not set when the run starts | The run fails with `SecretNotSet` |
+| A model or tool server is unavailable for a while | Calls are repeated for up to an hour, then the agent or task fails |
+| Audit entries cannot be written | The agent pauses, and tries again every minute |
+
+A failed task tells its creator, who may create another. A failed root task ends the run. So every run ends by itself, and `specter run show` says why. [Deadlines](02-resources.md#task) remain the last resort.
+
+- The [operator inbox](#humans), approvals, `ask_operator` and `onUncertain: operator` need an interactive team. Without it, `operator` is not among an agent's contacts, and a team that uses one of them is refused with `InteractiveDisabled`.
+- An operator can still pause, resume, cancel and raise budgets at any time. Nothing ever requires it. What an operator pauses stays paused until resumed, or until its deadline.
+- Anyone who may edit a team may make it interactive.
+
 ## Humans
+
+This section applies to [interactive](#working-without-people) teams.
 
 `operator` is an address backed by an inbox. Escalations, questions and [tool approvals](04-tools.md#approvals) arrive there. People read it in the CLI, and an [event sink](09-extensions.md#event-sinks) can forward new items to chat or email.

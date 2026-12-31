@@ -70,6 +70,7 @@ A `Team` is a reusable definition. Applying one starts nothing.
 |---|---|---|
 | `entrypoint` | - | Member that receives the run's task; its count must be 1 |
 | `plan[]` | `[]` | Fixed tasks with dependencies; see [Coordination](05-coordination.md#plans). A team needs `entrypoint`, `plan`, or both |
+| `interactive` | `false` | Whether a run may wait for a person; see [Working without people](05-coordination.md#working-without-people) |
 | `members[]` | required | `{name, roleRef, count, overrides}` |
 | `members[].count` | `1` | A number, or `{initial, max}` if agents may be spawned |
 | `groups[]` | `[]` | `{name, members}` |
@@ -147,7 +148,7 @@ Any unfinished state ─▶ Failed | Cancelled
 ```
 
 - `InReview` and `Merging` are skipped when they do not apply. `Merging` is described in [Workspaces](06-workspaces.md#merging).
-- `Blocked` means that the task cannot go on without help, an approval, or its failed agent. A task that only waits for its subtasks stays `Running`.
+- `Blocked` means that the task cannot go on without help, an approval, or its failed agent. A task that only waits for its subtasks stays `Running`. Unless the team is `interactive`, a task is `Blocked` only while the agent that created it can still help; otherwise it [fails at once](05-coordination.md#working-without-people).
 - `status.reason` is always one of Specter's own words. What an agent says when it blocks its task is untrusted text, so it is kept apart in `status.note`, with the reason `AgentBlocked`.
 - A message to the task's conversation resumes it, as does `specter task resume RUN/TASK "text"`. The exceptions are a limit that is fixed for the run, where only cancelling helps, and a failed agent, which must be resumed itself.
 - Whoever created a task is told when it succeeds, fails, is cancelled by someone else, or blocks.
@@ -209,7 +210,7 @@ An MCP server: either `remote`, which Specter calls, or `local`, which Specter r
 | `startTimeout` | `1m` | Time allowed to become ready, without downloading the image |
 | `pinDefinitions` | `true` | Disable a tool if its description or inputs change |
 
-Until phase 2, these are refused with `NotYetSupported`: `local.protocol: http`, a `local.scope` other than `task`, `local.checkout`, `parallelCalls`, and `onUncertain: operator`. Calls in one conversation run one at a time.
+These are refused with `NotYetSupported` until they are built: `local.checkout` in phase 3, and `local.protocol: http`, a `local.scope` other than `task`, `parallelCalls`, and `onUncertain: operator` in phase 2. Calls in one conversation run one at a time.
 
 Three properties of a tool matter, and each has one job:
 
@@ -406,7 +407,7 @@ Budgets apply at four levels: project, run, task, and `Role.budget` for one agen
 
 - Before each call, Specter sets aside the input plus the output expected from recent turns. Actual use replaces the estimate afterwards. A budget can therefore be exceeded, but only by calls already in progress.
 - A limit from a role or a task is fixed when the run starts. Reaching it blocks that task only. A run's limit pauses its agents until it is raised.
-- When a budget runs out, the work it covers pauses with `BudgetExceeded`. The supervisor and operator are told. The operator may raise it, which resumes work, or cancel.
+- When a budget runs out, the work it covers fails with `BudgetExceeded`. If the team is `interactive`, it pauses instead: the supervisor and operator are told, and the operator may raise the budget, which resumes work, or cancel.
 - At 80% used, the agent and its supervisor are told once.
 - Subtask budgets are set aside from the parent and unused amounts are returned.
 - Project budgets may add `period: day` or `month`, in UTC. A call counts toward the period in which it started.
@@ -439,6 +440,6 @@ When calls must wait for a `ModelEndpoint`, runs take turns, and then conversati
 - a parameter that is undeclared, or missing with no default;
 - a role or local tool server that exposes a secret to a sandbox with `network.default: allow`, unless it sets `acknowledgeExposure: true`.
 
-A stored key may still be unset when a spec is applied. A run that needs it stays `Pending` with `SecretNotSet` and the key's name, and starts by itself once the key is set. Task deadlines count meanwhile.
+A stored key may still be unset when a spec is applied. A run that needs it fails at once with `SecretNotSet` and the key's name, so set secrets before starting runs. If the team is `interactive`, the run stays `Pending` instead, and starts by itself once the key is set. Task deadlines count meanwhile.
 
 It SHOULD warn about members no one can reach, supervisors that can assign but not talk, paths through shared resources between members who cannot message each other, and tool names that the server does not offer.

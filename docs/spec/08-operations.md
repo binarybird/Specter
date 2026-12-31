@@ -82,7 +82,7 @@ specter token create | list | revoke
 specter keys list | rotate | revoke
 ```
 
-`--follow` ends with an error when nothing in the run can go on by itself. It names each task or agent that needs help, the reason, and the command to use. `specter agent pause` holds until `specter agent resume`; resuming the whole run does not lift it.
+`--follow` ends with the run, and with an error if the run failed. In an [interactive](05-coordination.md#working-without-people) team it also ends with an error when nothing in the run can go on by itself. It names each task or agent that needs help, the reason, and the command to use. `specter agent pause` holds until `specter agent resume`; resuming the whole run does not lift it.
 
 A first run should look like this:
 

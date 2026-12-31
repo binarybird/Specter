@@ -121,7 +121,10 @@ spec:
     - {serverRef: web-search, allow: [search]}
     - {serverRef: browser, allow: [browser_navigate, browser_snapshot, browser_take_screenshot, browser_click]}
   toolRules:
-    - {tool: browser/browser_click, action: approve}
+    - tool: browser/browser_click
+      when: 'has(args.element) && args.element.matches("(?i)buy|delete|submit|sign up")'
+      action: deny
+      reason: "Only read pages. Do not change anything on a site."
   budget: {tokens: 600000, turns: 40}
 ---
 apiVersion: specter/v1alpha1

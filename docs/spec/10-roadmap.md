@@ -8,8 +8,10 @@ The biggest risk is not infrastructure. It is whether teams of agents do better 
 1. **One useful team, on one machine.** The first milestone is a team of one agent, tested with scripted model replies, because one agent must work as well as many. The test task is then the [UX review](examples/ux-review-team.yaml), run against your own website. `specterd dev` with `Role`, `Team`, `TeamRun`, `Task` and plans; `tell` and `ask` with rules, and `contacts`; `assign` and `review`; a container sandbox; remote and local tool servers, with the browser as the first; workspace files, collections with guarded fields, artifacts and the [work log](06-workspaces.md#work-log), with a way for people to put files in; secrets with derived keys, and run parameters; transcripts, budgets and [audit entries](07a-audit.md). Uses the engine interface.
 
    In this phase, failures reach whoever can act on them without an operator inbox: the sender gets a typed error, the creator of a task gets a notice, and the run's status and `--follow` show what is stuck. The counting rules of `onFailure`, `rate`, and the notice to a supervisor after repeated refusals come in phase 2.
-2. **Full coordination.** All message kinds, failure policies, spawning, information paths, operator inbox, tool rules, approvals.
-3. **Parallel work.** Many runs at once, branches, checked merges, publishing, autosave, `service` runs.
+2. **Full coordination.** Runs that [never wait for a person](05-coordination.md#working-without-people), tool rules, failure policies, all message kinds, spawning, information paths, and last, for interactive teams, the operator inbox and approvals.
+
+   Phases 2 and 3 overlap. Phase 3 follows the failure policies, because teams that write code need it most; the rest of phase 2 comes after it. See the [phase 2 plan](../superpowers/plans/2026-12-30-phase-2.md).
+3. **Parallel work.** The agents' own sandboxes with `shell` and files, many runs at once, branches, checked merges, publishing, autosave, `service` runs.
 4. **Several hosts.** API servers separate from hosts, placement, mutual TLS, host loss, draining, shared model limits.
 5. **Ready to rely on.** Policy hooks, event sinks, user roles, audit checkpoints and export, quotas, metrics, traces, backup and upgrade tests. This completes v1.
 
@@ -176,6 +178,12 @@ A10 and A12 use [examples/ux-review-team.yaml](examples/ux-review-team.yaml). Th
 
 *Pass:* only the permitted member is listed, with the permitted kinds and types. The search returns the same empty result as a made-up name. The second call shows the paused state. For every address in the run, `contacts` and `specter can-send` agree.
 
+**A22. Nobody is there** (phase 2)
+1. A team that is not interactive meets, one run each: a task that blocks itself, a model that refuses, a spent budget at every level, a failed agent, a result rejected in every round, a reviewer that never decides, a tool server that does not start, and a secret that is not set.
+2. In another run, a lead gets a blocked subtask and helps with a message.
+
+*Pass:* without any operator command, every run in step 1 ends long before its deadline, and its status gives the reason. The run in step 2 succeeds.
+
 ## Known gaps
 
 Accepted for v1, and listed so that they are not mistaken for oversights:
@@ -186,7 +194,7 @@ Accepted for v1, and listed so that they are not mistaken for oversights:
 | Schedules and inbound triggers | An outside scheduler calls the API |
 | Memory across tasks | A workspace with `isolation: none` |
 | OAuth sign-in for remote tool servers | Static tokens only |
-| Switching to another model when a provider fails | Calls retry, then pause |
+| Switching to another model when a provider fails | Calls retry, then the agent fails, or pauses in an interactive team |
 | Outside secret stores and short-lived tokens | Values are set by hand. Either could later supply `keys` without changing any `secretRef` |
 | Saved browser logins | Credentials through `secrets` on each start |
 | Deleting a person's data from transcripts | Delete whole runs |

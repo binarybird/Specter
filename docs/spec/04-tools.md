@@ -50,7 +50,7 @@ A role then opts in:
 tools:
   - {serverRef: browser, allow: [browser_navigate, browser_snapshot, browser_click]}
 toolRules:
-  - {tool: browser/browser_click, action: approve}
+  - {tool: browser/browser_click, when: 'args.element.contains("Delete")', action: deny, reason: "Only read pages."}
 ```
 
 This uses the Playwright MCP server; full versions, for desktop and mobile, are in the [UX review example](examples/ux-review-team.yaml). `--no-sandbox` turns off Chromium's inner sandbox, which usually cannot start inside a restricted container. Specter's sandbox is then the only barrier, so a browser MUST NOT share a sandbox with anything else.
@@ -93,7 +93,7 @@ A model knows a server's tool as `server__tool`, because providers do not accept
 
 ## Tool rules
 
-Until phase 2, `toolRules` is refused with `NotYetSupported`.
+With nobody watching, these rules are what stands between an agent and a harmful call. `action: approve` is refused with `NotYetSupported` until the [operator inbox](05-coordination.md#humans) exists.
 
 `Role.toolRules` checks each call, built-in or MCP, after `allow`:
 
@@ -113,11 +113,15 @@ toolRules:
 - `when` is a [CEL](https://cel.dev) expression over `args`, `task`, `agent` and `run`. Omitted, it always matches. If it fails to evaluate, the call is denied.
 - `action` is `allow`, `deny` or `approve`. The first match wins. With no match, an allowed tool runs.
 - `reason` is shown to the agent.
+- `args` holds the call's arguments, `task` has `name`, `agent` has `address` and `member`, and `run` has `name` and `team`. A `when` that reads a missing argument fails to evaluate, so test with `has(args.path)` first if it is optional.
+- `apply` refuses a rule that names an unknown built-in tool or a server's tool that the role does not allow, or whose `when` is not valid CEL or cannot give true or false. Each evaluation has a fixed cost limit; past it, the call is denied.
 - A [policy hook](09-extensions.md#policy-hooks) may further restrict a call that passes, but never permit one that was refused.
 
 **Rules on `shell` text are guidance, not a barrier.** A model can write the same command many ways. To truly prevent something, remove the means: no credential, no network route, or no write access.
 
 ### Approvals
+
+Approvals need a team with [`interactive: true`](05-coordination.md#working-without-people). Without it, a team whose roles have an `approve` rule is refused with `InteractiveDisabled`, on `apply` and when a run starts. An approval rule is never ignored.
 
 An `approve` call waits in the operator inbox with its exact arguments. Approval covers that call only. If unanswered after 24 hours, it counts as refused. Meanwhile the task is `Blocked`, and the agent's general conversation continues.
 
