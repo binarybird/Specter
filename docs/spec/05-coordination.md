@@ -10,7 +10,7 @@ A `hierarchy` entry gives a supervisor specific powers over members or groups.
 |---|---|
 | `assign` | Give tasks |
 | `review` | Approve or reject results |
-| `pause`, `resume` | Suspend and continue an agent |
+| `pause`, `resume` | Suspend and continue an agent. An agent with `resume` can lift only a pause that a [failure policy](#policy) made: not an operator's, nor one for a spent budget |
 | `cancel` | Cancel an agent's task |
 | `spawn` | Start more agents of a member, up to its `count.max` |
 | `stop` | End an agent, including one it spawned |
@@ -20,7 +20,7 @@ Rules:
 1. Powers are only those listed. None implies another.
 2. Powers are not inherited. If A supervises B and B supervises C, A has no power over C unless listed.
 3. Hierarchy grants no permission to exchange messages. Tasks, results and reviews travel through the task system and need no message rule.
-4. Cycles are rejected. A member may have several supervisors. The first one listed receives escalations.
+4. Cycles are rejected. A member may have several supervisors. The first one listed that still has a working agent receives escalations, whatever its powers.
 5. **Spawning cannot create authority.** An agent can only start more agents of members already declared in the team, with their declared role and limits.
 6. The operator holds every power over every agent.
 7. Powers apply within one run. No agent has power over another run.
@@ -97,7 +97,8 @@ communication:
 4. A reply to a permitted ask is always permitted, once, to the asker, before the deadline. A question that was read but not answered stays in view, word for word, when the conversation is [summarized](03-agents-and-sandboxes.md#summaries).
 5. For group sends, **every** member of the group must be permitted. Otherwise nothing is sent.
 6. Topics need `publish` to send and `subscribe` to receive.
-7. In an [interactive](#working-without-people) team, `operator` can always be reached through `ask_operator`, limited to 10 per hour per agent.
+7. A `rate`, such as `30/m`, belongs to the rule that permits the message: the first `allow` entry that matches the chosen recipient, which `can-send` shows. It counts the messages accepted from one sending agent in the last second, minute or hour (`s`, `m`, `h`). Refused messages and replies do not count.
+8. In an [interactive](#working-without-people) team, `operator` can always be reached through `ask_operator`, limited to 10 per hour per agent.
 
 ### Finding contacts
 
@@ -209,7 +210,7 @@ submitted ─▶ accepted ─▶ delivered ─▶ consumed
 
 **Consumption.** An agent may see a message, crash, and see it again if that turn was never committed. No committed turn sees a message twice.
 
-**Dead letters.** A message goes to the dead-letter list if its deadline passes, its recipient fails or stops for good, or 24 hours go by. Resending creates a **new** message with a new `id`, a new deadline and `resendOf`. It is checked against current rules and keeps the original sender's name, with the operator recorded as the one who resent it.
+**Dead letters.** A message goes to the dead-letter list if its deadline passes, its recipient fails or stops for good, or 24 hours go by. Resending creates a **new** message with a new `id`, a new deadline and `resendOf`. It is checked against the run's rules and loop limits, but not against rates, because an operator decided. It keeps the original sender's name, with the operator recorded as the one who resent it. A dead letter can be resent once, while its run goes on. If its recipient has failed, another agent of the same member gets it. If the task that asked has ended, the answer goes to its agent's general conversation. When a resent message fails, that is not counted against its sender.
 
 An inbox holds 1,000 unread messages by default. Paused and moving agents still accept messages. Asks, gathers and tasks are always durable. A topic message is stored for each agent subscribed when it was published. Later subscribers do not receive it.
 
@@ -265,9 +266,15 @@ onFailure:
 | `escalate` | As `return`, and the sender's supervisor is told. With no supervisor, the operator is, or if the team is not interactive, the run's status and the audit log show it |
 | `pause` | As `escalate`, and the sender is paused |
 
-`escalateAfter: N` escalates once the same agent has had N failures of that class within an hour.
+`escalateAfter: N` acts once the same agent has had N failures of that class within an hour. Until then the sender only gets its error. Without it, `escalate` and `pause` act on the first failure, and `return` never tells anyone. `unavailable` has no policy, because an audit outage cannot be recorded or escalated.
 
-`Undeliverable`, `RecipientFailed` and expired messages are also kept in the project's **dead-letter list** for 14 days, where an operator can inspect, resend or discard them. Refused messages are only in the audit log, because resending them would fail again.
+- **What a supervisor is told:** who had how many failures of which class, and the last reason; nothing that the agent wrote. It is told in the conversation that gave the agent its unfinished task, or else in its general conversation. About one agent and class it is told at most once an hour, so that a confused agent cannot spend its supervisor's budget. The run's status and the audit log (`failure.escalated`) show each time that it was told, and the audit log has every refusal.
+- **A pause** is always told, to a supervisor that holds `resume` if there is one, and the count starts again. That supervisor calls `agent_resume`. If the team is not interactive, a paused agent fails at once if no working agent holds `resume` over it, and otherwise after 10 minutes. Its tasks then [fail](#working-without-people). The 10 minutes do not pass while the run is paused.
+- **What Specter causes itself does not count,** such as a question that ends because its sender's task or run has ended.
+- **An agent that breaks** is reported in the same way, whatever the policy: when it fails, or is paused for a fault such as a rejected key or 30 refusals in a minute. If it fails and its supervisor created its task, the notice about that task is enough.
+- `apply` warns about a member whose policy escalates or pauses while no supervisor could hear of it, or could resume it.
+
+`Undeliverable`, `RecipientFailed` and expired messages are also kept in the project's **dead-letter list** for 14 days, where an operator can inspect, resend or discard them, each as `RUN/m12`. The list shows no content. Reading one message does, and is audited. Refused messages are only in the audit log, because resending them would fail again.
 
 ## Loops and deadlocks
 
