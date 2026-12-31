@@ -98,7 +98,7 @@ func TestStopReasonsFail(t *testing.T) {
 			if reason == noProgress {
 				err = c.BlockTask(ctx, ref, v.UID, reason, nil)
 			} else {
-				err = c.StopTask(ctx, ref, v.UID, reason)
+				err = c.StopTask(ctx, ref, v.UID, reason, nil)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -533,5 +533,36 @@ func TestBlockedForAnother(t *testing.T) {
 		if got := readAll(t, c, ref, v.UID); !strings.Contains(got, "Blocked subtasks: "+sub) {
 			t.Errorf("%s is told %q", task, got)
 		}
+	}
+}
+
+// What the refused call showed goes with the conversation. A message that came
+// meanwhile has not been the reason, so it gets a conversation of its own.
+func TestDropTalkKeepsUnread(t *testing.T) {
+	c, _ := planned(t, alone+delegating, "")
+	ref, v := at(t, c, "root")
+	ask := func(text string) int64 {
+		return mustSend(t, c, ref, v.UID, Outgoing{To: "writer-0", Kind: "ask", Text: text}).Number
+	}
+	read := ask("read")
+	wref, g := general(t, c, "r1/writer-0")
+	readAll(t, c, wref, g)
+	shown := ask("shown")
+	ids := []string{unreadIn(t, c, wref, g)[0].ID}
+	later := ask("later")
+	if err := c.StopTask(ctx, wref, g, ModelRefused, ids); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int64{read, shown} {
+		if got, done := answers(t, c, ref, v.UID, n); !done || got[0].Error != "RecipientFailed" {
+			t.Errorf("m%d: %+v, %v", n, got, done)
+		}
+	}
+	if _, done := answers(t, c, ref, v.UID, later); done {
+		t.Error("a question that nobody has read was given up")
+	}
+	_, next := general(t, c, "r1/writer-0")
+	if u := unreadIn(t, c, wref, next); next == g || len(u) != 1 || !strings.Contains(u[0].Text, "later") {
+		t.Errorf("unread %+v", u)
 	}
 }

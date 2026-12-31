@@ -170,9 +170,11 @@ func (w *write) retryAudit(ctx context.Context, run Run, now time.Time) error {
 }
 
 // dropTalk ends a general conversation that its model cannot go on with, and
-// what others want from it. The agent and its tasks go on.
-func (w *write) dropTalk(ctx context.Context, run Run, conversation string) error {
-	asks, err := w.asks(ctx, `i.conversation = $1 AND NOT i.answered`, conversation)
+// what others want from it. That includes the messages shown in the failed
+// call, or the next conversation would fail on them too. What came later is
+// passed on. The agent and its tasks go on.
+func (w *write) dropTalk(ctx context.Context, run Run, conversation string, shown []string) error {
+	asks, err := w.asks(ctx, `i.conversation = $1 AND NOT i.answered AND (i.state <> 'accepted' OR i.id = ANY($2))`, conversation, shown)
 	if err != nil {
 		return err
 	}
@@ -181,7 +183,7 @@ func (w *write) dropTalk(ctx context.Context, run Run, conversation string) erro
 			return err
 		}
 	}
-	rows, err := w.Query(ctx, `SELECT id FROM inbox WHERE conversation = $1 AND state = 'accepted' AND kind = 'tell' ORDER BY number`, conversation)
+	rows, err := w.Query(ctx, `SELECT id FROM inbox WHERE conversation = $1 AND state = 'accepted' AND kind = 'tell' AND id = ANY($2) ORDER BY number`, conversation, shown)
 	if err != nil {
 		return err
 	}

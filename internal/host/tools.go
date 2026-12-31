@@ -72,7 +72,7 @@ var taskTools = []builtinTool{
 		Tool: model.Tool{Name: "task_block", Description: "Say that you cannot go on without help, and why. Use it only if nothing else is left to try.",
 			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["reason"],"properties":{` +
 				`"reason":{"type":"string","minLength":1,"description":"What is missing"}}}`)},
-		AuditActions: []string{"task.blocked"},
+		AuditActions: []string{"task.blocked", "task.finished", "run.finished"},
 		Offered:      inTask,
 		Run: func(ctx context.Context, u *use) (outcome, error) {
 			var in struct{ Reason string }

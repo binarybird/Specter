@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -249,5 +250,19 @@ func TestUnexpectedErrorsLogged(t *testing.T) {
 	json.Unmarshal([]byte(got.body), &e)
 	if log := r.log.String(); !strings.Contains(log, "closed pool") || !strings.Contains(log, e.Request) {
 		t.Errorf("log %q", log)
+	}
+}
+
+// Anything that lets a run go on may end it.
+func TestRoutesDeclareTheEnd(t *testing.T) {
+	for _, rt := range routes {
+		if !strings.Contains(rt.pattern, "/teamruns/{name}/") || !strings.HasPrefix(rt.pattern, "POST ") {
+			continue
+		}
+		for _, a := range []string{"task.finished", "run.finished"} {
+			if !slices.Contains(rt.audit, a) {
+				t.Errorf("%s does not declare %s", rt.pattern, a)
+			}
+		}
 	}
 }

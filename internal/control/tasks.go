@@ -605,11 +605,12 @@ const (
 	ToolUnavailable = "ToolUnavailable" // a tool server that the task needs has not started
 )
 
-// StopTask is BlockTask for these reasons.
-func (c *Control) StopTask(ctx context.Context, ref AgentRef, conversation, reason string, note ...string) error {
+// StopTask is BlockTask for these reasons. Shown are the IDs of new messages
+// that the failed call contained.
+func (c *Control) StopTask(ctx context.Context, ref AgentRef, conversation, reason string, shown []string, note ...string) error {
 	// A message that has just come may help to be brief. In the other cases it may
 	// be what the failed call was about.
-	return c.stopWork(ctx, ref, conversation, reason, strings.Join(note, " "), nil, reason == ReplyTooLong)
+	return c.stopWork(ctx, ref, conversation, reason, strings.Join(note, " "), nil, shown, reason == ReplyTooLong)
 }
 
 // BlockTask records that a conversation's work cannot go on, and the limit it
@@ -623,12 +624,12 @@ func (c *Control) BlockTask(ctx context.Context, ref AgentRef, conversation, rea
 	case reason != noProgress:
 		reason, note = agentBlocked, strings.ReplaceAll(reason, "\x00", "")
 	}
-	return c.stopWork(ctx, ref, conversation, reason, note, over, over == nil, record...)
+	return c.stopWork(ctx, ref, conversation, reason, note, over, nil, over == nil, record...)
 }
 
 // stopWork blocks a task, or ends what else the conversation is for. If news is
 // set, a message that nobody has read is a reason to go on instead.
-func (c *Control) stopWork(ctx context.Context, ref AgentRef, conversation, reason, note string, over *Limit, news bool, record ...model.Message) error {
+func (c *Control) stopWork(ctx context.Context, ref AgentRef, conversation, reason, note string, over *Limit, shown []string, news bool, record ...model.Message) error {
 	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
 		if err := t.handedIn(); err != nil {
 			return err
@@ -663,7 +664,7 @@ func (c *Control) stopWork(ctx context.Context, ref AgentRef, conversation, reas
 		}
 		if t.kind == "general" {
 			if !run.Interactive && reason != noProgress {
-				return w.dropTalk(ctx, run, conversation)
+				return w.dropTalk(ctx, run, conversation, shown)
 			}
 			return w.abandon(ctx, run, conversation)
 		}

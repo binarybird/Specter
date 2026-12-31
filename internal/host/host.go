@@ -41,7 +41,7 @@ type Control interface {
 	CommitResult(ctx context.Context, ref control.AgentRef, conversation string, m model.Message) error
 	FinishTask(ctx context.Context, ref control.AgentRef, conversation string, r control.Result, record ...model.Message) error
 	DropRaw(ctx context.Context, ref control.AgentRef, conversation string) error
-	StopTask(ctx context.Context, ref control.AgentRef, conversation, reason string, note ...string) error
+	StopTask(ctx context.Context, ref control.AgentRef, conversation, reason string, shown []string, note ...string) error
 	SetAgentMessage(ctx context.Context, ref control.AgentRef, message string) error
 	BlockTask(ctx context.Context, ref control.AgentRef, conversation, reason string, over *control.Limit, record ...model.Message) error
 	CreateTask(ctx context.Context, ref control.AgentRef, conversation string, n control.NewTask, record ...model.Message) error
