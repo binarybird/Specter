@@ -1,0 +1,97 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/specter # the PostgreSQL that the first start downloads
+          key: postgres-${{ runner.os }}-${{ hashFiles('internal/db/embedded.go', 'go.sum') }}
+      - name: Check formatting
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then echo "Run gofmt on:"; echo "$files"; exit 1; fi
+      - name: Check go.mod
+        run: go mod tidy -diff && go mod verify
+      - name: Build
+        run: CGO_ENABLED=0 go build -o bin/ ./cmd/...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -count=1 -coverpkg=./internal/...,./cmd/... -coverprofile=coverage.out ./...
+      - name: Check coverage
+        run: .github/coverage.sh coverage.out 80
+      - name: Show coverage by line
+        if: ${{ !cancelled() && hashFiles('coverage.out') != '' }}
+        run: go tool cover -html=coverage.out -o coverage.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('coverage.html') != '' }}
+        with:
+          name: coverage
+          path: coverage.html
+          retention-days: 14
+
+  race:
+    name: Look for data races
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/specter
+          key: postgres-${{ runner.os }}-${{ hashFiles('internal/db/embedded.go', 'go.sum') }}
+      - run: go test -race -count=1 ./internal/...
+
+  sandboxes:
+    name: Test sandboxes and the browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/specter
+          key: postgres-${{ runner.os }}-${{ hashFiles('internal/db/embedded.go', 'go.sum') }}
+      - name: Start a rootless Docker
+        run: .github/rootless-docker.sh
+      - name: Get the images
+        run: |
+          docker pull -q alpine:3
+          docker pull -q "$(grep -oE 'mcr\.microsoft\.com/playwright/mcp@sha256:[0-9a-f]+' test/e2e/browser_test.go | head -1)"
+      - name: Test
+        run: go test -count=1 -p 1 ./internal/sandbox ./internal/host ./internal/server ./test/e2e
+      - name: Check that no container is left
+        run: test -z "$(docker ps -aq)"

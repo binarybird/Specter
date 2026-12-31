@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,5 +128,38 @@ func TestMigrateCausesNoErrors(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if _, after := stats(); after != before {
 		t.Errorf("%d statements failed", after-before)
+	}
+}
+
+// Another program may take a port between choosing and using it.
+func TestPortTaken(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	number := taken.Addr().(*net.TCPAddr).Port
+	choose, asked := db.FreePort, 0
+	defer func() { db.FreePort = choose }()
+	db.FreePort = func() (int, error) {
+		if asked++; asked == 1 {
+			return number, nil
+		}
+		return choose()
+	}
+	_, stop, err := db.Embedded(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Error(err)
+	}
+	if asked != 2 {
+		t.Errorf("chose %d ports", asked)
+	}
+
+	db.FreePort = func() (int, error) { return number, nil }
+	if _, _, err := db.Embedded(t.Context(), t.TempDir()); err == nil {
+		t.Error("it started on a taken port")
 	}
 }
