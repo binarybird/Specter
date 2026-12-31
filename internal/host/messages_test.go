@@ -1,11 +1,13 @@
 package host
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/spec"
 )
 
 const (
@@ -86,14 +88,40 @@ const pair = `  members:
     - {name: w, assignee: writer, input: Long work}
 `
 
+// held keeps the calls that mention a text waiting until free is closed.
+type held struct {
+	model.Provider
+	text string
+	free chan struct{}
+}
+
+func (h held) Call(ctx context.Context, r model.Request) (model.Message, *model.Usage, error) {
+	if strings.Contains(textOf(r), h.text) {
+		select {
+		case <-h.free:
+		case <-ctx.Done():
+			return model.Message{}, nil, ctx.Err()
+		}
+	}
+	return h.Provider.Call(ctx, r)
+}
+
 // A11 in small: a busy agent answers a question about something else.
 func TestAnswerWhileWorking(t *testing.T) {
-	r := startSmall(t, "  - {match: Long work, delay: 1500ms, toolCalls: [{name: task_complete, args: {text: Written.}}]}\n"+
-		leadAsks+strings.ReplaceAll(writerAnswers, "match: You are r1/writer", "match: Which color")+leadEnds, pair, nil)
+	free := make(chan struct{})
+	r := startSmall(t, "  - {match: Long work, toolCalls: [{name: task_complete, args: {text: Written.}}]}\n"+
+		leadAsks+strings.ReplaceAll(writerAnswers, "match: You are r1/writer", "match: Which color")+leadEnds, pair, func(o *Options) {
+		plain := o.Providers
+		o.Providers = func(e spec.ModelEndpoint) (model.Provider, error) {
+			p, err := plain(e)
+			return held{p, "Long work", free}, err
+		}
+	})
 	r.until("l is done", func(*control.RunStatus) bool { return r.phase("l") == "Succeeded" })
 	if p := r.phase("w"); p != "Running" {
 		t.Errorf("w is %s", p)
 	}
+	close(free)
 	r.succeeds()
 }
 
