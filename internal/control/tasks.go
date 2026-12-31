@@ -390,13 +390,20 @@ func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason
 		if err := w.clean(ctx, run.Project, &h.Message); err != nil {
 			return err
 		}
+		asked := state
+		if state == "Paused" && !run.Interactive && reason != auditUnavailable {
+			if limit != nil && limit.Level == "run" {
+				return w.failRun(ctx, run, "BudgetExceeded", limit.String())
+			}
+			state = "Failed" // nobody would let it go on
+		}
 		var restarts int
-		err := w.QueryRow(ctx, `UPDATE agents SET state = $2, reason = $3, limit_reached = $4, message = $5 WHERE uid = $1 AND state NOT IN ('Stopped', 'Failed')
-			AND NOT (state = 'Paused' AND $2 = 'Paused') RETURNING restarts`, ref.UID, state, reason, limit, h.Message).Scan(&restarts)
+		err := w.QueryRow(ctx, `UPDATE agents SET state = $2, reason = $3, limit_reached = $4, message = $5, paused_at = now() WHERE uid = $1 AND state NOT IN ('Stopped', 'Failed')
+			AND NOT (state = 'Paused' AND $6 = 'Paused') RETURNING restarts`, ref.UID, state, reason, limit, h.Message, asked).Scan(&restarts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // it stopped for another reason first
 		}
-		if err != nil || reason == "AuditUnavailable" { // which cannot be recorded, by its nature
+		if err != nil || reason == auditUnavailable { // which cannot be recorded, by its nature
 			return err
 		}
 		e := run.entry("agent.paused", "succeeded")
@@ -637,11 +644,17 @@ func (c *Control) stopWork(ctx context.Context, ref AgentRef, conversation, reas
 			return err
 		}
 		if t.kind == "general" {
+			if !run.Interactive && reason != noProgress {
+				return w.dropTalk(ctx, run, conversation)
+			}
 			return w.abandon(ctx, run, conversation)
 		}
 		t.task.Note = note
 		if err := w.block(ctx, run, t.task, reason, over); err != nil || over == nil {
 			return err
+		}
+		if !run.Interactive {
+			return nil // the task has ended, and its conversation with it
 		}
 		// A limit is fixed, so nobody will answer here any more.
 		if err := w.abandon(ctx, run, conversation); err != nil {
@@ -651,10 +664,16 @@ func (c *Control) stopWork(ctx context.Context, ref AgentRef, conversation, reas
 	})
 }
 
-// block blocks a task. Its Note is stored with the reason AgentBlocked.
+// block records that a task cannot go on. It waits for help, or ends if none
+// can come. Its Note is stored with the reason AgentBlocked.
 func (w *write) block(ctx context.Context, run Run, t Task, reason string, over *Limit) error {
 	w.changed = true
-	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2, limit_reached = $3, note = $4 WHERE uid = $1`, t.UID, reason, over, t.Note); err != nil {
+	if lost, err := w.hopeless(ctx, run, t, over); err != nil {
+		return err
+	} else if lost {
+		return w.fail(ctx, run, t, reason, over)
+	}
+	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2, limit_reached = $3, note = $4, blocks = blocks + 1 WHERE uid = $1`, t.UID, reason, over, t.Note); err != nil {
 		return err
 	}
 	e := run.taskEntry("task.blocked", "succeeded", t.UID, t.Name) // what the agent wrote stays out

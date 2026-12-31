@@ -141,6 +141,7 @@ func (e *ModelEndpoint) SeesImages(name string) bool {
 }
 
 type Team struct {
+	Interactive       bool           `json:"interactive,omitempty"` // a run may wait for a person
 	Entrypoint        string         `json:"entrypoint,omitempty"`
 	Plan              []Planned      `json:"plan,omitempty"`
 	Members           []Member       `json:"members"`

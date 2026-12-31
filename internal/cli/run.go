@@ -154,6 +154,9 @@ func (c *cli) runShow(args []string) error {
 	}
 	s := o.Status
 	fmt.Fprintf(c.out, "%s  %s\n", s.Name, withReason(s.Phase, s.Reason))
+	if s.Interactive {
+		fmt.Fprintln(c.out, "Interactive: yes")
+	}
 	c.table(taskRows(s.Tasks))
 	fmt.Fprintln(c.out)
 	c.table(agentRows(s.Agents))

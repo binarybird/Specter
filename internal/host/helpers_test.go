@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/model"
 )
 
@@ -24,6 +25,20 @@ func startSmall(t *testing.T, script, teamSpec string, edit func(*Options)) *rig
 		edit = func(*Options) {}
 	}
 	return startDefs(t, script, text+"---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: small, task: {input: {text: Say hello}}}\n", edit)
+}
+
+// A task that nobody can help ends its run.
+func TestBlockedTaskEndsRun(t *testing.T) {
+	r := startSmall(t, `  - {toolCalls: [{name: task_block, args: {reason: No pen}}]}`, alone+"  entrypoint: lead\n"+crew, nil)
+	s := r.until("Failed", func(s *control.RunStatus) bool { return s.Phase == "Failed" })
+	if k := root(s); k.Phase != "Failed" || k.Reason != "AgentBlocked" || k.Note != "No pen" {
+		t.Errorf("root %+v", k)
+	}
+	for _, a := range s.Agents {
+		if a.State != "Stopped" {
+			t.Errorf("%s is %s", a.Address, a.State)
+		}
+	}
 }
 
 const crew = `  members:

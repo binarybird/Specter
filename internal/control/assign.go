@@ -209,8 +209,8 @@ func (w *write) tellCreator(ctx context.Context, run Run, t Task, phase, reason 
 		case reason == reviewStalled:
 			text += "is blocked: nobody decided about its result. A message to its agent lets it hand in the result again."
 		case reason == reviewRejected:
-			var reasons string
-			if err := w.QueryRow(ctx, `SELECT reasons FROM reviews WHERE task_uid = $1 AND decision = 'rejected' ORDER BY round DESC LIMIT 1`, t.UID).Scan(&reasons); err != nil {
+			reasons, err := w.lastReasons(ctx, t)
+			if err != nil {
 				return err
 			}
 			text += fmt.Sprintf("is blocked: its result was rejected %d times. It goes on when its agent gets a message about it. The last reasons:\n%s", t.Round, reasons)
@@ -227,12 +227,29 @@ func (w *write) tellCreator(ctx context.Context, run Run, t Task, phase, reason 
 		if phase == "Cancelled" {
 			text = fmt.Sprintf("Task %s was cancelled", t.Name)
 		}
-		if reason != "" {
-			text += ": " + reason
+		switch {
+		case phase == "Failed" && reason == reviewRejected:
+			reasons, err := w.lastReasons(ctx, t)
+			if err != nil {
+				return err
+			}
+			text += fmt.Sprintf(": its result was rejected %d times. The last reasons:\n%s", t.Round, reasons)
+		case phase == "Failed" && reason == "BudgetExceeded" && t.Limit != nil:
+			text += fmt.Sprintf(": it reached the %s's limit of %s, which is fixed.", t.Limit.Level, t.Limit)
+		case phase == "Failed" && (reason == agentBlocked || reason == ToolUnavailable) && t.Note != "":
+			text += ": " + t.Note
+		case reason != "":
+			text += ": " + reason + "."
+		default:
+			text += "."
 		}
-		text += "."
 	}
 	return w.notify(ctx, run, t.creator, text)
+}
+
+func (w *write) lastReasons(ctx context.Context, t Task) (reasons string, err error) {
+	err = w.QueryRow(ctx, `SELECT reasons FROM reviews WHERE task_uid = $1 AND decision = 'rejected' ORDER BY round DESC LIMIT 1`, t.UID).Scan(&reasons)
+	return reasons, err
 }
 
 func (r *Result) String() string { return body{r.Text, r.Data}.String() }

@@ -342,7 +342,7 @@ func (t *talk) prepare() (any, error) {
 			return called{talk: t, pause: pauseReason(err)}, nil
 		case control.Code(err) != "":
 			return nil, err
-		case time.Since(start) > retryFor || errors.Is(err, ErrNoRuntime):
+		case time.Since(start) > a.patience() || errors.Is(err, ErrNoRuntime):
 			return t.stop(control.ToolUnavailable, model.Failure{Message: fmt.Sprintf("the tool server %s cannot be used: %v", name, err)})
 		}
 		if err := t.wait(a.h.Backoff(n)); errors.Is(err, errHalted) {

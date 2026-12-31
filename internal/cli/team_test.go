@@ -39,10 +39,26 @@ func startTeam(t *testing.T, teamSpec string) *control.Control {
 	if teamSpec != "" {
 		text = text[:strings.Index(text, "kind: Team\n")] + "kind: Team\nmetadata: {name: small}\nspec:\n" + teamSpec
 	}
+	if !strings.Contains(text, "interactive: ") { // most tests resume what is blocked
+		text = strings.Replace(text, "metadata: {name: small}\nspec:\n", "metadata: {name: small}\nspec:\n  interactive: true\n", 1)
+	}
 	path := filepath.Join(t.TempDir(), "team.yaml")
 	os.WriteFile(path, []byte(text+"---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: small, task: {input: {text: Say hello}}}\n"), 0o600)
 	want(t, specter("apply", "-f", path), 0)
 	return c
+}
+
+func TestShowInteractive(t *testing.T) {
+	for mode, shown := range map[string]bool{"true": true, "false": false} {
+		t.Run(mode, func(t *testing.T) {
+			startTeam(t, "  interactive: "+mode+"\n  entrypoint: lead\n  members: [{name: lead, roleRef: lead}]\n")
+			r := specter("run", "show", "r1")
+			want(t, r, 0)
+			if strings.Contains(r.out, "Interactive: yes") != shown {
+				t.Error(r.out)
+			}
+		})
+	}
 }
 
 // block blocks a running task as its agent would.
@@ -85,12 +101,12 @@ func TestRunShowTeam(t *testing.T) {
 	r := specter("run", "show", "r1")
 	want(t, r, 0)
 	lines := strings.Split(r.out, "\n")
-	for i, words := range []string{"r1 Running", "root Pending lead", "build Blocked: No [31mpen r1/writer-0", "test Pending checker", "", "r1/checker-0 Idle"} {
+	for i, words := range []string{"r1 Running", "Interactive: yes", "root Pending lead", "build Blocked: No [31mpen r1/writer-0", "test Pending checker", "", "r1/checker-0 Idle"} {
 		if i >= len(lines) || strings.Join(strings.Fields(lines[i]), " ") != words {
 			t.Fatalf("line %d is not %q:\n%s", i, words, r.out)
 		}
 	}
-	if strings.HasPrefix(lines[1], " ") || !strings.HasPrefix(lines[2], "  build") {
+	if strings.HasPrefix(lines[2], " ") || !strings.HasPrefix(lines[3], "  build") {
 		t.Errorf("not indented:\n%s", r.out)
 	}
 	want(t, specter("task", "list", "r1"), 0, "  build", "root")

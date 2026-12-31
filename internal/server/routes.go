@@ -46,7 +46,7 @@ const (
 )
 
 var routes = []route{
-	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged"}, apply},
+	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged", "task.finished", "run.finished"}, apply},
 	{"GET " + project + "/{kind}", nil, list},
 	{"GET " + project + "/{kind}/{name}", nil, get},
 	{"DELETE " + project + "/{kind}/{name}", []string{"object.deleted"}, remove},

@@ -125,11 +125,20 @@ func root(s *control.RunStatus) control.Task {
 	return control.Task{}
 }
 
+// alone is a team that never waits for a person.
+const alone = "  interactive: false\n"
+
 func (r *rig) apply(text string) {
 	r.Helper()
 	objs, problems := spec.Decode("x", strings.NewReader(text))
 	if len(problems) != 0 {
 		r.Fatal(problems)
+	}
+	// Most tests resume what is blocked, as only interactive teams can.
+	for _, o := range objs {
+		if team, ok := o.Spec.(*spec.Team); ok && !strings.Contains(text, alone) {
+			team.Interactive = true
+		}
 	}
 	r.n++
 	if _, err := r.Control.Apply(ctx, by("apply"+string(rune('0'+r.n))), objs, control.ApplyOptions{}); err != nil {

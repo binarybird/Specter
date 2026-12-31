@@ -9,7 +9,7 @@ var Actions = map[string]ActionSpec{
 	"object.applied":       {[]string{"change", "revision", "previousRevision", "transaction"}},
 	"object.deleted":       {[]string{"revision"}},
 	"object.denied":        {[]string{"code"}},
-	"run.created":          {[]string{"team"}},
+	"run.created":          {[]string{"team", "interactive"}},
 	"run.paused":           {},
 	"run.resumed":          {},
 	"run.cancelled":        {},

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/model"
@@ -246,5 +247,40 @@ func TestLostReplyIsCounted(t *testing.T) {
 	}
 	if estimated != 2 || tokens == 0 || turns != 1 { // the last reply came without usage
 		t.Errorf("%d estimated with %d tokens, %d free", estimated, tokens, turns)
+	}
+}
+
+// Without people, a refusal in a general conversation ends only that.
+func TestRefusalInGeneralTalk(t *testing.T) {
+	team := alone + "  entrypoint: lead\n" + crew + "  communication: {allow: [{from: [lead], to: [writer], kinds: [ask], types: [text]}]}\n"
+	r := startSmall(t, leadAsks+"  - {match: You are r1/writer, error: refused}\n"+
+		"  - {match: [You are r1/lead-0, RecipientFailed], toolCalls: [{name: task_complete, args: {text: No answer.}}]}\n", team, nil)
+	r.endsWith("No answer.")
+	if n := r.count("agent.failed"); n != 0 {
+		t.Errorf("%d agents failed", n)
+	}
+}
+
+func TestPatience(t *testing.T) {
+	for interactive, want := range map[bool]time.Duration{true: 10 * time.Minute, false: time.Hour} {
+		a := &agent{h: &Host{}, Assignment: control.Assignment{Run: control.Run{Interactive: interactive}}}
+		if got := a.patience(); got != want {
+			t.Errorf("interactive %v: %s", interactive, got)
+		}
+	}
+	for name, tt := range map[string]struct {
+		script, phase string
+		patience      time.Duration
+	}{
+		"it ends":     {strings.Repeat("  - {error: temporary}\n", 200), "Failed", 50 * time.Millisecond},
+		"it recovers": {strings.Repeat("  - {error: temporary}\n", 3) + done, "Succeeded", time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := startSmall(t, tt.script, alone+"  entrypoint: lead\n"+crew, func(o *Options) { o.Patience = tt.patience })
+			s := r.until(tt.phase, func(s *control.RunStatus) bool { return s.Phase == tt.phase })
+			if tt.phase == "Failed" && root(s).Reason != "ModelError" {
+				t.Errorf("root %+v", root(s))
+			}
+		})
 	}
 }

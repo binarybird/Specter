@@ -93,6 +93,7 @@ type Options struct {
 	Backoff   func(n int) time.Duration // wait before the nth retry in a row; default 1s doubling to 1m
 	Interval  time.Duration             // between checks for work; default 500ms
 	Log       *slog.Logger
+	Patience  time.Duration // how long temporary trouble is retried; default 1h, or 10m if somebody may help
 }
 
 func defaultBackoff(n int) time.Duration {

@@ -190,7 +190,7 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			}
 			continue
 		}
-		if f.Kind != model.Temporary || time.Since(start) > retryFor {
+		if f.Kind != model.Temporary || time.Since(start) > a.patience() {
 			a.h.Log.Error("model call failed", "agent", a.Address, "error", err)
 			switch f.Kind {
 			case model.Refused:
@@ -253,7 +253,7 @@ const maxMessage = 500 // characters
 // stop ends a conversation's work for a reason that another try does not
 // change. Without a task to block, the agent itself has to stop.
 func (t *talk) stop(reason string, f model.Failure) (any, error) {
-	if t.Kind == "general" {
+	if t.Kind == "general" && t.a.Run.Interactive {
 		return called{talk: t, pause: reason, why: control.Halt{Message: f.Message}}, nil
 	}
 	var note []string

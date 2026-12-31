@@ -19,7 +19,8 @@ import (
 var errStopped = errors.New("stopped")
 
 const (
-	retryFor        = 10 * time.Minute // for temporary model errors
+	retryFor        = time.Hour // when a model or tool server has temporary trouble
+	retryAttended   = 10 * time.Minute
 	refusalsAMinute = 30
 )
 
@@ -394,6 +395,18 @@ func (a *agent) pause(reason string, why ...control.Halt) {
 		}
 		return paused{}, err
 	})
+}
+
+// patience is how long temporary trouble is retried before the work fails, or
+// waits for a person.
+func (a *agent) patience() time.Duration {
+	switch {
+	case a.h.Patience > 0:
+		return a.h.Patience
+	case a.Run.Interactive:
+		return retryAttended
+	}
+	return retryFor
 }
 
 func (a *agent) refused() bool {
