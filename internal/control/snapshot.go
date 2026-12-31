@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/gowebpki/jcs"
 	"specter.dev/specter/internal/spec"
@@ -141,6 +142,15 @@ func (p pinned) team() spec.Team {
 		}
 	}
 	return spec.Team{}
+}
+
+func (p pinned) teamName() string {
+	for k, v := range p {
+		if _, ok := v.(*spec.Team); ok {
+			return strings.TrimPrefix(k, "Team ")
+		}
+	}
+	return ""
 }
 
 func (p pinned) role(member string) (spec.Role, error) {

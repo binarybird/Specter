@@ -251,7 +251,7 @@ func TestEffectsAreScrubbed(t *testing.T) {
 	if err := c.CreateTask(ctx, lead.AgentRef, lead.conv, sub); err != nil {
 		t.Error(err)
 	}
-	if err := c.DenyTool(ctx, lead.AgentRef, lead.conv, model.ToolCall{ID: "9", Name: hard, Args: strings.Repeat("a", 4<<10-5) + hard}, "ToolDenied"); err != nil {
+	if err := c.DenyTool(ctx, lead.AgentRef, lead.conv, model.ToolCall{ID: "9", Name: hard, Args: strings.Repeat("a", 4<<10-5) + hard}, "ToolDenied", 0); err != nil {
 		t.Error(err)
 	}
 	if err := c.BlockTask(ctx, checker.AgentRef, checker.conv, "I need "+hard, nil); err != nil {

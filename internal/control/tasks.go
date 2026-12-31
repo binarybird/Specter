@@ -78,6 +78,7 @@ type Assignment struct {
 	RuleSets []spec.RuleSet // in the order the model sees them
 	Endpoint spec.ModelEndpoint
 	Team     spec.Team
+	TeamName string
 	Run      Run
 	Roles    map[string]string // the description of each member
 	Contacts []Contact         // whom it may message, without their agents
@@ -251,7 +252,7 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 	if err != nil {
 		return a, err
 	}
-	a.Team = p.team()
+	a.Team, a.TeamName = p.team(), p.teamName()
 	if a.Role, err = p.role(a.Member); err != nil {
 		return a, err
 	}
@@ -687,7 +688,8 @@ func (w *write) block(ctx context.Context, run Run, t Task, reason string, over 
 }
 
 // DenyTool records a tool call that was refused before it ran, and its result.
-func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error {
+// Rule is which of the role's rules refused it, from 1, or 0.
+func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation string, call model.ToolCall, code string, rule int, record ...model.Message) error {
 	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
 		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
@@ -704,6 +706,9 @@ func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation strin
 		sum := sha256.Sum256([]byte(call.Args))
 		const kept = 4 << 10
 		e.Details = map[string]any{"argumentsSize": len(call.Args), "argumentsHash": "sha256:" + hex.EncodeToString(sum[:])}
+		if rule > 0 {
+			e.Details["rule"] = rule
+		}
 		if !slices.Contains([]string{"send", "ask", "reply"}, call.Name) { // the log holds no message bodies
 			e.Details["arguments"] = call.Args[:min(len(call.Args), kept)]
 		}

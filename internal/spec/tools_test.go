@@ -203,6 +203,34 @@ func TestToolProblems(t *testing.T) {
 	}
 }
 
+func TestToolRuleProblems(t *testing.T) {
+	with := func(rules string) []Problem {
+		return problemsOf(strings.Replace(toolTeam, "  description: Visits.\n", "  description: Visits.\n  toolRules: ["+rules+"]\n", 1))
+	}
+	for _, tt := range []struct{ rule, code, field string }{
+		{"{tool: send, action: approve}", "NotYetSupported", "action"},
+		{"{tool: send, action: block}", "InvalidValue", "action"},
+		{"{tool: send}", "InvalidValue", "action"},
+		{"{action: deny}", "Required", "tool"},
+		{"{tool: sned, action: deny}", "NotFound", "tool"},
+		{"{tool: browser__click, action: deny}", "NotFound", "tool"},
+		{"{tool: browser/unlisted, action: deny}", "NotFound", "tool"},
+		{"{tool: other/*, action: deny}", "NotFound", "tool"},
+		{"{tool: send, when: args.x ==, action: deny}", "InvalidValue", "when"},
+		{"{tool: send, action: deny, reason: " + strings.Repeat("x", 501) + "}", "InvalidValue", "reason"},
+	} {
+		field := "spec.toolRules[0]." + tt.field
+		if got := with(tt.rule); !slices.ContainsFunc(got, func(p Problem) bool { return p.Code == tt.code && p.Field == field }) {
+			t.Errorf("%s: want %s, got %+v", tt.rule, tt.code, got)
+		}
+	}
+	for _, ok := range []string{"{tool: send, action: deny}", "{tool: browser/click, when: 'args.x == 1', action: allow}", "{tool: browser/*, action: deny, reason: No.}", "{tool: reports/anything, action: deny}"} {
+		if got := with(ok); len(got) != 0 {
+			t.Errorf("%s: %+v", ok, got)
+		}
+	}
+}
+
 func TestUXExampleApplies(t *testing.T) {
 	b, err := os.ReadFile("../../docs/spec/examples/ux-review-team.yaml")
 	if err != nil {

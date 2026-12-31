@@ -92,8 +92,8 @@ func (f flaky) StartAgent(ctx context.Context, uid string) (control.Assignment, 
 	return f.Control.StartAgent(ctx, uid)
 }
 
-func (f flaky) DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error {
-	err := f.Control.DenyTool(ctx, ref, conversation, call, code, record...)
+func (f flaky) DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, rule int, record ...model.Message) error {
+	err := f.Control.DenyTool(ctx, ref, conversation, call, code, rule, record...)
 	if f.deny != nil {
 		f.deny()
 	}

@@ -31,6 +31,7 @@ type agent struct {
 	h      *Host
 	model  model.Provider
 	key    keyring
+	rules  []condition
 	ref    control.AgentRef
 	self   actor.Ref
 	ctx    context.Context
@@ -122,7 +123,7 @@ func (a *agent) keyFor(ctx context.Context, version int64) (model.Key, error) {
 
 func newAgent(h *Host, a control.Assignment, p model.Provider) *agent {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &agent{Assignment: a, h: h, model: p, ref: control.AgentRef{UID: a.AgentUID, Epoch: a.Epoch}, ctx: ctx, cancel: cancel,
+	return &agent{Assignment: a, h: h, model: p, rules: conditions(a.Role.ToolRules), ref: control.AgentRef{UID: a.AgentUID, Epoch: a.Epoch}, ctx: ctx, cancel: cancel,
 		engine: make(chan engine.ToEngine, 5000), halt: make(chan struct{}),
 		talks: map[string]*talk{}, over: map[string]bool{}, delivered: map[string]bool{}}
 }

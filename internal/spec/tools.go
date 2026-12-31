@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"specter.dev/specter/internal/toolrule"
 	"strconv"
 	"strings"
 	"time"
@@ -403,6 +404,48 @@ func (v *validator) useTools(all []UseTools) {
 			case len(ToolName(u.ServerRef, name)) > maxToolName:
 				v.add(field, "InvalidValue", "%s is over %d characters, which providers do not accept; use a shorter name for the server", ToolName(u.ServerRef, name), maxToolName)
 			}
+		}
+	}
+}
+
+// BuiltinTools lists the tools that come with Specter.
+var BuiltinTools = []string{"artifact_get", "artifact_put", "ask", "await", "contacts", "reply", "send", "set_timer",
+	"task_block", "task_cancel", "task_complete", "task_create", "task_review", "task_status",
+	"work_claim", "work_done", "work_list", "work_release",
+	"workspace_append", "workspace_commit", "workspace_diff", "workspace_history", "workspace_list", "workspace_query", "workspace_read",
+	"workspace_record_delete", "workspace_record_update", "workspace_search", "workspace_write"}
+
+const maxReason = 500
+
+// toolRules checks a role's rules. One that could never match is a mistake
+// that somebody would rely on.
+func (v *validator) toolRules(r *Role) {
+	for i, rule := range r.ToolRules {
+		at := fmt.Sprintf("spec.toolRules[%d].", i)
+		if v.required(at+"tool", rule.Tool) {
+			server, name, outside := strings.Cut(rule.Tool, "/")
+			use := slices.IndexFunc(r.Tools, func(u UseTools) bool { return u.ServerRef == server })
+			switch {
+			case !outside && !slices.Contains(BuiltinTools, rule.Tool):
+				v.add(at+"tool", "NotFound", "%q is not a built-in tool; write a server's tool as server/tool", rule.Tool)
+			case outside && use < 0:
+				v.add(at+"tool", "NotFound", "this role has no tools of a server named %q", server)
+			case outside && name != "*" && !slices.Contains(r.Tools[use].Allow, "*") && !slices.Contains(r.Tools[use].Allow, name):
+				v.add(at+"tool", "NotFound", "this role is not allowed the tool %s of %s", name, server)
+			}
+		}
+		switch rule.Action {
+		case "allow", "deny":
+		case "approve":
+			v.add(at+"action", "NotYetSupported", "only allow and deny are supported in this version")
+		default:
+			v.add(at+"action", "InvalidValue", "must be allow or deny")
+		}
+		if _, err := toolrule.Compile(rule.When); err != nil {
+			v.add(at+"when", "InvalidValue", "%v", err)
+		}
+		if len([]rune(rule.Reason)) > maxReason {
+			v.add(at+"reason", "InvalidValue", "has at most %d characters", maxReason)
 		}
 	}
 }

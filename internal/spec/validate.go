@@ -156,6 +156,7 @@ func (v *validator) role(r *Role) {
 		v.ref(fmt.Sprintf("spec.ruleSets[%d]", i), "RuleSet", name)
 	}
 	v.useTools(r.Tools)
+	v.toolRules(r)
 	if r.MaxConcurrentTasks < 1 {
 		v.add("spec.maxConcurrentTasks", "InvalidValue", "must be at least 1")
 	}

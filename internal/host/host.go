@@ -81,7 +81,7 @@ type Control interface {
 	StartTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, server, tool string) (control.Started, error)
 	FinishTool(ctx context.Context, ref control.AgentRef, conversation, callID string, f control.Finish, record model.Message) error
 	Clean(ctx context.Context, ref control.AgentRef, text string) (string, error)
-	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error
+	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, rule int, record ...model.Message) error
 }
 
 type Options struct {

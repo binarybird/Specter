@@ -363,13 +363,20 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 	if i < 0 {
 		r.denied = true
 		r.result.Error, r.result.Text = "ToolDenied", fmt.Sprintf("you have no tool named %q. Your tools: %s", call.Name, toolNames(t.allowed))
-		err := c.DenyTool(t.ctx, ref, t.UID, call, "ToolDenied", resultMessage(r.result))
+		err := c.DenyTool(t.ctx, ref, t.UID, call, "ToolDenied", 0, resultMessage(r.result))
 		r.pause = pauseReason(err)
 		return r, unlessPaused(err)
 	}
 	if problem := checkArgs(t.allowed[i], call.Args); problem != "" {
 		r.result.Error, r.result.Text = "ToolInvalidArguments", problem
 		return r, c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
+	}
+	if v := t.judge(t.ctx, t.allowed[i], call.Args); v.denied {
+		r.denied = true
+		r.result.Error, r.result.Text = "ToolDenied", v.text
+		err := c.DenyTool(t.ctx, ref, t.UID, call, "ToolDenied", v.rule, resultMessage(r.result))
+		r.pause = pauseReason(err)
+		return r, unlessPaused(err)
 	}
 	u := &use{c: c, ref: ref, conv: t.Conversation, call: call, agent: t.a.Assignment}
 	run := t.allowed[i].Run
@@ -410,7 +417,7 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 	}
 	if e.Code == "Denied" || e.Code == "FieldGuarded" {
 		r.denied = true
-		err = c.DenyTool(t.ctx, ref, t.UID, call, e.Code, resultMessage(r.result))
+		err = c.DenyTool(t.ctx, ref, t.UID, call, e.Code, 0, resultMessage(r.result))
 	} else {
 		err = c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
 	}

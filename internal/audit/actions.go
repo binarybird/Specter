@@ -28,7 +28,7 @@ var Actions = map[string]ActionSpec{
 	"agent.staleEpoch":     {[]string{"attempted", "current"}},
 	"message.denied":       {[]string{"kind", "to", "type"}},
 	"message.deadLettered": {[]string{"kind"}},
-	"tool.denied":          {[]string{"arguments", "argumentsSize", "argumentsHash"}},
+	"tool.denied":          {[]string{"rule", "arguments", "argumentsSize", "argumentsHash"}},
 	"tool.started":         {[]string{"server", "effect", "attempt", "arguments", "argumentsSize", "argumentsHash"}},
 	"tool.finished":        {[]string{"server", "effect", "resultHash", "artifacts", "argumentsSize", "argumentsHash"}},
 	"tool.tested":          {[]string{"revision"}},
