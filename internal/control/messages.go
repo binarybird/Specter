@@ -138,6 +138,7 @@ func (w *write) recordRefusal(ctx context.Context, run Run, ref AgentRef, t talk
 	e.Context.Task = t.task.UID
 	e.Details = details
 	e.Reason = &audit.Reason{Code: err.Code}
+	w.messageFailed(run, ref.UID, "", err.Code)
 	return w.audit(ctx, e)
 }
 
@@ -473,8 +474,13 @@ func (w *write) giveUp(ctx context.Context, run Run, a ask, code string) error {
 }
 
 func (w *write) bury(ctx context.Context, run Run, id, kind, code string) error {
-	if _, err := w.Exec(ctx, `UPDATE inbox SET state = 'dead', reason = $2 WHERE id = $1`, id, code); err != nil {
+	var from, asker *string
+	if err := w.QueryRow(ctx, `UPDATE inbox SET state = 'dead', reason = $2, dead_at = now() WHERE id = $1
+		RETURNING from_agent, CASE kind WHEN 'ask' THEN from_conversation END`, id, code).Scan(&from, &asker); err != nil {
 		return err
+	}
+	if from != nil {
+		w.messageFailed(run, *from, value(asker), code)
 	}
 	e := run.entry("message.deadLettered", "failed")
 	e.Target = audit.Target{Kind: "Message", ID: id}
@@ -531,6 +537,7 @@ func (w *write) reply(ctx context.Context, run Run, ref AgentRef, number int64, 
 	reason := ""
 	if decline {
 		reason = "Refused"
+		w.messageFailed(run, found[0].from, found[0].source, reason)
 	}
 	return w.answer(ctx, run, found[0], &ref.UID, m.Type, body{m.Text, m.Data}, reason)
 }

@@ -168,8 +168,29 @@ func (c *cli) runShow(args []string) error {
 		fmt.Fprintln(c.out)
 		c.table(rows)
 	}
+	if len(s.Escalations) > 0 {
+		fmt.Fprintf(c.out, "\nEscalations:\n  %s\n", strings.Join(escalationLines(s.Escalations), "\n  "))
+	}
 	c.printResult(s)
 	return nil
+}
+
+func escalationLines(all []control.Escalation) (lines []string) {
+	for _, e := range all {
+		line := fmt.Sprintf("%s: %d %s", e.Agent, e.Failures, e.Class)
+		if e.Class == control.AgentClass {
+			line = fmt.Sprintf("%s: failed, %s", e.Agent, e.Code)
+		}
+		if e.Paused {
+			line += ", paused"
+		}
+		who := "told " + e.Told
+		if e.Told == "" {
+			who = "nobody to tell"
+		}
+		lines = append(lines, line+" ("+who+")")
+	}
+	return lines
 }
 
 func (c *cli) printResult(s *control.RunStatus) {

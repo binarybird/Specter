@@ -302,6 +302,11 @@ func TestTeamProblems(t *testing.T) {
 		{"rate of a denial", rule("{from: [lead], to: [writer], kinds: [tell], types: [text]}\n    deny:\n      - {from: [writer], rate: 30/m}"), "", "InvalidValue", "spec.communication.deny[0].rate"},
 		{"ephemeral", rule("{from: [lead], to: [writer], kinds: [tell], types: [text], durability: ephemeral}"), "", "NotYetSupported", "spec.communication.allow[0].durability"},
 		{"zero limit", [2]string{"  communication:\n", "  communication:\n    limits: {depth: 0}\n"}, "", "InvalidValue", "spec.communication.limits.depth"},
+		{"failure class", [2]string{"  communication:\n", "  communication:\n    onFailure: {shouted: {action: return}}\n"}, "", "UnknownField", "spec.communication.onFailure.shouted"},
+		{"audit failure", [2]string{"  communication:\n", "  communication:\n    onFailure: {unavailable: {action: escalate}}\n"}, "", "UnknownField", "spec.communication.onFailure.unavailable"},
+		{"failure action", [2]string{"  communication:\n", "  communication:\n    onFailure: {denied: {action: shout}}\n"}, "", "InvalidValue", "spec.communication.onFailure.denied.action"},
+		{"no failure action", [2]string{"  communication:\n", "  communication:\n    onFailure: {denied: {escalateAfter: 2}}\n"}, "", "Required", "spec.communication.onFailure.denied.action"},
+		{"negative count", [2]string{"  communication:\n", "  communication:\n    onFailure: {denied: {action: return, escalateAfter: -1}}\n"}, "", "InvalidValue", "spec.communication.onFailure.denied.escalateAfter"},
 		{"self", [2]string{"over: [workers]", "over: [lead]"}, "", "HierarchyCycle", "spec.hierarchy[0]"},
 		{"cycle", [2]string{"over: [writer], powers: [review]", "over: [lead], powers: [review]"}, "", "HierarchyCycle", "spec.hierarchy[1]"},
 		{"spawn", [2]string{"powers: [assign, cancel]", "powers: [spawn]"}, "", "NotYetSupported", "spec.hierarchy[0].powers[0]"},
@@ -390,6 +395,33 @@ func TestParseRate(t *testing.T) {
 	for _, s := range []string{"", "0/m", "30", "30/d", "-1/m", "+1/m", "01/m", "100001/m", "30/", "30/m "} {
 		if _, _, err := ParseRate(s); err == nil {
 			t.Errorf("%q is accepted", s)
+		}
+	}
+}
+
+func TestUnsupervisedWarning(t *testing.T) {
+	warn := func(policy string) (all []string) {
+		b, err := os.ReadFile("testdata/small-team.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Replace(string(b), "    allow:\n", "    onFailure: {"+policy+"}\n    allow:\n      - {from: [workers], to: [lead], kinds: [tell], types: [text]}\n", 1)
+		text = strings.Replace(text, "{supervisor: lead, over: [workers]", "{supervisor: lead, over: [writer]", 1)
+		objs, problems := Decode("x", strings.NewReader(text))
+		if len(problems) != 0 {
+			t.Fatal(problems)
+		}
+		for _, p := range objs[len(objs)-1].Warnings() {
+			all = append(all, p.Message)
+		}
+		return all
+	}
+	if got := warn("denied: {action: return}"); len(got) != 0 {
+		t.Errorf("%q", got)
+	}
+	for _, policy := range []string{"denied: {action: escalate}", "denied: {action: return, escalateAfter: 3}"} {
+		if got := warn(policy); len(got) != 1 || !strings.Contains(got[0], "checker") || strings.Contains(got[0], "writer") {
+			t.Errorf("%q", got)
 		}
 	}
 }

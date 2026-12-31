@@ -67,7 +67,10 @@ func (c *Control) transact(ctx context.Context, w *write, fn func() error) error
 	w.c = c
 	err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
 		w.Tx = tx
-		return fn()
+		if err := fn(); err != nil {
+			return err
+		}
+		return w.settleFailures(ctx)
 	})
 	if err == nil {
 		for _, project := range w.secrets { // so that the log knows them too
@@ -132,6 +135,7 @@ type write struct {
 	project   string   // of the agent that acts
 	secrets   []string // projects whose secrets this changes
 	scrubbers map[string]*secret.Scrubber
+	failures  []failure // of messages, for settleFailures
 }
 
 func (w *write) audit(ctx context.Context, e audit.Entry) error {

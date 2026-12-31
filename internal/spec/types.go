@@ -207,16 +207,51 @@ const TextType = "text"
 var MessageKinds = []string{"ask", "tell"}
 
 type Communication struct {
-	Allow     []Rule        `json:"allow,omitempty"`
-	Deny      []Rule        `json:"deny,omitempty"`
-	Limits    MessageLimits `json:"limits"`
-	OnFailure Later         `json:"onFailure,omitempty"`
+	Allow     []Rule          `json:"allow,omitempty"`
+	Deny      []Rule          `json:"deny,omitempty"`
+	Limits    MessageLimits   `json:"limits"`
+	OnFailure FailurePolicies `json:"onFailure,omitzero"`
 }
 
 // IsZero leaves out rules that say nothing, so that teams stored before there
 // were any still compare as unchanged.
 func (c Communication) IsZero() bool {
-	return c.Allow == nil && c.Deny == nil && c.Limits == defaultLimits
+	return c.Allow == nil && c.Deny == nil && c.Limits == defaultLimits && c.OnFailure == (FailurePolicies{})
+}
+
+// FailurePolicies says what follows when an agent's messages fail, for each
+// class of failure. Without one, the sender gets the error and decides.
+type FailurePolicies struct {
+	Denied        *FailurePolicy `json:"denied,omitempty"`
+	Invalid       *FailurePolicy `json:"invalid,omitempty"`
+	Limited       *FailurePolicy `json:"limited,omitempty"`
+	Undeliverable *FailurePolicy `json:"undeliverable,omitempty"`
+	Timeout       *FailurePolicy `json:"timeout,omitempty"`
+	Refused       *FailurePolicy `json:"refused,omitempty"`
+}
+
+type FailurePolicy struct {
+	Action        string `json:"action"`                  // return, escalate or pause
+	EscalateAfter int    `json:"escalateAfter,omitempty"` // failures within an hour; 0 is for the action's default
+}
+
+// ByClass gives the policies that are set.
+func (f FailurePolicies) ByClass() map[string]FailurePolicy {
+	set := map[string]FailurePolicy{}
+	for class, p := range map[string]*FailurePolicy{"denied": f.Denied, "invalid": f.Invalid, "limited": f.Limited, "undeliverable": f.Undeliverable, "timeout": f.Timeout, "refused": f.Refused} {
+		if p != nil {
+			set[class] = *p
+		}
+	}
+	return set
+}
+
+// After is how many failures it takes for the policy to act, or 0 if it never does.
+func (p FailurePolicy) After() int {
+	if p.EscalateAfter == 0 && (p.Action == "escalate" || p.Action == "pause") {
+		return 1
+	}
+	return p.EscalateAfter
 }
 
 type Rule struct {
@@ -255,17 +290,21 @@ func (t *Team) Expand(name string) []string {
 // HasPower reports whether a member was given a power over another. Powers are
 // never inherited, and none implies another.
 func (t *Team) HasPower(supervisor, member, power string) bool {
+	return slices.Contains(t.Supervisors(member, power), supervisor)
+}
+
+// Supervisors lists who holds a power over a member, or any power if none is
+// given, in the order of the hierarchy.
+func (t *Team) Supervisors(member, power string) (all []string) {
 	for _, h := range t.Hierarchy {
-		if h.Supervisor != supervisor || !slices.Contains(h.Powers, power) {
+		if power != "" && !slices.Contains(h.Powers, power) {
 			continue
 		}
-		for _, o := range h.Over {
-			if slices.Contains(t.Expand(o), member) {
-				return true
-			}
+		if slices.ContainsFunc(h.Over, func(o string) bool { return slices.Contains(t.Expand(o), member) }) {
+			all = append(all, h.Supervisor)
 		}
 	}
-	return false
+	return all
 }
 
 type Member struct {

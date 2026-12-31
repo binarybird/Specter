@@ -14,7 +14,6 @@ CREATE TABLE message_failures (
   id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   agent_uid  uuid NOT NULL REFERENCES agents ON DELETE CASCADE,
   class      text NOT NULL,
-  acted      boolean NOT NULL DEFAULT false,         -- the policy acted on this one
   created_at timestamptz NOT NULL
 );
 CREATE INDEX message_failures_agent ON message_failures (agent_uid, class, id);

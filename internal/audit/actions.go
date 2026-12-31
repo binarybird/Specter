@@ -26,6 +26,7 @@ var Actions = map[string]ActionSpec{
 	"agent.resumed":        {},
 	"agent.failed":         {[]string{"restarts"}},
 	"agent.staleEpoch":     {[]string{"attempted", "current"}},
+	"failure.escalated":    {[]string{"class", "failures", "action", "told"}},
 	"message.denied":       {[]string{"kind", "to", "type"}},
 	"message.deadLettered": {[]string{"kind"}},
 	"tool.denied":          {[]string{"rule", "arguments", "argumentsSize", "argumentsHash"}},

@@ -36,7 +36,8 @@ type RunStatus struct {
 	Tasks  []Task        `json:"tasks"` // in order of creation
 	Result *Result       `json:"result,omitempty"`
 
-	Activity []Activity `json:"activity,omitempty"` // in workspaces
+	Activity    []Activity   `json:"activity,omitempty"`    // in workspaces
+	Escalations []Escalation `json:"escalations,omitempty"` // the newest, latest last
 }
 
 type AgentStatus struct {
@@ -362,6 +363,9 @@ func (c *Control) runStatus(ctx context.Context, uid string) (*RunStatus, error)
 			return err
 		}
 		if s.Activity, err = getActivity(ctx, tx, s.Run); err != nil {
+			return err
+		}
+		if s.Escalations, err = getEscalations(ctx, tx, uid); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `SELECT result FROM runs WHERE uid = $1`, uid).Scan(&s.Result)

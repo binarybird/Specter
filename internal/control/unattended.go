@@ -102,11 +102,13 @@ func (w *write) freeCreator(ctx context.Context, run Run, t Task) error {
 	if err != nil {
 		return err
 	}
+	before := len(w.failures)
 	for _, a := range asks {
 		if err := w.giveUp(ctx, run, a, "RecipientFailed"); err != nil {
 			return err
 		}
 	}
+	w.failures = w.failures[:before] // the creator has done nothing wrong
 	return nil
 }
 
