@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/db/dbtest"
@@ -246,5 +247,53 @@ func TestTaskCommands(t *testing.T) {
 		if r := specter(args...); r.code != 2 {
 			t.Errorf("%v: %+v", args, r)
 		}
+	}
+}
+
+func TestFollowFailedRun(t *testing.T) {
+	c := startTeam(t, "  interactive: false\n"+members+"  plan:\n    - {name: a, assignee: writer, input: A}\n")
+	block(t, c, "r1/writer-0", "No pen")
+	// The controller, which this server does not have, ends the run.
+	active, err := c.ActiveRuns(t.Context())
+	if err != nil || len(active) != 1 {
+		t.Fatal(active, err)
+	}
+	if err := c.Reconcile(t.Context(), active[0], time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r := specter("run", "show", "r1", "--follow")
+	want(t, r, 1, "r1 did not succeed: Failed", "task a failed: AgentBlocked: No pen")
+	if strings.Contains(r.out+r.err, "resume") {
+		t.Errorf("it suggests to resume: %+v", r)
+	}
+}
+
+func TestFailure(t *testing.T) {
+	for _, tt := range []struct {
+		status control.RunStatus
+		want   []string
+	}{
+		{control.RunStatus{Run: control.Run{Name: "r1", Phase: "Failed", Reason: "SecretNotSet: k.a, k.b"}}, []string{"`specter secret set k a`", "`specter secret set k b`"}},
+		{control.RunStatus{Run: control.Run{Name: "r1", Phase: "Failed", Reason: "BudgetExceeded: 9 tokens"}}, []string{"9 tokens", "Raise the limit"}},
+		{control.RunStatus{Run: control.Run{Name: "r1", Phase: "Failed"}, Tasks: []control.Task{{Name: "a", Phase: "Failed", Reason: "BudgetExceeded", Limit: &control.Limit{Level: "task", Task: "a", Field: "tokens", Max: 5}}}},
+			[]string{"task a failed: BudgetExceeded, the limit of task a, 5 tokens", "Raise the limit"}},
+	} {
+		got := failure(&tt.status).Error()
+		for _, w := range tt.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%q lacks %q", got, w)
+			}
+		}
+	}
+}
+
+// Without people, an agent that cannot write audit entries tries again.
+func TestAuditPauseIsNotStuck(t *testing.T) {
+	s := &control.RunStatus{Run: control.Run{Name: "r1", Phase: "Running"}, Agents: []control.AgentStatus{{Address: "r1/a-0", State: "Paused", Reason: "AuditUnavailable"}}}
+	if err := cannotGoOn(s); err != nil {
+		t.Error(err)
+	}
+	if s.Interactive = true; cannotGoOn(s) == nil {
+		t.Error("an interactive run waits for a person")
 	}
 }

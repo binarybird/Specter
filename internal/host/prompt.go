@@ -29,6 +29,13 @@ func opening(a control.Assignment, kind string, tools []builtinTool) string {
 		b.WriteString("Finish by calling task_review. ")
 	}
 	b.WriteString("Text outside a tool call is not delivered to anyone.\n")
+	switch {
+	case a.Run.Interactive:
+	case kind == "task":
+		b.WriteString("Nobody watches this run. Do not ask for confirmation or wait for a person. Decide for yourself, or call task_block and say what is missing.\n")
+	default:
+		b.WriteString("Nobody watches this run. Do not ask for confirmation or wait for a person. Decide for yourself.\n")
+	}
 	if kind == "task" {
 		b.WriteString(powers(a))
 	}

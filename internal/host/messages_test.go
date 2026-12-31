@@ -219,3 +219,19 @@ func TestCrashWhileAnswering(t *testing.T) {
 		t.Errorf("%d messages, not a question and an answer", n)
 	}
 }
+
+func TestOpeningWithoutPeople(t *testing.T) {
+	const nobody = "Nobody watches this run. Do not ask for confirmation or wait for a person. Decide for yourself"
+	for _, interactive := range []bool{true, false} {
+		for _, kind := range []string{"task", "review", "general"} {
+			a := control.Assignment{Run: control.Run{Interactive: interactive}}
+			got := opening(a, kind, nil)
+			if strings.Contains(got, nobody) == interactive || got != opening(a, kind, nil) {
+				t.Errorf("interactive %v, %s:\n%s", interactive, kind, got)
+			}
+			if strings.Contains(got, "call task_block") != (!interactive && kind == "task") {
+				t.Errorf("task_block in %s:\n%s", kind, got)
+			}
+		}
+	}
+}
