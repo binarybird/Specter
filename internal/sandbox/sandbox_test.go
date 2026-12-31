@@ -625,9 +625,13 @@ func TestWeakRuntime(t *testing.T) {
 	if _, err := r.Start(t.Context(), Options{Profile: box(), Image: image, Command: []string{"no-such-program"}}); err == nil || !strings.Contains(err.Error(), "no-such-program") {
 		t.Errorf("no such program: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, err := r.Start(ctx, Options{Profile: box(), Image: image, Command: []string{"sh"}}); err == nil {
-		t.Error("started although it was cancelled")
+	r.alter = func(map[string]any) { cancel() } // just before the container is made
+	if _, err := r.Start(ctx, Options{Profile: box(), Image: image, Command: []string{"sh"}}); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled, but got %v", err)
+	}
+	if n := r.count(t, r.Owner); n != 0 {
+		t.Errorf("%d containers are left", n)
 	}
 }
