@@ -25,7 +25,7 @@ type Condition struct{ program cel.Program }
 
 const (
 	maxLength = 4 << 10
-	costLimit = 20_000 // of CEL's own units, so that no call can keep a host busy
+	costLimit = 1_000_000 // of CEL's own units: a megabyte of text, or a second of nested loops
 )
 
 var environment = sync.OnceValues(func() (*cel.Env, error) {
@@ -34,7 +34,9 @@ var environment = sync.OnceValues(func() (*cel.Env, error) {
 })
 
 // Compile checks a condition. An empty one always holds.
-func Compile(when string) (*Condition, error) {
+func Compile(when string) (*Condition, error) { return compile(when, costLimit) }
+
+func compile(when string, limit uint64) (*Condition, error) {
 	if when == "" {
 		return &Condition{}, nil
 	}
@@ -52,7 +54,7 @@ func Compile(when string) (*Condition, error) {
 	if t := ast.OutputType(); !t.IsExactType(cel.BoolType) && !t.IsExactType(cel.DynType) {
 		return nil, fmt.Errorf("a condition must be true or false, not a %s", t)
 	}
-	p, err := env.Program(ast, cel.CostLimit(costLimit), cel.InterruptCheckFrequency(1000))
+	p, err := env.Program(ast, cel.CostLimit(limit), cel.InterruptCheckFrequency(1000))
 	if err != nil {
 		return nil, err
 	}
@@ -107,10 +109,11 @@ func repeated(doc json.RawMessage) (string, bool) {
 			top := &in[n-1]
 			if !top.value {
 				name := tok.(string)
-				if top.names[name] {
+				same := strings.ToLower(strings.ToUpper(name)) // many decoders ignore case
+				if top.names[same] {
 					return name, true
 				}
-				top.names[name], top.value = true, true
+				top.names[same], top.value = true, true
 				continue
 			}
 			top.value = false

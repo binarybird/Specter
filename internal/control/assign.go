@@ -238,6 +238,8 @@ func (w *write) tellCreator(ctx context.Context, run Run, t Task, phase, reason 
 			text += fmt.Sprintf(": it reached the %s's limit of %s, which is fixed.", t.Limit.Level, t.Limit)
 		case phase == "Failed" && (reason == agentBlocked || reason == ToolUnavailable) && t.Note != "":
 			text += ": " + t.Note
+		case phase == "Failed" && reason != "" && t.Note != "":
+			text += ": " + reason + ". " + t.Note
 		case reason != "":
 			text += ": " + reason + "."
 		default:

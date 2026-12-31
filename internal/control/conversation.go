@@ -223,7 +223,7 @@ func reminder(ctx context.Context, q queryer, t talk) (string, error) {
 		for _, s := range subtasks {
 			open[s.Name] = true
 		}
-		var blocked, untaken []string
+		var blocked, untaken, behind []string
 		for _, s := range subtasks {
 			switch s.Phase {
 			case "Running", "InReview":
@@ -233,13 +233,21 @@ func reminder(ctx context.Context, q queryer, t talk) (string, error) {
 					return "", nil
 				}
 			case "Queued":
-				if ok, err := canBeTaken(ctx, q, s); err != nil || ok {
+				if ok, err := canBeTaken(ctx, q, s, false); err != nil || ok {
 					return "", err
+				}
+				if ok, err := canBeTaken(ctx, q, s, true); err != nil {
+					return "", err
+				} else if ok {
+					behind = append(behind, s.Name)
 				}
 				untaken = append(untaken, s.Name)
 			case "Blocked":
 				blocked = append(blocked, s.Name)
 			}
+		}
+		if blocked == nil && behind != nil {
+			return "", nil // whoever created the blocked tasks is told, or they have failed
 		}
 		text := Reminder
 		if blocked != nil {
@@ -275,11 +283,16 @@ func wakesItself(ctx context.Context, q queryer, conversation string) (yes bool,
 }
 
 // canBeTaken reports whether an agent can take a queued task, now or once it
-// has finished other work. Blocked tasks may keep an agent's places for ever.
-func canBeTaken(ctx context.Context, q queryer, t Task) (yes bool, err error) {
+// has finished other work. Blocked tasks may keep an agent's places for ever,
+// but in a run that is not interactive, other creators' can be ignored: they get
+// help, or fail.
+func canBeTaken(ctx context.Context, q queryer, t Task, ignore bool) (yes bool, err error) {
 	run, err := getRun(ctx, q, t.runUID, "")
 	if err != nil {
 		return false, err
+	}
+	if ignore && run.Interactive {
+		return false, nil
 	}
 	p, err := loadSnapshot(ctx, q, run.Snapshot)
 	if err != nil {
@@ -290,7 +303,7 @@ func canBeTaken(ctx context.Context, q queryer, t Task) (yes bool, err error) {
 		return false, err
 	}
 	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM agents a WHERE a.run_uid = $1 AND a.member = $2 AND ($3::uuid IS NULL OR a.uid = $3) AND a.state NOT IN ('Failed', 'Stopped')
-		AND (SELECT count(*) FROM tasks b WHERE b.agent_uid = a.uid AND b.phase = 'Blocked') < $4)`, t.runUID, t.Member, null(t.agentUID), role.MaxConcurrentTasks).Scan(&yes)
+		AND (SELECT count(*) FROM tasks b WHERE b.agent_uid = a.uid AND b.phase = 'Blocked' AND NOT ($5 AND b.parent_uid IS DISTINCT FROM $6::uuid)) < $4)`, t.runUID, t.Member, null(t.agentUID), role.MaxConcurrentTasks, ignore, null(t.parentUID)).Scan(&yes)
 	return yes, err
 }
 

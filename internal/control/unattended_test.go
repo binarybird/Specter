@@ -276,6 +276,7 @@ func TestRunBudgetEndsRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, pool := planned(t, alone+team, "")
 			ref := refOf(t, c, "r1/lead-0")
+			limitRun(t, c, 9)
 			if err := c.SetAgentState(ctx, ref, "Paused", "BudgetExceeded", Halt{Limit: &Limit{Level: "run", Field: "tokens", Used: 9, Max: 9}}); err != nil {
 				t.Fatal(err)
 			}
@@ -367,5 +368,170 @@ func TestAuditPauseEnds(t *testing.T) {
 	}
 	if s := state(); s != "Pending" {
 		t.Errorf("after 61 seconds it is %s", s)
+	}
+}
+
+func limitRun(t *testing.T, c *Control, tokens int64) {
+	t.Helper()
+	if err := c.SetRunBudget(ctx, by("limit"), runKey("r1"), spec.Budget{Tokens: tokens}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func overRunBudget(t *testing.T, c *Control, ref AgentRef, most int64) {
+	t.Helper()
+	if err := c.SetAgentState(ctx, ref, "Paused", "BudgetExceeded", Halt{Limit: &Limit{Level: "run", Field: "tokens", Used: most, Max: most}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What an agent reports late does not end a run again.
+func TestEndedRunStays(t *testing.T) {
+	c, pool := planned(t, alone+delegating, "")
+	create(t, c, NewTask{Name: "a", Assignee: "writer-0", Text: "a"})
+	late, _ := at(t, c, "a")
+	finish(t, c, "a", Result{Text: "part"})
+	finish(t, c, "root", Result{Text: "The answer"})
+	overRunBudget(t, c, late, 9)
+	if s := status(t, c, "r1"); s.Phase != "Succeeded" || s.Reason != "" || s.Result == nil || s.Result.Text != "The answer" {
+		t.Errorf("run %s, %s, %+v", s.Phase, s.Reason, s.Result)
+	}
+	if n, _ := countOf(t, pool, "run.finished"); n != 1 {
+		t.Errorf("%d run.finished entries", n)
+	}
+}
+
+func TestRunEndsOnce(t *testing.T) {
+	c, pool := planned(t, alone+everyone, "")
+	a, _ := at(t, c, "l")
+	b, _ := at(t, c, "k")
+	limitRun(t, c, 9)
+	overRunBudget(t, c, a, 9)
+	overRunBudget(t, c, b, 9)
+	if n, _ := countOf(t, pool, "run.finished"); n != 1 {
+		t.Errorf("%d run.finished entries", n)
+	}
+}
+
+// An operator who pauses a run to raise its budget still can.
+func TestPausedRunKeepsGoing(t *testing.T) {
+	c, _ := planned(t, alone+delegating, "")
+	ref, _ := at(t, c, "root")
+	limitRun(t, c, 9)
+	if err := c.PauseRun(ctx, by("p"), runKey("r1")); err != nil {
+		t.Fatal(err)
+	}
+	overRunBudget(t, c, ref, 9)
+	if s := status(t, c, "r1"); s.Phase != "Running" {
+		t.Errorf("run %s, %s", s.Phase, s.Reason)
+	}
+}
+
+// A limit that was raised in the meantime does not end the run.
+func TestRaisedBudget(t *testing.T) {
+	c, _ := planned(t, alone+delegating, "")
+	ref, _ := at(t, c, "root")
+	limitRun(t, c, 5000)
+	overRunBudget(t, c, ref, 9)
+	s := status(t, c, "r1")
+	if s.Phase != "Running" {
+		t.Errorf("run %s, %s", s.Phase, s.Reason)
+	}
+	if a, err := c.Agent(ctx, ref.UID); err != nil || a.State != "Pending" {
+		t.Errorf("agent %+v, %v", a, err)
+	}
+}
+
+// The creator cannot help while it waits for an answer from the blocked task.
+func TestAskOfBlockedTask(t *testing.T) {
+	c, _ := planned(t, alone+delegating, "")
+	create(t, c, NewTask{Name: "a", Assignee: "writer", Text: "a"})
+	ref, v := at(t, c, "root")
+	q := mustSend(t, c, ref, v.UID, Outgoing{To: "writer-0", Kind: "ask", Text: "How far?", Wait: true, Deadline: 20 * time.Hour})
+	wref, w := at(t, c, "a")
+	readAll(t, c, wref, w.UID)
+	block(t, c, "a", "Which style?", nil)
+	if _, done := answers(t, c, ref, v.UID, q.Number); !done || taskOf(t, c, "a").Phase != "Blocked" {
+		t.Errorf("answered %v, %+v", done, taskOf(t, c, "a"))
+	}
+	if got := notices(t, c, "root"); !strings.Contains(got, "Which style?") {
+		t.Error(got)
+	}
+}
+
+func TestFailureSaysWhy(t *testing.T) {
+	c, _ := planned(t, alone+delegating, "")
+	ref, _ := at(t, c, "root")
+	if err := c.SetAgentState(ctx, ref, "Paused", "ModelError", Halt{Message: "401 bad key"}); err != nil {
+		t.Fatal(err)
+	}
+	tick(t, c)
+	if k := taskOf(t, c, "root"); k.Phase != "Failed" || k.Reason != "ModelError" || k.Note != "401 bad key" {
+		t.Errorf("root %+v", k)
+	}
+}
+
+func TestRejectionSaysWhy(t *testing.T) {
+	c, _ := planned(t, alone+reviewed, "")
+	for range 3 {
+		if taskOf(t, c, "a").Phase == "Failed" {
+			break
+		}
+		finish(t, c, "a", Result{Text: "long work"})
+		decide(t, c, "a", false, "Too short.")
+	}
+	if k := taskOf(t, c, "a"); k.Reason != reviewRejected || k.Note != "Too short." {
+		t.Errorf("%+v", k)
+	}
+}
+
+// A task does not show what it was once blocked for as the cause of its end.
+func TestOldNote(t *testing.T) {
+	c, _ := planned(t, alone+delegating, "")
+	create(t, c, NewTask{Name: "a", Assignee: "writer", Text: "a"})
+	block(t, c, "a", "Which style?", nil)
+	ref, v := at(t, c, "root")
+	readAll(t, c, ref, v.UID)
+	block(t, c, "root", "No pen", nil)
+	if k := taskOf(t, c, "a"); k.Phase != "Failed" || k.Note != "" {
+		t.Errorf("a %+v", k)
+	}
+	if k := taskOf(t, c, "root"); k.Note != "No pen" {
+		t.Errorf("root %+v", k)
+	}
+}
+
+const twoLeads = crew + openRules + "  hierarchy:\n    - {supervisor: lead, over: [writer], powers: [assign]}\n    - {supervisor: checker, over: [writer], powers: [assign]}\n" +
+	"  plan:\n    - {name: l, assignee: lead, input: L}\n    - {name: k, assignee: checker, input: K}\n"
+
+// A lead whose subtask waits behind another lead's blocked one may wait too.
+func TestBlockedForAnother(t *testing.T) {
+	c, _ := planned(t, alone+twoLeads, "")
+	give := func(task, name, to string) {
+		t.Helper()
+		ref, v := at(t, c, task)
+		if err := c.CreateTask(ctx, ref, v.UID, NewTask{Name: name, Assignee: to, Text: name}); err != nil {
+			t.Fatal(err)
+		}
+		tick(t, c)
+	}
+	give("l", "la", "writer-0")
+	give("k", "ka", "writer-0")
+	kref, k := at(t, c, "k")
+	readAll(t, c, kref, k.UID)
+	block(t, c, "la", "Which style?", nil)
+	tick(t, c)
+	if got := notices(t, c, "k"); strings.Contains(got, "will not go on without you") {
+		t.Errorf("k is told: %s", got)
+	}
+	// Once each has a blocked subtask, both are told, or they would wait for each other.
+	give("k", "kb", "writer-1")
+	give("l", "lb", "writer-1")
+	block(t, c, "kb", "Which color?", nil)
+	for task, sub := range map[string]string{"k": "kb", "l": "la"} {
+		ref, v := at(t, c, task)
+		if got := readAll(t, c, ref, v.UID); !strings.Contains(got, "Blocked subtasks: "+sub) {
+			t.Errorf("%s is told %q", task, got)
+		}
 	}
 }

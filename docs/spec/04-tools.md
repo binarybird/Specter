@@ -113,7 +113,7 @@ toolRules:
 - `when` is a [CEL](https://cel.dev) expression over `args`, `task`, `agent` and `run`. Omitted, it always matches. If it fails to evaluate, the call is denied.
 - `action` is `allow`, `deny` or `approve`. The first match wins. With no match, an allowed tool runs.
 - `reason` is shown to the agent.
-- Arguments that contain a name twice in one object cannot be checked, so a `when` denies them: the rule and the tool might read different values.
+- Arguments that contain a name twice in one object, also if only its case differs, cannot be checked, so a `when` denies them: the rule and the tool might read different values.
 - `args` holds the call's arguments, `task` has `name`, `agent` has `address` and `member`, and `run` has `name` and `team`. A `when` that reads a missing argument fails to evaluate, so test with `has(args.path)` first if it is optional.
 - `apply` refuses a rule that names an unknown built-in tool or a server's tool that the role does not allow, or whose `when` is not valid CEL or cannot give true or false. Each evaluation has a fixed cost limit; past it, the call is denied.
 - A [policy hook](09-extensions.md#policy-hooks) may further restrict a call that passes, but never permit one that was refused.

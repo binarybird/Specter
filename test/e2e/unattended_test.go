@@ -117,11 +117,14 @@ spec: {description: Has tools., prompt: {text: Work.}, model: {endpointRef: scri
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		reason := "no such task"
+		reason, note := "no such task", ""
 		for _, k := range s.Tasks {
 			if k.Name == r.task {
-				reason = k.Reason
+				reason, note = k.Reason, k.Note
 			}
+		}
+		if r.name == "rejected" && !strings.Contains(note, "the script says: permanent") {
+			t.Errorf("%s: the note is %q", r.name, note)
 		}
 		if s.Phase != r.phase || reason != r.reason {
 			t.Errorf("%s: run %s (%s), task %s: %s\n%s", r.name, s.Phase, s.Reason, r.task, reason, d.request("GET", path, ""))

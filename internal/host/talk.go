@@ -257,7 +257,7 @@ func (t *talk) stop(reason string, f model.Failure) (any, error) {
 		return called{talk: t, pause: reason, why: control.Halt{Message: f.Message}}, nil
 	}
 	var note []string
-	if reason == control.ToolUnavailable {
+	if reason == control.ToolUnavailable || !t.a.Run.Interactive {
 		note = append(note, f.Message)
 	}
 	err := t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason, note...)

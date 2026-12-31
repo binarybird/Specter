@@ -353,7 +353,7 @@ func (w *write) deliver(ctx context.Context, run Run, l letter) (number int64, e
 	if err != nil {
 		return 0, err
 	}
-	if _, err := w.Exec(ctx, `UPDATE tasks t SET phase = 'Running', reason = '' FROM conversations v
+	if _, err := w.Exec(ctx, `UPDATE tasks t SET phase = 'Running', reason = '', note = '' FROM conversations v
 		WHERE v.uid = $1 AND v.kind = 'task' AND t.uid = v.task_uid AND t.phase = 'Blocked' AND t.reason <> ALL($2)`,
 		l.conversation, []string{agentFailed, "BudgetExceeded"}); err != nil {
 		return 0, err

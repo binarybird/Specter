@@ -24,6 +24,7 @@ func TestHolds(t *testing.T) {
 		{`args.n > 5`, `{"n":"seven"}`, "error"},
 		{`args == 1`, `not JSON`, "error"},
 		{`args.path == "/ok"`, `{"path":"/etc","path":"/ok"}`, "error"},
+		{`args.path == "/etc"`, `{"path":"/ok","Path":"/etc"}`, "error"},
 		{`args.path == "/ok"`, `{"l":[{"a":{"x":1,"x":2}}],"path":"/ok"}`, "error"},
 		{`args.path == "/ok"`, `{"l":[{"path":1},{"path":["path","path"]}],"path":"/ok"}`, "true"},
 	} {
@@ -50,9 +51,9 @@ func TestCompileRefuses(t *testing.T) {
 	}
 }
 
-// Neither a long list nor a long text can keep a host busy.
+// Loops cannot keep a host busy. The real limit takes the race detector too long.
 func TestCostLimit(t *testing.T) {
-	c, err := Compile(`args.l.all(a, args.l.all(b, args.l.all(c, a + b + c > 0)))`)
+	c, err := compile(`args.l.all(a, args.l.all(b, args.l.all(c, a + b + c > 0)))`, costLimit/50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +74,21 @@ func TestMatches(t *testing.T) {
 	}{{"send", "send", true}, {"send", "ask", false}, {"b/click", "b/click", true}, {"b/*", "b/click", true}, {"b/*", "bb/click", false}, {"b/*", "b", false}, {"b/click", "b/clicks", false}} {
 		if got := Matches(tt.pattern, tt.tool); got != tt.want {
 			t.Errorf("%s about %s: %v", tt.pattern, tt.tool, got)
+		}
+	}
+}
+
+// Files of ordinary size can be checked.
+func TestLongText(t *testing.T) {
+	text := strings.Repeat("some words ", 1<<20/11)
+	args, _ := json.Marshal(map[string]string{"content": text})
+	for _, when := range []string{`args.content.contains("BEGIN PRIVATE KEY")`, `args.content.matches("(?i)(password|secret|api[_-]?key)")`} {
+		c, err := Compile(when)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if yes, err := c.Holds(t.Context(), Input{Args: args}); yes || err != nil {
+			t.Errorf("%s: %v, %v", when, yes, err)
 		}
 	}
 }

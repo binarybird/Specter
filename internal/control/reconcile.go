@@ -161,7 +161,7 @@ func (w *write) followAgents(ctx context.Context, run Run, _ time.Time) error {
 		return err
 	}
 	for _, t := range back {
-		if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Running', reason = '' WHERE uid = $1`, t.UID); err != nil {
+		if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Running', reason = '', note = '' WHERE uid = $1`, t.UID); err != nil {
 			return err
 		}
 		if err := w.wake(ctx, t.agentUID); err != nil {

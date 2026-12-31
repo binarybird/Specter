@@ -37,11 +37,17 @@ func (w *write) hopeless(ctx context.Context, run Run, t Task, over *Limit) (boo
 
 // fail ends a task that cannot go on. Its status says why, as if it were blocked.
 func (w *write) fail(ctx context.Context, run Run, t Task, reason string, over *Limit) error {
-	if _, err := w.Exec(ctx, `UPDATE tasks t SET limit_reached = $2, note = $3 WHERE uid = $1 AND`+unfinished, t.UID, over, t.Note); err != nil {
+	if _, err := w.Exec(ctx, `UPDATE tasks t SET limit_reached = $2 WHERE uid = $1 AND`+unfinished, t.UID, over); err != nil {
 		return err
 	}
 	t.Limit = over
-	return w.endTask(ctx, run, t, "Failed", reason, nil)
+	if reason == reviewRejected {
+		var err error
+		if t.Note, err = w.lastReasons(ctx, t); err != nil {
+			return err
+		}
+	}
+	return w.endNoted(ctx, run, t, "Failed", reason, nil)
 }
 
 // canHelp reports whether the agent that created a task can still help it on,
@@ -89,6 +95,21 @@ func messageTypes(team *spec.Team) []string {
 	return types
 }
 
+// freeCreator gives up what the creator of a blocked task has asked in it. It
+// cannot help while it waits for that answer.
+func (w *write) freeCreator(ctx context.Context, run Run, t Task) error {
+	asks, err := w.asks(ctx, `NOT i.answered AND i.from_conversation = $1 AND i.conversation IN (SELECT uid FROM conversations WHERE task_uid = $2)`, null(t.creator), t.UID)
+	if err != nil {
+		return err
+	}
+	for _, a := range asks {
+		if err := w.giveUp(ctx, run, a, "RecipientFailed"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 const auditUnavailable = "AuditUnavailable"
 
 // failRun ends a run for a reason that no task or agent can do anything about.
@@ -105,10 +126,10 @@ func (w *write) failWithAgents(ctx context.Context, run Run) error {
 	}
 	for _, t := range lost {
 		var reason string
-		if err := w.QueryRow(ctx, `SELECT reason FROM agents WHERE uid = $1`, t.agentUID).Scan(&reason); err != nil {
+		if err := w.QueryRow(ctx, `SELECT reason, message FROM agents WHERE uid = $1`, t.agentUID).Scan(&reason, &t.Note); err != nil {
 			return err
 		}
-		if err := w.endTask(ctx, run, t, "Failed", reason, nil); err != nil {
+		if err := w.endNoted(ctx, run, t, "Failed", reason, nil); err != nil {
 			return err
 		}
 	}
