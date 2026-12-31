@@ -74,12 +74,18 @@ func (c *Control) ResumeAgent(ctx context.Context, by Caller, k spec.Key, agent 
 		if a.Reason == "RunPaused" {
 			return refuse("InvalidRequest", "the whole run is paused. Use `specter run resume %s`", run.Name)
 		}
-		if _, err := w.Exec(ctx, `UPDATE agents a SET limit_reached = NULL, reason = CASE WHEN $2 THEN 'RunPaused' ELSE '' END, state = CASE WHEN $2 THEN 'Paused'
-			WHEN EXISTS (SELECT FROM conversations v WHERE v.agent_uid = a.uid AND v.open) THEN 'Pending' ELSE 'Idle' END WHERE uid = $1`, a.UID, run.Paused); err != nil {
-			return err
-		}
-		return w.audit(ctx, run.agentEntry("agent.resumed", a))
+		return w.letGo(ctx, run, a)
 	})
+}
+
+// letGo ends an agent's pause, unless the whole run is paused.
+func (w *write) letGo(ctx context.Context, run Run, a AgentStatus) error {
+	if _, err := w.Exec(ctx, `UPDATE agents a SET limit_reached = NULL, reason = CASE WHEN $2 THEN 'RunPaused' ELSE '' END, state = CASE WHEN $2 THEN 'Paused'
+		WHEN EXISTS (SELECT FROM conversations v WHERE v.agent_uid = a.uid AND v.open) THEN 'Pending' ELSE 'Idle' END WHERE uid = $1`, a.UID, run.Paused); err != nil {
+		return err
+	}
+	w.changed = true
+	return w.audit(ctx, run.agentEntry("agent.resumed", a))
 }
 
 // onTask changes one unfinished task on a user's behalf.

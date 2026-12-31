@@ -668,3 +668,42 @@ func TestToolLongFileNames(t *testing.T) {
 		t.Errorf("%d bytes: %.300s", len(got.Text), got.Text)
 	}
 }
+
+// The agent's question fails while its tool call is under way, because nobody
+// answers it properly. The call
+// ends, and what comes after it waits.
+func TestPausedInMidCall(t *testing.T) {
+	release := make(chan struct{})
+	s := &stand{call: func(ctx context.Context, _ *stood, _, _ string) (mcp.Result, error) {
+		select {
+		case <-release:
+			return mcp.Result{Text: "did change"}, nil
+		case <-ctx.Done():
+			return mcp.Result{}, &mcp.Error{Sent: true, Err: ctx.Err()}
+		}
+	}}
+	r := startTools(t, s, "  - {match: You are r1/user-0, toolCalls: [{name: ask, args: {to: boss, text: Ready, wait: false}}, {name: srv__change, args: {n: 1}}]}\n"+
+		"  - {match: [You are r1/user-0, did change], toolCalls: [{name: task_complete, args: {text: Done.}}]}\n"+
+		strings.Repeat("  - {match: You are r1/boss-0, text: Later.}\n", 3), nil,
+		oneMember, "  entrypoint: user\n  members: [{name: user, roleRef: user}, {name: boss, roleRef: user}]\n"+
+			"  communication: {allow: [{from: [user], to: [boss], kinds: [ask], types: [text]}], onFailure: {undeliverable: {action: pause}}}\n", "timeout: 1s", "timeout: 1m", "{members: [user]", "{members: [user, boss]")
+	paused := func(s *control.RunStatus) bool {
+		return slices.ContainsFunc(s.Agents, func(a control.AgentStatus) bool {
+			return a.Address == "r1/user-0" && a.State == "Paused" && a.Reason == "FailurePolicy"
+		})
+	}
+	r.until("paused", paused)
+	close(release)
+	r.until("result stored", func(*control.RunStatus) bool { return len(r.toolResults()) == 1 })
+	time.Sleep(100 * time.Millisecond)
+	if n := len(r.asked("r1/user-0")); n != 1 || !paused(r.status()) {
+		t.Errorf("%d calls of the model while paused", n)
+	}
+	if err := r.ResumeAgent(ctx, by("resume"), run1, "user-0"); err != nil {
+		t.Fatal(err)
+	}
+	r.one("", "did change")
+	if _, _, calls := s.count(); calls != 1 {
+		t.Errorf("the server was called %d times", calls)
+	}
+}

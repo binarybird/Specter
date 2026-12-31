@@ -323,3 +323,181 @@ func TestTimeoutAndRefusedCount(t *testing.T) {
 func refAddress(t *testing.T, c *Control, task string) string {
 	return strings.TrimPrefix(taskOf(t, c, task).Agent, "r1/")
 }
+
+// pausing is a team in which two refusals pause a writer, and the lead may let
+// it go on.
+const pausing = `  entrypoint: lead
+` + crew + openRules + `    deny: [{from: [writer], to: [checker], types: [text]}]
+    onFailure: {denied: {action: pause, escalateAfter: 2}}
+  hierarchy:
+    - {supervisor: checker, over: [writer], powers: [review]}
+    - {supervisor: lead, over: [writer], powers: [assign, resume]}
+`
+
+// paused starts such a run, and has the writer of task a paused.
+func paused(t *testing.T, team string) (*Control, *pgxpool.Pool) {
+	t.Helper()
+	c, pool := planned(t, team, "")
+	create(t, c, NewTask{Name: "a", Assignee: "writer", Text: "a"})
+	denied(t, c, "a", 2)
+	return c, pool
+}
+
+func agentOf(t *testing.T, c *Control, address string) AgentStatus {
+	t.Helper()
+	for _, a := range status(t, c, "r1").Agents {
+		if a.Address == address {
+			return a
+		}
+	}
+	t.Fatalf("no agent %s", address)
+	return AgentStatus{}
+}
+
+func isPaused(t *testing.T, c *Control, address string) {
+	t.Helper()
+	if a := agentOf(t, c, address); a.State != "Paused" || a.Reason != failurePolicy {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestPolicyPauses(t *testing.T) {
+	c, pool := paused(t, alone+pausing)
+	name := taskOf(t, c, "a").Agent
+	isPaused(t, c, name)
+	got := notices(t, c, "root")
+	if want := name + " had 2 messages refused within an hour. The last reason: Denied. It is paused. Let it go on with agent_resume, or its work fails in 10 minutes."; !strings.Contains(got, want) {
+		t.Errorf("%q", got)
+	}
+	if es := entriesOf(t, pool, "agent.paused"); len(es) != 1 || es[0].Reason.Code != failurePolicy {
+		t.Errorf("%+v", es)
+	}
+	if e := status(t, c, "r1").Escalations; len(e) != 1 || !e[0].Paused || e[0].Told != "r1/lead-0" {
+		t.Errorf("%+v", e)
+	}
+}
+
+func resume(t *testing.T, c *Control, task, agent string) error {
+	t.Helper()
+	ref, v := at(t, c, task)
+	return c.ResumeAgentAs(ctx, ref, v.UID, agent)
+}
+
+func TestSupervisorResumes(t *testing.T) {
+	c, pool := paused(t, alone+pausing)
+	name := taskOf(t, c, "a").Agent
+	ref, v := at(t, c, "root")
+	mustSend(t, c, ref, v.UID, Outgoing{To: refAddress(t, c, "a"), Kind: "tell", Text: "Ask me instead."})
+	if err := resume(t, c, "root", refAddress(t, c, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if a := agentOf(t, c, name); a.State != "Pending" || a.Reason != "" {
+		t.Errorf("%+v", a)
+	}
+	if es := entriesOf(t, pool, "agent.resumed"); len(es) != 1 || es[0].Actor.Name != "r1/lead-0" {
+		t.Errorf("%+v", es)
+	}
+	if got := notices(t, c, "a"); !strings.Contains(got, "Ask me instead.") {
+		t.Errorf("%q", got)
+	}
+	denied(t, c, "a", 1)
+	if a := agentOf(t, c, name); a.State != "Active" {
+		t.Errorf("one failure paused it again: %+v", a)
+	}
+	denied(t, c, "a", 1)
+	isPaused(t, c, name)
+	if e := status(t, c, "r1").Escalations; len(e) != 2 {
+		t.Errorf("a second pause was not told: %+v", e)
+	}
+}
+
+func TestResumeNeedsPower(t *testing.T) {
+	c, pool := planned(t, alone+strings.Replace(pausing, "  entrypoint: lead\n", "", 1)+
+		"  plan: [{name: l, assignee: lead, input: L}, {name: a, assignee: writer, input: A}, {name: k, assignee: checker, input: K}]\n", "")
+	denied(t, c, "a", 2)
+	name := taskOf(t, c, "a").Agent
+	writer := strings.TrimPrefix(name, "r1/")
+	if err := resume(t, c, "k", writer); Code(err) != "Denied" {
+		t.Error(err)
+	}
+	if err := resume(t, c, "l", "nobody-0"); Code(err) != "NotFound" {
+		t.Error(err)
+	}
+	isPaused(t, c, name)
+	for _, reason := range []string{byOperator, "BudgetExceeded", "RunPaused"} {
+		if _, err := pool.Exec(ctx, `UPDATE agents SET reason = $1 WHERE state = 'Paused'`, reason); err != nil {
+			t.Fatal(err)
+		}
+		if err := resume(t, c, "l", writer); Code(err) != "InvalidRequest" {
+			t.Errorf("%s: %v", reason, err)
+		}
+		if a := agentOf(t, c, name); a.State != "Paused" || a.Reason != reason {
+			t.Errorf("%+v", a)
+		}
+	}
+	if err := resume(t, c, "l", "checker-0"); Code(err) != "Denied" {
+		t.Error(err)
+	}
+}
+
+func inMinutes(t *testing.T, c *Control, n int) {
+	t.Helper()
+	if err := c.Reconcile(ctx, status(t, c, "r1").UID, time.Now().Add(time.Duration(n)*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPauseEnds(t *testing.T) {
+	t.Run("nobody resumes it", func(t *testing.T) {
+		c, _ := paused(t, alone+pausing)
+		inMinutes(t, c, 9)
+		isPaused(t, c, taskOf(t, c, "a").Agent)
+		inMinutes(t, c, 11)
+		if a := taskOf(t, c, "a"); a.Phase != "Failed" || a.Reason != failurePolicy || !strings.Contains(a.Note, "2 messages refused") {
+			t.Errorf("%+v", a)
+		}
+	})
+	t.Run("nobody may resume it", func(t *testing.T) {
+		c, _ := paused(t, alone+strings.Replace(pausing, "[assign, resume]", "[assign]", 1))
+		tick(t, c)
+		if a := taskOf(t, c, "a"); a.Phase != "Failed" || a.Reason != failurePolicy {
+			t.Errorf("%+v", a)
+		}
+	})
+	t.Run("who may has failed", func(t *testing.T) {
+		team := strings.Replace(pausing, "  entrypoint: lead\n", "", 1) + "  plan: [{name: a, assignee: writer, input: A}, {name: l, assignee: lead, input: L}]\n"
+		c, _ := planned(t, alone+team, "")
+		denied(t, c, "a", 2)
+		isPaused(t, c, taskOf(t, c, "a").Agent)
+		fail(t, c, "r1/lead-0", "CrashLimit")
+		if s := status(t, c, "r1"); s.Phase != "Failed" {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("the paused run waits", func(t *testing.T) {
+		c, pool := paused(t, alone+pausing)
+		if err := c.PauseRun(ctx, by("pause"), runKey("r1")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE agents SET paused_at = now() - interval '1 hour' WHERE reason = $1`, failurePolicy); err != nil {
+			t.Fatal(err)
+		}
+		tick(t, c)
+		isPaused(t, c, taskOf(t, c, "a").Agent)
+		run := decode(t, smallRun("r1", ", paused: false"))
+		apply(t, c, "go on", run) // unlike ResumeRun, this lets nobody else go on
+		isPaused(t, c, taskOf(t, c, "a").Agent)
+	})
+	t.Run("interactive", func(t *testing.T) {
+		c, _ := paused(t, strings.Replace(pausing, "[assign, resume]", "[assign]", 1))
+		inMinutes(t, c, 11)
+		isPaused(t, c, taskOf(t, c, "a").Agent)
+		ref, g := general(t, c, "r1/checker-0") // which comes first, as nobody holds resume
+		if u := unreadIn(t, c, ref, g); len(u) != 1 || !strings.Contains(u[0].Text, "It is paused until an operator lets it go on.") {
+			t.Errorf("%+v", u)
+		}
+		if err := c.ResumeAgent(ctx, by("resume"), runKey("r1"), refAddress(t, c, "a")); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

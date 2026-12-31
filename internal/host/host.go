@@ -47,6 +47,7 @@ type Control interface {
 	CreateTask(ctx context.Context, ref control.AgentRef, conversation string, n control.NewTask, record ...model.Message) error
 	DecideReview(ctx context.Context, ref control.AgentRef, conversation string, approve bool, reasons string, record ...model.Message) error
 	CancelTask(ctx context.Context, ref control.AgentRef, conversation, name string, record ...model.Message) error
+	ResumeAgentAs(ctx context.Context, ref control.AgentRef, conversation, agent string, record ...model.Message) error
 	TaskStatus(ctx context.Context, ref control.AgentRef, conversation string) ([]control.Task, error)
 	SendMessage(ctx context.Context, ref control.AgentRef, conversation string, m control.Outgoing, record control.Record) (control.Accepted, error)
 	Reply(ctx context.Context, ref control.AgentRef, conversation string, number int64, m control.Outgoing, decline bool, record control.Record) error

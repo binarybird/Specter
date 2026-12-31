@@ -280,3 +280,21 @@ func TestRetryAfterRateLimit(t *testing.T) {
 		t.Errorf("%d entries", n)
 	}
 }
+
+func TestAgentResume(t *testing.T) {
+	team := alone + "  entrypoint: lead\n" + crew + "  hierarchy: [{supervisor: lead, over: [writer], powers: [assign, resume]}]\n" +
+		"  communication: {allow: [{from: [writer], to: [lead], kinds: [tell], types: [text]}], onFailure: {denied: {action: pause}}}\n"
+	r := startSmall(t, done, team, reacting(
+		reaction{"You are r1/lead-0", "", "task_create", `{"name": "a", "assignee": "writer", "text": "Write"}`},
+		reaction{"You are r1/writer", "", "send", `{"to": "checker", "text": "Hello"}`},
+		reaction{"You are r1/lead-0", "It is paused", "agent_resume", `{"agent": "writer-0"}`},
+		reaction{"You are r1/writer", "Denied", "task_complete", `{"text": "Written."}`},
+		reaction{"You are r1/lead-0", "Written.", "task_complete", `{"text": "All done."}`}))
+	r.endsWith("All done.")
+	if q := r.asked("r1/lead-0")[0]; !strings.Contains(q.System, "You may let these go on when Specter has paused them: writer (agent_resume).") {
+		t.Error(q.System)
+	}
+	if q := r.asked("r1/writer-0")[0]; slices.ContainsFunc(q.Tools, func(d model.Tool) bool { return d.Name == "agent_resume" }) {
+		t.Error("an agent without the power is offered agent_resume")
+	}
+}

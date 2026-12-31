@@ -109,8 +109,8 @@ func (v *validator) hierarchy(t *Team, members, names map[string]bool) {
 		v.nonEmpty(at+".powers", h.Powers)
 		for j, p := range h.Powers {
 			switch p {
-			case "assign", "review", "cancel":
-			case "pause", "resume", "spawn", "stop":
+			case "assign", "review", "cancel", "resume":
+			case "pause", "spawn", "stop":
 				v.add(fmt.Sprintf("%s.powers[%d]", at, j), "NotYetSupported", "agents cannot %s others in this version", p)
 			default:
 				v.add(fmt.Sprintf("%s.powers[%d]", at, j), "InvalidValue", "%q is not a power", p)
@@ -271,9 +271,10 @@ func (v *validator) runOfTeam(r *TeamRun, t *Team) {
 // unsupervised warns about members whose failures nobody in the team would hear
 // of. For the entrypoint that is normal.
 func (v *validator) unsupervised(t *Team) {
-	acts := false
+	acts, pauses := false, false
 	for _, p := range t.Communication.OnFailure.ByClass() {
 		acts = acts || p.After() > 0
+		pauses = pauses || p.Action == "pause"
 	}
 	if !acts {
 		return
@@ -284,6 +285,9 @@ func (v *validator) unsupervised(t *Team) {
 		})
 		if sends && m.Name != t.Entrypoint && len(t.Supervisors(m.Name, "")) == 0 {
 			v.add("spec.communication.onFailure", "NoSupervisor", "nobody in spec.hierarchy supervises %s, so its failures are only shown in the run's status and the audit log", m.Name)
+		}
+		if sends && pauses && !t.Interactive && len(t.Supervisors(m.Name, "resume")) == 0 {
+			v.add("spec.communication.onFailure", "NobodyResumes", "nobody in spec.hierarchy holds resume over %s, so it fails instead of being paused", m.Name)
 		}
 	}
 }

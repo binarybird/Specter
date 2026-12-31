@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/audit"
+	"specter.dev/specter/internal/model"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -94,7 +96,7 @@ func (w *write) applyPolicy(ctx context.Context, run Run, team *spec.Team, f fai
 	if err := w.QueryRow(ctx, `SELECT state FROM agents WHERE uid = $1`, f.agent).Scan(&state); err != nil {
 		return err
 	}
-	if state == "Failed" || state == "Stopped" {
+	if state == "Failed" || state == "Stopped" || state == "Paused" { // which has been dealt with
 		return nil
 	}
 	if _, err := w.Exec(ctx, `DELETE FROM message_failures WHERE agent_uid = $1 AND created_at <= now() - $2::interval`, f.agent, tellAgain); err != nil {
@@ -108,20 +110,24 @@ func (w *write) applyPolicy(ctx context.Context, run Run, team *spec.Team, f fai
 	if failures < policy.After() {
 		return nil
 	}
+	name, err := w.nameOf(ctx, run, f.agent)
+	if err != nil {
+		return err
+	}
+	what := trouble(class, failures) + ". The reason: " + f.code + "."
+	if failures > 1 {
+		what = trouble(class, failures) + " within an hour. The last reason: " + f.code + "."
+	}
+	e := Escalation{Agent: name, Class: class, Code: f.code, Failures: failures}
+	if policy.Action == "pause" {
+		return w.pauseForPolicy(ctx, run, team, e, f.agent, what)
+	}
 	var recent bool
 	if err := w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM escalations WHERE agent_uid = $1 AND class = $2 AND created_at > now() - $3::interval)`,
 		f.agent, class, tellAgain).Scan(&recent); err != nil || recent {
 		return err
 	}
-	name, err := w.nameOf(ctx, run, f.agent)
-	if err != nil {
-		return err
-	}
-	text := name + " had " + trouble(class, failures) + ". The reason: " + f.code + "."
-	if failures > 1 {
-		text = name + " had " + trouble(class, failures) + " within an hour. The last reason: " + f.code + "."
-	}
-	return w.escalate(ctx, run, team, Escalation{Agent: name, Class: class, Code: f.code, Failures: failures}, f.agent, "", policy.Action, text)
+	return w.escalate(ctx, run, team, e, f.agent, "", policy.Action, name+" had "+what)
 }
 
 // trouble says what happened to messages, for one that reads about them.
@@ -242,4 +248,145 @@ func value(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// failurePolicy is the reason of a pause that a team's onFailure asked for. An
+// agent with the power resume can end it. In a run that is not interactive, the
+// agent fails if none does within pauseKept.
+const failurePolicy = "FailurePolicy"
+
+const pauseKept = 10 * time.Minute
+
+// pauseForPolicy pauses an agent whose messages keep failing, and tells who may
+// let it go on. The count of its failures starts again.
+func (w *write) pauseForPolicy(ctx context.Context, run Run, team *spec.Team, e Escalation, agent, what string) error {
+	if _, err := w.Exec(ctx, `DELETE FROM message_failures WHERE agent_uid = $1 AND class = $2`, agent, e.Class); err != nil {
+		return err
+	}
+	holder, err := w.supervisorOf(ctx, run, team, agent, "resume")
+	if err != nil {
+		return err
+	}
+	if holder == "" && !run.Interactive {
+		return w.failForPolicy(ctx, run, team, e, agent, what)
+	}
+	if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Paused', reason = $2, message = $3, limit_reached = NULL, paused_at = now() WHERE uid = $1`,
+		agent, failurePolicy, "It had "+what); err != nil {
+		return err
+	}
+	w.changed = true
+	entry := run.agentEntry("agent.paused", AgentStatus{UID: agent, Address: e.Agent})
+	entry.Reason = &audit.Reason{Code: failurePolicy}
+	if err := w.audit(ctx, entry); err != nil {
+		return err
+	}
+	text, power := e.Agent+" had "+what, "resume"
+	switch {
+	case holder == "":
+		text, power = text+" It is paused until an operator lets it go on.", ""
+	case run.Interactive:
+		text += " It is paused. Let it go on with agent_resume."
+	default:
+		text += fmt.Sprintf(" It is paused. Let it go on with agent_resume, or its work fails in %d minutes.", int(pauseKept.Minutes()))
+	}
+	e.Paused = true
+	return w.escalate(ctx, run, team, e, agent, power, "pause", text)
+}
+
+// failForPolicy fails an agent that nobody would let go on. Its tasks follow.
+func (w *write) failForPolicy(ctx context.Context, run Run, team *spec.Team, e Escalation, agent, what string) error {
+	if err := w.failAgent(ctx, run, agent, e.Agent, "It had "+what); err != nil {
+		return err
+	}
+	return w.escalate(ctx, run, team, e, agent, "", "pause", e.Agent+" had "+what+" It has failed, because no agent may let it go on.")
+}
+
+func (w *write) failAgent(ctx context.Context, run Run, agent, name, message string) error {
+	var restarts int
+	if err := w.QueryRow(ctx, `UPDATE agents SET state = 'Failed', reason = $2, message = $3 WHERE uid = $1 RETURNING restarts`, agent, failurePolicy, message).Scan(&restarts); err != nil {
+		return err
+	}
+	w.changed = true
+	entry := run.entry("agent.failed", "failed")
+	entry.Target = audit.Target{Kind: "Agent", ID: agent, Name: name}
+	entry.Details = map[string]any{"restarts": restarts}
+	entry.Reason = &audit.Reason{Code: failurePolicy}
+	return w.audit(ctx, entry)
+}
+
+// endPauses fails agents that have been paused by their team's policy for too
+// long, or that no agent is left to resume.
+func (w *write) endPauses(ctx context.Context, run Run, now time.Time) error {
+	if run.Interactive || run.Paused {
+		return nil
+	}
+	rows, err := w.Query(ctx, `SELECT uid, message, coalesce(paused_at <= $3, true) FROM agents WHERE run_uid = $1 AND state = 'Paused' AND reason = $2 ORDER BY member, idx`,
+		run.UID, failurePolicy, now.Add(-pauseKept))
+	if err != nil {
+		return err
+	}
+	type pause struct {
+		Agent, Message string
+		Over           bool
+	}
+	pauses, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pause])
+	if err != nil || len(pauses) == 0 {
+		return err
+	}
+	p, err := loadSnapshot(ctx, w, run.Snapshot)
+	if err != nil {
+		return err
+	}
+	team := p.team()
+	for _, a := range pauses {
+		holder := ""
+		if !a.Over {
+			if holder, err = w.supervisorOf(ctx, run, &team, a.Agent, "resume"); err != nil {
+				return err
+			}
+		}
+		if holder != "" {
+			continue
+		}
+		name, err := w.nameOf(ctx, run, a.Agent)
+		if err != nil {
+			return err
+		}
+		if err := w.failAgent(ctx, run, a.Agent, name, a.Message); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ResumeAgentAs lets an agent go on that a policy has paused, on behalf of one
+// that holds that power over it. What a person or a limit has paused stays so.
+func (c *Control) ResumeAgentAs(ctx context.Context, ref AgentRef, conversation, agent string, record ...model.Message) error {
+	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, _ talk) error {
+		p, err := loadSnapshot(ctx, w, run.Snapshot)
+		if err != nil {
+			return err
+		}
+		team := p.team()
+		a, err := findAgent(ctx, w, run, strings.TrimPrefix(agent, run.Name+"/"))
+		if err != nil {
+			return err
+		}
+		var by, member string
+		if err := w.QueryRow(ctx, `SELECT b.member, a.member FROM agents b, agents a WHERE b.uid = $1 AND a.uid = $2`, ref.UID, a.UID).Scan(&by, &member); err != nil {
+			return err
+		}
+		switch {
+		case !team.HasPower(by, member, "resume"):
+			return refuse("Denied", "you may not let %s go on", a.Address)
+		case a.State != "Paused":
+			return refuse("InvalidRequest", "%s is not paused", a.Address)
+		case a.Reason != failurePolicy:
+			return refuse("InvalidRequest", "%s is paused for another reason, which you cannot change: %s", a.Address, a.Reason)
+		}
+		if err := w.letGo(ctx, run, a); err != nil {
+			return err
+		}
+		return w.addTurns(ctx, ref, conversation, record...)
+	})
 }

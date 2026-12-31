@@ -214,7 +214,7 @@ func stuckAgent(run string, a control.AgentStatus) string {
 	switch {
 	case a.Limit != nil:
 		return fmt.Sprintf("%s has reached the run's limit of %s. Raise it with `specter run budget %s`", a.Address, a.Limit, run)
-	case a.Reason == "PausedByOperator":
+	case a.Reason == "PausedByOperator" || a.Reason == "FailurePolicy":
 		return fmt.Sprintf("%s is paused. Continue it with `specter agent resume %s`", a.Address, a.Address)
 	}
 	return fmt.Sprintf("%s will not go on by itself (%s). After dealing with the cause, use `specter run resume %s`",
@@ -266,7 +266,7 @@ func cannotGoOn(s *control.RunStatus) error {
 	}
 	halt, waiting := map[string]bool{}, map[string]bool{}
 	for _, a := range s.Agents {
-		if a.State == "Active" && !a.Waiting || a.State == "Pending" || !s.Interactive && a.State == "Paused" && a.Reason == "AuditUnavailable" { // it tries again by itself
+		if a.State == "Active" && !a.Waiting || a.State == "Pending" || !s.Interactive && a.State == "Paused" && (a.Reason == "AuditUnavailable" || a.Reason == "FailurePolicy") { // which ends by itself
 			return nil
 		}
 		halt[a.Address], waiting[a.Address] = halted(a), a.Waiting

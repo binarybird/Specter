@@ -70,6 +70,9 @@ func powers(a control.Assignment) string {
 	if members := over(a, "cancel"); members != nil {
 		fmt.Fprintf(&b, "You may cancel subtasks given to: %s.\n", strings.Join(members, ", "))
 	}
+	if members := over(a, "resume"); members != nil {
+		fmt.Fprintf(&b, "You may let these go on when Specter has paused them: %s (agent_resume).\n", strings.Join(members, ", "))
+	}
 	return b.String()
 }
 

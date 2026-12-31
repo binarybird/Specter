@@ -317,3 +317,16 @@ func TestEscalationLines(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+// Such a pause ends by itself, unless the run waits for people.
+func TestFollowWaitsForPolicyPause(t *testing.T) {
+	s := &control.RunStatus{Run: control.Run{Name: "r1", Phase: "Running"}, Agents: []control.AgentStatus{{Address: "r1/lead-0", State: "Active", Waiting: true}, {Address: "r1/writer-0", State: "Paused", Reason: "FailurePolicy"}},
+		Tasks: []control.Task{{Name: "root", Phase: "Running", Agent: "r1/lead-0"}, {Name: "a", Parent: "root", Phase: "Running", Agent: "r1/writer-0"}}}
+	if err := cannotGoOn(s); err != nil {
+		t.Error(err)
+	}
+	s.Interactive = true
+	if err := cannotGoOn(s); err == nil || !strings.Contains(err.Error(), "specter agent resume r1/writer-0") {
+		t.Error(err)
+	}
+}

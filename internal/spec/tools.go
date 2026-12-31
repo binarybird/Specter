@@ -411,7 +411,7 @@ func (v *validator) useTools(all []UseTools) {
 // BuiltinTools lists the tools that come with Specter.
 var BuiltinTools = []string{"artifact_get", "artifact_put", "ask", "await", "contacts", "reply", "send", "set_timer",
 	"task_block", "task_cancel", "task_complete", "task_create", "task_review", "task_status",
-	"work_claim", "work_done", "work_list", "work_release",
+	"work_claim", "work_done", "work_list", "work_release", "agent_resume",
 	"workspace_append", "workspace_commit", "workspace_diff", "workspace_history", "workspace_list", "workspace_query", "workspace_read",
 	"workspace_record_delete", "workspace_record_update", "workspace_search", "workspace_write"}
 
