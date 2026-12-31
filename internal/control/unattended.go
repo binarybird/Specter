@@ -102,13 +102,19 @@ func (w *write) freeCreator(ctx context.Context, run Run, t Task) error {
 	if err != nil {
 		return err
 	}
+	return w.giveUpBlameless(ctx, run, asks)
+}
+
+// giveUpBlameless ends questions so that the asker can go on. It has done
+// nothing wrong, so they do not count as its failures.
+func (w *write) giveUpBlameless(ctx context.Context, run Run, asks []ask) error {
 	before := len(w.failures)
 	for _, a := range asks {
 		if err := w.giveUp(ctx, run, a, "RecipientFailed"); err != nil {
 			return err
 		}
 	}
-	w.failures = w.failures[:before] // the creator has done nothing wrong
+	w.failures = w.failures[:before]
 	return nil
 }
 
@@ -174,7 +180,7 @@ func (w *write) retryAudit(ctx context.Context, run Run, now time.Time) error {
 // dropTalk ends a general conversation that its model cannot go on with, and
 // what others want from it. That includes the messages shown in the failed
 // call, or the next conversation would fail on them too. What came later is
-// passed on. The agent and its tasks go on.
+// passed on, and so is what Specter told it. The agent and its tasks go on.
 func (w *write) dropTalk(ctx context.Context, run Run, conversation string, shown []string) error {
 	asks, err := w.asks(ctx, `i.conversation = $1 AND NOT i.answered AND (i.state <> 'accepted' OR i.id = ANY($2))`, conversation, shown)
 	if err != nil {
@@ -198,5 +204,32 @@ func (w *write) dropTalk(ctx context.Context, run Run, conversation string, show
 			return err
 		}
 	}
-	return w.closeConversation(ctx, run, conversation)
+	rows, err = w.Query(ctx, `SELECT id FROM inbox WHERE conversation = $1 AND state = 'accepted' AND kind = 'notice' AND id <> ALL(coalesce($2, '{}'::uuid[]))`, conversation, shown)
+	if err != nil {
+		return err
+	}
+	notices, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	var agent string
+	if err := w.QueryRow(ctx, `SELECT agent_uid FROM conversations WHERE uid = $1`, conversation).Scan(&agent); err != nil {
+		return err
+	}
+	if err := w.closeConversation(ctx, run, conversation); err != nil || len(notices) == 0 {
+		return err
+	}
+	return w.move(ctx, run, agent, notices)
+}
+
+// move puts messages that an agent has not read into its general conversation.
+func (w *write) move(ctx context.Context, run Run, agent string, ids []string) error {
+	general, err := w.general(ctx, run, agent)
+	if err != nil {
+		return err
+	}
+	if _, err := w.Exec(ctx, `UPDATE inbox SET conversation = $2, state = 'accepted' WHERE id = ANY($1)`, ids, general); err != nil {
+		return err
+	}
+	return w.wake(ctx, agent)
 }

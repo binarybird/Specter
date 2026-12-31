@@ -311,8 +311,9 @@ func TestEscalationLines(t *testing.T) {
 		{Agent: "r1/researcher-0", Class: "denied", Code: "Denied", Failures: 3},
 		{Agent: "r1/writer-0", Class: "limited", Code: "RateLimited", Failures: 5, Paused: true, Told: "r1/lead-0"},
 		{Agent: "r1/writer-1", Class: "agent", Code: "CrashLimit", Failures: 1, Told: "r1/lead-0"},
+		{Agent: "r1/writer-1", Class: "agent", Code: "ModelError", Failures: 1, Paused: true, Told: "r1/lead-0"},
 	}), "\n")
-	want := "r1/researcher-0: 3 denied (nobody to tell)\nr1/writer-0: 5 limited, paused (told r1/lead-0)\nr1/writer-1: failed, CrashLimit (told r1/lead-0)"
+	want := "r1/researcher-0: 3 denied (nobody to tell)\nr1/writer-0: 5 limited, paused (told r1/lead-0)\nr1/writer-1: failed, CrashLimit (told r1/lead-0)\nr1/writer-1: paused, ModelError (told r1/lead-0)"
 	if got != want {
 		t.Errorf("%s", got)
 	}

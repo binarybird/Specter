@@ -281,6 +281,24 @@ func TestRetryAfterRateLimit(t *testing.T) {
 	}
 }
 
+// The lead waits for the writer's answer, and hears of its pause all the same.
+func TestAgentResumeWhileWaiting(t *testing.T) {
+	team := alone + "  entrypoint: lead\n" + crew + "  hierarchy: [{supervisor: lead, over: [writer], powers: [assign, resume]}]\n" +
+		"  communication: {allow: [{from: [writer], to: [lead], kinds: [tell], types: [text]}, {from: [lead], to: [writer], kinds: [ask], types: [text]}], onFailure: {denied: {action: pause}}}\n"
+	const onTask = "Finish by calling task_complete"
+	r := startSmall(t, done, team, reacting(
+		reaction{"You are r1/lead-0", "It is paused", "agent_resume", `{"agent": "writer-0"}`},
+		reaction{"You are r1/lead-0", onTask, "task_create", `{"name": "a", "assignee": "writer", "text": "Write"}`},
+		reaction{"You are r1/lead-0", onTask, "ask", `{"to": "writer-0", "text": "How far?"}`},
+		reaction{"You are r1/writer", "How far?", "send", `{"to": "checker", "text": "Hello"}`},
+		reaction{"You are r1/writer", "Denied", "task_complete", `{"text": "Written."}`},
+		reaction{"You are r1/lead-0", "Written.", "task_complete", `{"text": "All done."}`}))
+	r.endsWith("All done.")
+	if n := r.count("agent.resumed"); n != 1 {
+		t.Errorf("%d agents resumed", n)
+	}
+}
+
 func TestAgentResume(t *testing.T) {
 	team := alone + "  entrypoint: lead\n" + crew + "  hierarchy: [{supervisor: lead, over: [writer], powers: [assign, resume]}]\n" +
 		"  communication: {allow: [{from: [writer], to: [lead], kinds: [tell], types: [text]}], onFailure: {denied: {action: pause}}}\n"

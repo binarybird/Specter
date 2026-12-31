@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"specter.dev/specter/internal/spec"
 )
 
 // age makes everything in a table happen earlier, which is as if time had passed.
@@ -585,5 +586,154 @@ func TestInteractivePauseIsTold(t *testing.T) {
 	}
 	if e := status(t, c, "r1").Escalations; len(e) != 1 {
 		t.Errorf("%+v", e)
+	}
+}
+
+// asking is watched with a lead that waits for the writer's answer about a.
+func asking(t *testing.T, policy string, wait bool) (c *Control, pool *pgxpool.Pool, n int64) {
+	t.Helper()
+	c, pool = planned(t, strings.Replace(strings.Replace(watched, "%s", policy, 1), "powers: [assign]", "powers: [assign, cancel, resume]", 1), "")
+	create(t, c, NewTask{Name: "a", Assignee: "writer", Text: "a"})
+	ref, v := at(t, c, "root")
+	n = mustSend(t, c, ref, v.UID, Outgoing{To: taskOf(t, c, "a").Agent[len("r1/"):], Kind: "ask", Text: "How far?", Deadline: time.Minute, Wait: wait}).Number
+	wref, w := at(t, c, "a")
+	readAll(t, c, wref, w.UID)
+	return c, pool, n
+}
+
+// A conversation that waits for an answer reads nothing else, so its agent hears
+// elsewhere of a pause that it can end.
+func TestWaitingSupervisorHears(t *testing.T) {
+	for name, late := range map[string]bool{"waits already": false, "waits afterwards": true} {
+		t.Run(name, func(t *testing.T) {
+			c, _, n := asking(t, "denied: {action: pause}", !late)
+			denied(t, c, "a", 1)
+			ref, v := at(t, c, "root")
+			if late { // it begins to wait just after it was told
+				if _, done := answers(t, c, ref, v.UID, n); done {
+					t.Fatal("there is an answer")
+				}
+			}
+			tick(t, c)
+			tick(t, c)
+			ref, g := general(t, c, "r1/lead-0")
+			if u := unreadIn(t, c, ref, g); len(u) != 1 || !strings.Contains(u[0].Text, "It is paused") {
+				t.Errorf("late %v: %+v", late, u)
+			}
+			if _, done := answers(t, c, ref, v.UID, n); done {
+				t.Error("the question was given up")
+			}
+		})
+	}
+}
+
+// With nowhere else to hear of it, the wait for the paused agent itself ends.
+func TestGeneralWaitEnds(t *testing.T) {
+	c, _ := planned(t, strings.Replace(unled("denied: {action: pause}, undeliverable: {action: pause}"), "powers: [assign]", "powers: [assign, resume]", 1), "")
+	name := taskOf(t, c, "a").Agent
+	aref, a := at(t, c, "a")
+	mustSend(t, c, aref, a.UID, Outgoing{To: "lead", Kind: "tell", Text: "Hello"})
+	ref, g := general(t, c, "r1/lead-0")
+	readAll(t, c, ref, g)
+	n := mustSend(t, c, ref, g, Outgoing{To: name[len("r1/"):], Kind: "ask", Text: "What is it?", Wait: true}).Number
+	denied(t, c, "a", 1)
+	tick(t, c)
+	if got, done := answers(t, c, ref, g, n); !done || got[0].Error != "RecipientFailed" {
+		t.Errorf("%+v %v", got, done)
+	}
+	if u := unreadIn(t, c, ref, g); len(u) != 1 || !strings.Contains(u[0].Text, "It is paused") {
+		t.Errorf("%+v", u)
+	}
+	if l := agentOf(t, c, "r1/lead-0"); l.State == "Paused" || l.State == "Failed" {
+		t.Errorf("the lead did nothing wrong: %+v", l)
+	}
+}
+
+// Who asked about a task has done nothing wrong when that is cancelled or fails.
+func TestEndedTaskIsNoFailure(t *testing.T) {
+	for name, end := range map[string]func(*testing.T, *Control){
+		"by its creator": func(t *testing.T, c *Control) {
+			ref, v := at(t, c, "root")
+			if err := c.CancelTask(ctx, ref, v.UID, "a"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"by an operator": func(t *testing.T, c *Control) {
+			if err := c.CancelTaskAs(ctx, by("cancel"), runKey("r1"), "a"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"with its agent": func(t *testing.T, c *Control) { fail(t, c, taskOf(t, c, "a").Agent, "CrashLimit") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _, n := asking(t, "undeliverable: {action: pause}", false)
+			end(t, c)
+			tick(t, c)
+			if s := status(t, c, "r1"); s.Phase != "Running" || agentOf(t, c, "r1/lead-0").State == "Failed" {
+				t.Fatalf("%+v", s)
+			}
+			ref, v := at(t, c, "root")
+			if got, done := answers(t, c, ref, v.UID, n); !done || got[0].Error != "RecipientFailed" {
+				t.Errorf("%+v %v", got, done)
+			}
+		})
+	}
+}
+
+// An agent is not told when a question to it expires.
+func TestLateAnswerIsNoFailure(t *testing.T) {
+	c, pool, n := asking(t, "invalid: {action: pause}", false)
+	inMinutes(t, c, 2)
+	ref, v := at(t, c, "a")
+	reply := func(n int64) {
+		t.Helper()
+		if err := c.Reply(ctx, ref, v.UID, n, Outgoing{Type: "text", Text: "Half."}, false, nil); Code(err) != "InvalidMessage" {
+			t.Fatal(err)
+		}
+	}
+	reply(n)
+	name := taskOf(t, c, "a").Agent
+	if a := agentOf(t, c, name); a.State == "Paused" || a.State == "Failed" {
+		t.Errorf("%+v", a)
+	}
+	if es := entriesOf(t, pool, "message.denied"); len(es) != 1 {
+		t.Errorf("%+v", es)
+	}
+	reply(n + 99) // which it made up
+	if a := agentOf(t, c, name); a.State != "Paused" && a.State != "Failed" {
+		t.Errorf("%+v", a)
+	}
+}
+
+// What Specter told a general conversation outlives it, but not what its model
+// was shown when it refused.
+func TestDropTalkKeepsNotices(t *testing.T) {
+	c, _ := planned(t, unled("denied: {action: escalate}"), "")
+	denied(t, c, "a", 1)
+	ref, g := general(t, c, "r1/lead-0")
+	seen := []string{unreadIn(t, c, ref, g)[0].ID}
+	set(t, c, taskOf(t, c, "a").Agent, "Failed", "CrashLimit")
+	if err := c.StopTask(ctx, ref, g, ModelRefused, seen); err != nil {
+		t.Fatal(err)
+	}
+	_, next := general(t, c, "r1/lead-0")
+	if u := unreadIn(t, c, ref, next); next == g || len(u) != 1 || !strings.Contains(u[0].Text, "CrashLimit") {
+		t.Errorf("%+v", u)
+	}
+}
+
+// A result under review stays there when its agent fails, so the notice about
+// the agent is the only one.
+func TestToldDuringReview(t *testing.T) {
+	c, _ := watching(t, "")
+	create(t, c, NewTask{Name: "a", Assignee: "writer", Text: "a", Review: &spec.Review{By: "checker"}})
+	name := taskOf(t, c, "a").Agent
+	finish(t, c, "a", Result{Text: "Done."})
+	if p := taskOf(t, c, "a").Phase; p != "InReview" {
+		t.Fatal(p)
+	}
+	set(t, c, name, "Failed", "CrashLimit")
+	if got := notices(t, c, "root"); !strings.Contains(got, name+" has failed: CrashLimit.") {
+		t.Errorf("%q", got)
 	}
 }

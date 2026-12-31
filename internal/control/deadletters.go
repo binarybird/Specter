@@ -253,9 +253,6 @@ func (w *write) sourceOf(ctx context.Context, run Run, d DeadLetter) (string, ta
 	if !works {
 		return "", t, refuse("InvalidRequest", "%s, which asked, has failed and cannot take an answer", d.From)
 	}
-	uid, exists, err := w.conversationFor(ctx, d.fromUID, talk{})
-	if err == nil && !exists {
-		uid, err = w.openConversation(ctx, run, d.fromUID, "general", nil)
-	}
+	uid, err := w.general(ctx, run, d.fromUID)
 	return uid, talk{}, err
 }

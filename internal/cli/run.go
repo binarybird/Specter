@@ -179,9 +179,12 @@ func escalationLines(all []control.Escalation) (lines []string) {
 	for _, e := range all {
 		line := fmt.Sprintf("%s: %d %s", e.Agent, e.Failures, e.Class)
 		if e.Class == control.AgentClass {
-			line = fmt.Sprintf("%s: failed, %s", e.Agent, e.Code)
-		}
-		if e.Paused {
+			what := "failed"
+			if e.Paused {
+				what = "paused"
+			}
+			line = fmt.Sprintf("%s: %s, %s", e.Agent, what, e.Code)
+		} else if e.Paused {
 			line += ", paused"
 		}
 		who := "told " + e.Told

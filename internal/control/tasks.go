@@ -555,10 +555,14 @@ func (w *write) endNoted(ctx context.Context, run Run, t Task, phase, reason str
 	if err != nil {
 		return err
 	}
+	before := len(w.failures)
 	for _, uid := range open {
 		if err := w.closeConversation(ctx, run, uid); err != nil {
 			return err
 		}
+	}
+	if phase != "Succeeded" {
+		w.failures = w.failures[:before] // who asked about it has done nothing wrong
 	}
 	e := run.taskEntry("task.finished", outcomeOf(phase), t.UID, t.Name)
 	e.Details = map[string]any{"phase": phase}

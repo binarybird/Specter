@@ -138,7 +138,9 @@ func (w *write) recordRefusal(ctx context.Context, run Run, ref AgentRef, t talk
 	e.Context.Task = t.task.UID
 	e.Details = details
 	e.Reason = &audit.Reason{Code: err.Code}
-	w.messageFailed(run, ref.UID, "", err.Code)
+	if !err.blameless {
+		w.messageFailed(run, ref.UID, "", err.Code)
+	}
 	return w.audit(ctx, e)
 }
 
@@ -361,6 +363,15 @@ func (w *write) conversationFor(ctx context.Context, agent string, from talk) (u
 	return uid, err == nil, err
 }
 
+// general returns an agent's general conversation, and opens one if there is none.
+func (w *write) general(ctx context.Context, run Run, agent string) (string, error) {
+	uid, exists, err := w.conversationFor(ctx, agent, talk{})
+	if err == nil && !exists {
+		uid, err = w.openConversation(ctx, run, agent, "general", nil)
+	}
+	return uid, err
+}
+
 // letter is a message to store.
 type letter struct {
 	id, to       string
@@ -404,17 +415,23 @@ func (w *write) deliver(ctx context.Context, run Run, l letter) (number int64, e
 
 // notify tells a conversation something on Specter's behalf.
 func (w *write) notify(ctx context.Context, run Run, conversation, text string) error {
+	_, err := w.notice(ctx, run, conversation, text)
+	return err
+}
+
+// notice is notify that returns the ID of what it sent, or "".
+func (w *write) notice(ctx context.Context, run Run, conversation, text string) (string, error) {
 	var agent string
 	err := w.QueryRow(ctx, `SELECT agent_uid FROM conversations WHERE uid = $1 AND open`, conversation).Scan(&agent)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // nobody is left to tell
+		return "", nil // nobody is left to tell
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	id := uuid.NewString()
 	_, err = w.deliver(ctx, run, letter{id: id, to: agent, kind: "notice", typ: spec.TextType, body: body{Text: text}, thread: id, depth: 1, conversation: conversation})
-	return err
+	return id, err
 }
 
 // checkCycle refuses a wait that could never end, because the conversation
@@ -524,7 +541,9 @@ func (w *write) reply(ctx context.Context, run Run, ref AgentRef, number int64, 
 	case len(found) == 0:
 		return refuse("InvalidMessage", "m%d is not a question to you", number)
 	case found[0].answered && found[0].reason != "":
-		return refuse("InvalidMessage", "m%d needs no answer any more: %s", number, found[0].reason)
+		late := refuse("InvalidMessage", "m%d needs no answer any more: %s", number, found[0].reason)
+		late.blameless = true
+		return late
 	case found[0].answered:
 		return refuse("InvalidMessage", "m%d has been answered already", number)
 	}
@@ -728,14 +747,9 @@ func (w *write) passOn(ctx context.Context, run Run, agent, uid string) error {
 		return err
 	}
 	if unread {
-		general, exists, err := w.conversationFor(ctx, agent, talk{})
+		general, err := w.general(ctx, run, agent)
 		if err != nil {
 			return err
-		}
-		if !exists {
-			if general, err = w.openConversation(ctx, run, agent, "general", nil); err != nil {
-				return err
-			}
 		}
 		if _, err := w.Exec(ctx, `UPDATE inbox SET conversation = $2 WHERE conversation = $1 AND state = 'accepted' AND kind IN ('tell', 'ask')`, uid, general); err != nil {
 			return err

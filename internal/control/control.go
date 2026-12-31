@@ -91,6 +91,8 @@ type Error struct {
 	Message string         `json:"message"`
 	Retry   string         `json:"retry"` // no, sameKey or after
 	Fields  []spec.Problem `json:"fields"`
+
+	blameless bool // which the caller could not know, so it is no failure of its own
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }

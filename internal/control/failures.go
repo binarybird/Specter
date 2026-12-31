@@ -190,23 +190,26 @@ func (w *write) escalate(ctx context.Context, run Run, team *spec.Team, e Escala
 	if err != nil {
 		return err
 	}
+	notice := ""
 	if supervisor != "" {
 		if e.Told, err = w.nameOf(ctx, run, supervisor); err != nil {
 			return err
 		}
 		// When an agent fails, so does its task, and who created that is told anyway.
-		conversation, err := w.givenIn(ctx, supervisor, agent)
-		if err != nil {
-			return err
+		hears := false
+		if action == failed {
+			if hears, err = w.hearsOfTask(ctx, run, supervisor, agent); err != nil {
+				return err
+			}
 		}
-		if conversation == "" || action != failed {
-			if err := w.tellSupervisor(ctx, run, supervisor, conversation, text); err != nil {
+		if !hears {
+			if notice, err = w.tellSupervisor(ctx, run, supervisor, agent, text); err != nil {
 				return err
 			}
 		}
 	}
-	if _, err := w.Exec(ctx, `INSERT INTO escalations (run_uid, agent_uid, told, class, code, failures, paused, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now())`,
-		run.UID, agent, null(supervisor), e.Class, e.Code, e.Failures, e.Paused); err != nil {
+	if _, err := w.Exec(ctx, `INSERT INTO escalations (run_uid, agent_uid, told, class, code, failures, paused, notice, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())`,
+		run.UID, agent, null(supervisor), e.Class, e.Code, e.Failures, e.Paused, null(notice)); err != nil {
 		return err
 	}
 	entry := run.entry("failure.escalated", "succeeded")
@@ -236,9 +239,10 @@ func (w *write) supervisorOf(ctx context.Context, run Run, team *spec.Team, agen
 }
 
 // givenIn finds the conversation in which a supervisor gave an agent work that
-// is not finished, or "".
+// is not finished, or "". It leaves out those that read nothing now.
 func (w *write) givenIn(ctx context.Context, supervisor, agent string) (conversation string, err error) {
-	err = w.QueryRow(ctx, `SELECT v.uid FROM tasks t JOIN conversations v ON v.uid = t.creator WHERE t.agent_uid = $1 AND v.agent_uid = $2 AND v.open AND`+unfinished+`
+	err = w.QueryRow(ctx, `SELECT v.uid FROM tasks t JOIN conversations v ON v.uid = t.creator JOIN tasks c ON c.uid = v.task_uid
+		WHERE t.agent_uid = $1 AND v.agent_uid = $2 AND v.open AND NOT (c.phase = 'InReview' OR c.phase = 'Blocked' AND c.reason = 'BudgetExceeded') AND`+unfinished+`
 		ORDER BY t.position DESC LIMIT 1`, agent, supervisor).Scan(&conversation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
@@ -246,19 +250,60 @@ func (w *write) givenIn(ctx context.Context, supervisor, agent string) (conversa
 	return conversation, err
 }
 
-// tellSupervisor uses its general conversation if none is given.
-func (w *write) tellSupervisor(ctx context.Context, run Run, supervisor, conversation, text string) error {
-	if conversation == "" {
-		var exists bool
-		var err error
-		if conversation, exists, err = w.conversationFor(ctx, supervisor, talk{}); err == nil && !exists {
-			conversation, err = w.openConversation(ctx, run, supervisor, "general", nil)
+// hearsOfTask reports whether a supervisor will be told that a task fails or is
+// blocked now that its agent has failed. A result under review is not affected.
+func (w *write) hearsOfTask(ctx context.Context, run Run, supervisor, agent string) (hears bool, err error) {
+	err = w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM tasks t JOIN conversations v ON v.uid = t.creator
+		WHERE t.agent_uid = $1 AND v.agent_uid = $2 AND v.open AND (t.phase = 'Running' OR t.phase = 'Blocked' AND NOT $3))`, agent, supervisor, run.Interactive).Scan(&hears)
+	return hears, err
+}
+
+// tellSupervisor uses the conversation that gave the agent its work, or else the
+// supervisor's general one. It returns the notice's ID.
+func (w *write) tellSupervisor(ctx context.Context, run Run, supervisor, agent, text string) (string, error) {
+	conversation, err := w.givenIn(ctx, supervisor, agent)
+	if err == nil && conversation == "" {
+		conversation, err = w.general(ctx, run, supervisor)
+	}
+	if err != nil {
+		return "", err
+	}
+	return w.notice(ctx, run, conversation, text)
+}
+
+// reachWaiting brings the notice about a paused agent to a supervisor whose
+// conversation waits for an answer, and so would not read it in time. Its
+// general conversation gets it. If that is the one that waits for the paused
+// agent, the wait ends.
+func (w *write) reachWaiting(ctx context.Context, run Run, _ time.Time) error {
+	rows, err := w.Query(ctx, `SELECT e.notice, v.uid, v.kind, v.agent_uid, e.agent_uid FROM escalations e JOIN inbox i ON i.id = e.notice
+		JOIN conversations v ON v.uid = i.conversation JOIN agents a ON a.uid = e.agent_uid
+		WHERE e.run_uid = $1 AND i.state = 'accepted' AND a.state = 'Paused' AND a.reason = $2
+			AND EXISTS (SELECT FROM inbox q WHERE q.id = ANY(v.waiting_for) AND NOT q.answered) ORDER BY e.id`, run.UID, failurePolicy)
+	if err != nil {
+		return err
+	}
+	type unheard struct{ Notice, Conversation, Kind, Supervisor, Agent string }
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[unheard])
+	if err != nil {
+		return err
+	}
+	for _, u := range all {
+		if u.Kind != "general" {
+			if err := w.move(ctx, run, u.Supervisor, []string{u.Notice}); err != nil {
+				return err
+			}
+			continue
 		}
+		asks, err := w.asks(ctx, `NOT i.answered AND i.from_conversation = $1 AND i.to_agent = $2`, u.Conversation, u.Agent)
 		if err != nil {
 			return err
 		}
+		if err := w.giveUpBlameless(ctx, run, asks); err != nil {
+			return err
+		}
 	}
-	return w.notify(ctx, run, conversation, text)
+	return nil
 }
 
 func (w *write) nameOf(ctx context.Context, run Run, agent string) (string, error) {

@@ -42,7 +42,7 @@ func (w *write) advance(ctx context.Context, runUID string, now time.Time) error
 	actor := w.actor
 	w.actor = systemActor
 	defer func() { w.actor = actor }()
-	for _, step := range []func(context.Context, Run, time.Time) error{w.expire, w.start, w.release, w.retryAudit, w.endPauses, w.followAgents, w.failUntaken, w.settleMessages, w.placeReviews, w.placeTasks, w.wakeStuck, w.finishPlan} {
+	for _, step := range []func(context.Context, Run, time.Time) error{w.expire, w.start, w.release, w.retryAudit, w.endPauses, w.reachWaiting, w.followAgents, w.failUntaken, w.settleMessages, w.placeReviews, w.placeTasks, w.wakeStuck, w.finishPlan} {
 		run, err := w.lockRun(ctx, runUID)
 		if err != nil || ended(run.Phase) {
 			return err
