@@ -1,5 +1,7 @@
 # Specter
 
+[![Build](https://github.com/binarybird/specter/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/binarybird/specter/actions/workflows/build.yml)
+
 Specter is a **spec-driven runtime for one or many specialized AI agents**. You describe agents, authority, communication, tools, secrets, budgets, and shared workspaces in YAML. Specter runs the resulting system, enforces its rules, and recovers its work after failures.
 
 The central rule is: **prompts guide agents; the runtime enforces limits.** A model cannot grant itself a tool, impersonate another agent, bypass a message rule, or exceed its authority.
@@ -161,3 +163,7 @@ Specter is task-agnostic; these examples exercise the framework rather than defi
 ## Project status and documentation
 
 The v1 specification (`specter/v1alpha1`) is under active development. The [specification overview](docs/spec/00-overview.md) explains the goals, non-goals, and reading order. The [roadmap and acceptance scenarios](docs/spec/10-roadmap.md) record what has been tested and what remains to be built.
+
+## License
+
+[MIT](LICENSE)
