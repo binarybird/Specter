@@ -427,7 +427,15 @@ func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason
 		}
 		e.Target = audit.Target{Kind: "Agent", ID: ref.UID, Name: w.actor.Name}
 		e.Reason = &audit.Reason{Code: reason}
-		return w.audit(ctx, e)
+		if err := w.audit(ctx, e); err != nil || limit != nil { // which is the run's, not the agent's
+			return err
+		}
+		p, err := loadSnapshot(ctx, w, run.Snapshot)
+		if err != nil {
+			return err
+		}
+		team := p.team()
+		return w.agentBroke(ctx, run, &team, ref.UID, w.actor.Name, reason, state == "Paused")
 	})
 }
 

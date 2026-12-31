@@ -215,7 +215,7 @@ func TestSupervisorOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	denied(t, c, "w", 1)
-	if e := status(t, c, "r1").Escalations; len(e) != 1 {
+	if e := status(t, c, "r1").Escalations; len(e) != 2 || e[0].Class != "denied" || e[1].Class != AgentClass {
 		t.Errorf("told more than once an hour: %+v", e)
 	}
 }
@@ -500,4 +500,90 @@ func TestPauseEnds(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func set(t *testing.T, c *Control, address, state, reason string) {
+	t.Helper()
+	if err := c.SetAgentState(ctx, refOf(t, c, address), state, reason, Halt{Message: "the provider's own words"}); err != nil {
+		t.Fatal(err)
+	}
+	tick(t, c)
+}
+
+// planOnly gives the writer work that its supervisor did not create.
+const planOnly = "  plan: [{name: l, assignee: lead, input: L}, {name: a, assignee: writer, input: A}, {name: k, assignee: checker, input: K}]\n"
+
+func unled(policy string) string {
+	return strings.Replace(strings.Replace(watched, "%s", policy, 1), "  entrypoint: lead\n", "", 1) + planOnly
+}
+
+func TestSupervisorHearsOfFailure(t *testing.T) {
+	for _, reason := range []string{"CrashLimit", "ModelError", "TooManyRefusals"} {
+		t.Run(reason, func(t *testing.T) {
+			c, pool := planned(t, unled(""), "")
+			name := taskOf(t, c, "a").Agent
+			state := "Paused" // which fails it, without people
+			if reason == "CrashLimit" {
+				state = "Failed"
+			}
+			set(t, c, name, state, reason)
+			ref, g := general(t, c, "r1/lead-0")
+			if u := unreadIn(t, c, ref, g); len(u) != 1 || !strings.Contains(u[0].Text, name+" has failed: "+reason+".") || strings.Contains(u[0].Text, "own words") {
+				t.Errorf("%+v", u)
+			}
+			if e := status(t, c, "r1").Escalations; len(e) != 1 || e[0].Class != AgentClass || e[0].Code != reason || e[0].Told != "r1/lead-0" || e[0].Paused {
+				t.Errorf("%+v", e)
+			}
+			if es := entriesOf(t, pool, "failure.escalated"); len(es) != 1 || es[0].Actor.Kind != "system" {
+				t.Errorf("%+v", es)
+			}
+		})
+	}
+}
+
+func TestToldOnce(t *testing.T) {
+	c, _ := watching(t, "")
+	create(t, c, NewTask{Name: "a", Assignee: "writer", Text: "a"})
+	set(t, c, taskOf(t, c, "a").Agent, "Failed", "CrashLimit")
+	if got := notices(t, c, "root"); strings.Count(got, "CrashLimit") != 1 || !strings.Contains(got, "Task a has failed") {
+		t.Errorf("%q", got)
+	}
+	if e := status(t, c, "r1").Escalations; len(e) != 1 || e[0].Told != "r1/lead-0" {
+		t.Errorf("%+v", e)
+	}
+}
+
+func TestSupervisorFails(t *testing.T) {
+	c, _ := planned(t, unled(""), "")
+	set(t, c, "r1/lead-0", "Failed", "CrashLimit") // whom nobody supervises
+	set(t, c, taskOf(t, c, "a").Agent, "Failed", "CrashLimit")
+	e := status(t, c, "r1").Escalations
+	if len(e) != 2 || e[0].Told != "" || e[1].Told != "r1/checker-0" {
+		t.Errorf("%+v", e)
+	}
+	set(t, c, "r1/checker-0", "Failed", "CrashLimit")
+	if s := status(t, c, "r1"); s.Phase != "Failed" {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestInteractivePauseIsTold(t *testing.T) {
+	team := strings.Replace(unled(""), alone, "", 1)
+	c, _ := planned(t, team, "")
+	name := taskOf(t, c, "a").Agent
+	set(t, c, name, "Paused", "ModelError")
+	ref, g := general(t, c, "r1/lead-0")
+	if u := unreadIn(t, c, ref, g); len(u) != 1 || !strings.Contains(u[0].Text, name+" is paused: ModelError. Only an operator can let it go on.") {
+		t.Errorf("%+v", u)
+	}
+	if e := status(t, c, "r1").Escalations; len(e) != 1 || !e[0].Paused {
+		t.Errorf("%+v", e)
+	}
+	set(t, c, "r1/checker-0", "Paused", auditUnavailable)
+	if err := c.PauseRun(ctx, by("pause"), runKey("r1")); err != nil {
+		t.Fatal(err)
+	}
+	if e := status(t, c, "r1").Escalations; len(e) != 1 {
+		t.Errorf("%+v", e)
+	}
 }

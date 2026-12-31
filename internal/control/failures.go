@@ -127,7 +127,7 @@ func (w *write) applyPolicy(ctx context.Context, run Run, team *spec.Team, f fai
 		f.agent, class, tellAgain).Scan(&recent); err != nil || recent {
 		return err
 	}
-	return w.escalate(ctx, run, team, e, f.agent, "", policy.Action, name+" had "+what)
+	return w.escalate(ctx, run, team, e, f.agent, "", reported, name+" had "+what)
 }
 
 // trouble says what happened to messages, for one that reads about them.
@@ -173,9 +173,19 @@ func getEscalations(ctx context.Context, q queryer, run string) ([]Escalation, e
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Escalation])
 }
 
+// What a policy or a fault did to an agent.
+const (
+	failed   = "failed"
+	halted   = "paused"
+	reported = "told"
+)
+
 // escalate records trouble with an agent, and tells the agent that supervises
 // it. With none, the run's status and the audit log show it.
 func (w *write) escalate(ctx context.Context, run Run, team *spec.Team, e Escalation, agent, power, action, text string) error {
+	actor := w.actor
+	w.actor = systemActor
+	defer func() { w.actor = actor }()
 	supervisor, err := w.supervisorOf(ctx, run, team, agent, power)
 	if err != nil {
 		return err
@@ -184,8 +194,15 @@ func (w *write) escalate(ctx context.Context, run Run, team *spec.Team, e Escala
 		if e.Told, err = w.nameOf(ctx, run, supervisor); err != nil {
 			return err
 		}
-		if err := w.tellSupervisor(ctx, run, supervisor, agent, text); err != nil {
+		// When an agent fails, so does its task, and who created that is told anyway.
+		conversation, err := w.givenIn(ctx, supervisor, agent)
+		if err != nil {
 			return err
+		}
+		if conversation == "" || action != failed {
+			if err := w.tellSupervisor(ctx, run, supervisor, conversation, text); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err := w.Exec(ctx, `INSERT INTO escalations (run_uid, agent_uid, told, class, code, failures, paused, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now())`,
@@ -218,20 +235,28 @@ func (w *write) supervisorOf(ctx context.Context, run Run, team *spec.Team, agen
 	return uid, err
 }
 
-// tellSupervisor tells it where it gave the agent its work, and otherwise in
-// its general conversation.
-func (w *write) tellSupervisor(ctx context.Context, run Run, supervisor, agent, text string) error {
-	var conversation string
-	err := w.QueryRow(ctx, `SELECT v.uid FROM tasks t JOIN conversations v ON v.uid = t.creator WHERE t.agent_uid = $1 AND v.agent_uid = $2 AND v.open AND`+unfinished+`
+// givenIn finds the conversation in which a supervisor gave an agent work that
+// is not finished, or "".
+func (w *write) givenIn(ctx context.Context, supervisor, agent string) (conversation string, err error) {
+	err = w.QueryRow(ctx, `SELECT v.uid FROM tasks t JOIN conversations v ON v.uid = t.creator WHERE t.agent_uid = $1 AND v.agent_uid = $2 AND v.open AND`+unfinished+`
 		ORDER BY t.position DESC LIMIT 1`, agent, supervisor).Scan(&conversation)
 	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return conversation, err
+}
+
+// tellSupervisor uses its general conversation if none is given.
+func (w *write) tellSupervisor(ctx context.Context, run Run, supervisor, conversation, text string) error {
+	if conversation == "" {
 		var exists bool
+		var err error
 		if conversation, exists, err = w.conversationFor(ctx, supervisor, talk{}); err == nil && !exists {
 			conversation, err = w.openConversation(ctx, run, supervisor, "general", nil)
 		}
-	}
-	if err != nil {
-		return err
+		if err != nil {
+			return err
+		}
 	}
 	return w.notify(ctx, run, conversation, text)
 }
@@ -290,7 +315,7 @@ func (w *write) pauseForPolicy(ctx context.Context, run Run, team *spec.Team, e 
 		text += fmt.Sprintf(" It is paused. Let it go on with agent_resume, or its work fails in %d minutes.", int(pauseKept.Minutes()))
 	}
 	e.Paused = true
-	return w.escalate(ctx, run, team, e, agent, power, "pause", text)
+	return w.escalate(ctx, run, team, e, agent, power, halted, text)
 }
 
 // failForPolicy fails an agent that nobody would let go on. Its tasks follow.
@@ -298,7 +323,7 @@ func (w *write) failForPolicy(ctx context.Context, run Run, team *spec.Team, e E
 	if err := w.failAgent(ctx, run, agent, e.Agent, "It had "+what); err != nil {
 		return err
 	}
-	return w.escalate(ctx, run, team, e, agent, "", "pause", e.Agent+" had "+what+" It has failed, because no agent may let it go on.")
+	return w.escalate(ctx, run, team, e, agent, "", failed, e.Agent+" had "+what+" It has failed, because no agent may let it go on.")
 }
 
 func (w *write) failAgent(ctx context.Context, run Run, agent, name, message string) error {
@@ -312,6 +337,17 @@ func (w *write) failAgent(ctx context.Context, run Run, agent, name, message str
 	entry.Details = map[string]any{"restarts": restarts}
 	entry.Reason = &audit.Reason{Code: failurePolicy}
 	return w.audit(ctx, entry)
+}
+
+// agentBroke tells an agent's supervisor that it failed, or paused for a reason
+// that only a person can do something about. What a provider said about it is
+// only in the status.
+func (w *write) agentBroke(ctx context.Context, run Run, team *spec.Team, agent, name, reason string, paused bool) error {
+	action, text := failed, fmt.Sprintf("%s has failed: %s.", name, reason)
+	if paused {
+		action, text = halted, fmt.Sprintf("%s is paused: %s. Only an operator can let it go on.", name, reason)
+	}
+	return w.escalate(ctx, run, team, Escalation{Agent: name, Class: AgentClass, Code: reason, Failures: 1, Paused: paused}, agent, "", action, text)
 }
 
 // endPauses fails agents that have been paused by their team's policy for too
@@ -353,6 +389,9 @@ func (w *write) endPauses(ctx context.Context, run Run, now time.Time) error {
 			return err
 		}
 		if err := w.failAgent(ctx, run, a.Agent, name, a.Message); err != nil {
+			return err
+		}
+		if err := w.agentBroke(ctx, run, &team, a.Agent, name, failurePolicy, false); err != nil {
 			return err
 		}
 	}
