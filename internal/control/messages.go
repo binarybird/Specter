@@ -441,16 +441,17 @@ type ask struct {
 	source                   string
 	answered                 bool
 	reason, state            string
+	again                    bool // sent once more by a user
 }
 
 func (w *write) asks(ctx context.Context, where string, args ...any) ([]ask, error) {
-	rows, err := w.Query(ctx, `SELECT i.id, i.thread, i.conversation, i.depth, i.number, i.from_agent, i.to_agent, i.from_conversation, i.answered, i.reason, i.state
+	rows, err := w.Query(ctx, `SELECT i.id, i.thread, i.conversation, i.depth, i.number, i.from_agent, i.to_agent, i.from_conversation, i.answered, i.reason, i.state, i.resend_of IS NOT NULL
 		FROM inbox i JOIN agents a ON a.uid = i.to_agent WHERE i.kind = 'ask' AND `+where+` ORDER BY i.number`, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (a ask, err error) {
-		err = row.Scan(&a.id, &a.thread, &a.conversation, &a.depth, &a.number, &a.from, &a.to, &a.source, &a.answered, &a.reason, &a.state)
+		err = row.Scan(&a.id, &a.thread, &a.conversation, &a.depth, &a.number, &a.from, &a.to, &a.source, &a.answered, &a.reason, &a.state, &a.again)
 		return a, err
 	})
 }
@@ -475,11 +476,12 @@ func (w *write) giveUp(ctx context.Context, run Run, a ask, code string) error {
 
 func (w *write) bury(ctx context.Context, run Run, id, kind, code string) error {
 	var from, asker *string
+	var again bool
 	if err := w.QueryRow(ctx, `UPDATE inbox SET state = 'dead', reason = $2, dead_at = now() WHERE id = $1
-		RETURNING from_agent, CASE kind WHEN 'ask' THEN from_conversation END`, id, code).Scan(&from, &asker); err != nil {
+		RETURNING from_agent, CASE kind WHEN 'ask' THEN from_conversation END, resend_of IS NOT NULL`, id, code).Scan(&from, &asker, &again); err != nil {
 		return err
 	}
-	if from != nil {
+	if from != nil && !again { // which a user sent
 		w.messageFailed(run, *from, value(asker), code)
 	}
 	e := run.entry("message.deadLettered", "failed")
@@ -537,7 +539,9 @@ func (w *write) reply(ctx context.Context, run Run, ref AgentRef, number int64, 
 	reason := ""
 	if decline {
 		reason = "Refused"
-		w.messageFailed(run, found[0].from, found[0].source, reason)
+		if !found[0].again {
+			w.messageFailed(run, found[0].from, found[0].source, reason)
+		}
 	}
 	return w.answer(ctx, run, found[0], &ref.UID, m.Type, body{m.Text, m.Data}, reason)
 }
