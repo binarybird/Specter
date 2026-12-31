@@ -81,7 +81,7 @@ type Control interface {
 	StartTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, server, tool string) (control.Started, error)
 	FinishTool(ctx context.Context, ref control.AgentRef, conversation, callID string, f control.Finish, record model.Message) error
 	Clean(ctx context.Context, ref control.AgentRef, text string) (string, error)
-	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error
+	DenyTool(ctx context.Context, ref control.AgentRef, conversation string, call model.ToolCall, code string, rule int, record ...model.Message) error
 }
 
 type Options struct {
@@ -93,6 +93,7 @@ type Options struct {
 	Backoff   func(n int) time.Duration // wait before the nth retry in a row; default 1s doubling to 1m
 	Interval  time.Duration             // between checks for work; default 500ms
 	Log       *slog.Logger
+	Patience  time.Duration // how long temporary trouble is retried; default 1h, or 10m if somebody may help
 }
 
 func defaultBackoff(n int) time.Duration {

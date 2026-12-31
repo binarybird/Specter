@@ -73,7 +73,7 @@ Used by: nothing
 	want(t, specter("apply", "-f", path), 0, "1 object unchanged")
 }
 
-func TestShowWaitingRun(t *testing.T) {
+func TestRunWithoutSecret(t *testing.T) {
 	startOpened(t)
 	b, err := os.ReadFile("../spec/testdata/one-agent.yaml")
 	if err != nil {
@@ -85,6 +85,6 @@ func TestShowWaitingRun(t *testing.T) {
 	want(t, specter("apply", "-f", path), 0)
 	r := specter("run", "solo", "Say hello")
 	want(t, r, 0)
-	want(t, specter("run", "show", strings.TrimSpace(r.out)), 0, "Pending: SecretNotSet: anthropic-key.apiKey")
+	want(t, specter("run", "show", strings.TrimSpace(r.out)), 0, "Failed: SecretNotSet: anthropic-key.apiKey")
 	want(t, specter("secret", "show", "anthropic-key"), 0, "Used by: ModelEndpoint scripted")
 }

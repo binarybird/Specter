@@ -154,6 +154,9 @@ func (c *cli) runShow(args []string) error {
 	}
 	s := o.Status
 	fmt.Fprintf(c.out, "%s  %s\n", s.Name, withReason(s.Phase, s.Reason))
+	if s.Interactive {
+		fmt.Fprintln(c.out, "Interactive: yes")
+	}
 	c.table(taskRows(s.Tasks))
 	fmt.Fprintln(c.out)
 	c.table(agentRows(s.Agents))
@@ -242,7 +245,7 @@ func cannotGoOn(s *control.RunStatus) error {
 	}
 	halt, waiting := map[string]bool{}, map[string]bool{}
 	for _, a := range s.Agents {
-		if a.State == "Active" && !a.Waiting || a.State == "Pending" {
+		if a.State == "Active" && !a.Waiting || a.State == "Pending" || !s.Interactive && a.State == "Paused" && a.Reason == "AuditUnavailable" { // it tries again by itself
 			return nil
 		}
 		halt[a.Address], waiting[a.Address] = halted(a), a.Waiting
@@ -326,6 +329,35 @@ func (p progress) changes(s *control.RunStatus) (lines []string) {
 	return lines
 }
 
+// failure says why a run ended without success, and what to do before another.
+func failure(s *control.RunStatus) error {
+	lines := []string{fmt.Sprintf("%s did not succeed: %s", s.Name, withReason(s.Phase, s.Reason))}
+	budget := strings.HasPrefix(s.Reason, "BudgetExceeded")
+	for _, t := range s.Tasks {
+		if t.Phase != "Failed" {
+			continue
+		}
+		line := fmt.Sprintf("task %s failed: %s", t.Name, t.Reason)
+		if t.Limit != nil {
+			line += ", " + limitText(*t.Limit)
+		}
+		if t.Note != "" {
+			line += ": " + t.Why()
+		}
+		lines, budget = append(lines, line), budget || t.Reason == "BudgetExceeded"
+	}
+	if keys, ok := strings.CutPrefix(s.Reason, "SecretNotSet: "); ok {
+		for _, k := range strings.Split(keys, ", ") {
+			name, key, _ := strings.Cut(k, ".")
+			lines = append(lines, fmt.Sprintf("Set it with `specter secret set %s %s`, then start another run", name, key))
+		}
+	}
+	if budget {
+		lines = append(lines, "Raise the limit, then start another run")
+	}
+	return errors.New(strings.Join(lines, "\n"))
+}
+
 // follow prints each change until the run ends, or cannot go on by itself.
 func (c *cli) follow(run string) error {
 	p := progress{}
@@ -344,7 +376,7 @@ func (c *cli) follow(run string) error {
 			c.printResult(s)
 			return nil
 		case s.Phase != "Running" && s.Phase != "Pending":
-			return fmt.Errorf("%s did not succeed: %s", s.Name, withReason(s.Phase, s.Reason))
+			return failure(s)
 		case s.Paused:
 			return fmt.Errorf("%s is paused. Continue it with `specter run resume %s`", s.Name, s.Name)
 		}

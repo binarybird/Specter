@@ -42,7 +42,7 @@ func (w *write) advance(ctx context.Context, runUID string, now time.Time) error
 	actor := w.actor
 	w.actor = systemActor
 	defer func() { w.actor = actor }()
-	for _, step := range []func(context.Context, Run, time.Time) error{w.expire, w.start, w.release, w.followAgents, w.settleMessages, w.placeReviews, w.placeTasks, w.wakeStuck, w.finishPlan} {
+	for _, step := range []func(context.Context, Run, time.Time) error{w.expire, w.start, w.release, w.retryAudit, w.followAgents, w.failUntaken, w.settleMessages, w.placeReviews, w.placeTasks, w.wakeStuck, w.finishPlan} {
 		run, err := w.lockRun(ctx, runUID)
 		if err != nil || ended(run.Phase) {
 			return err
@@ -82,6 +82,9 @@ func (w *write) start(ctx context.Context, run Run, _ time.Time) error {
 		return err
 	}
 	phase, reason := "Running", ""
+	if unset != "" && !run.Interactive {
+		return w.failRun(ctx, run, "SecretNotSet", unset)
+	}
 	if unset != "" {
 		phase, reason = "Pending", "SecretNotSet: "+unset
 	}
@@ -141,6 +144,9 @@ const agentFailed = "AgentFailed"
 
 // followAgents blocks the tasks of failed agents, until those are resumed.
 func (w *write) followAgents(ctx context.Context, run Run, _ time.Time) error {
+	if !run.Interactive {
+		return w.failWithAgents(ctx, run)
+	}
 	stuck, err := getTasks(ctx, w, `t.run_uid = $1 AND t.phase = 'Running' AND a.state = 'Failed' ORDER BY t.position`, run.UID)
 	if err != nil {
 		return err
@@ -155,7 +161,7 @@ func (w *write) followAgents(ctx context.Context, run Run, _ time.Time) error {
 		return err
 	}
 	for _, t := range back {
-		if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Running', reason = '' WHERE uid = $1`, t.UID); err != nil {
+		if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Running', reason = '', note = '' WHERE uid = $1`, t.UID); err != nil {
 			return err
 		}
 		if err := w.wake(ctx, t.agentUID); err != nil {

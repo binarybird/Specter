@@ -62,7 +62,8 @@ func TestNoDoubleWork(t *testing.T) {
   - {toolCalls: [{name: task_complete, args: {text: Done.}}]}
 `))
 	defer d.stop()
-	d.applyRun(sharedTeam(t, `  plan:
+	d.applyRun(sharedTeam(t, `  interactive: true
+  plan:
     - {name: one, assignee: reader, input: Share}
     - {name: two, assignee: reader, input: Share}
     - {name: three, assignee: reader, input: Share}
@@ -308,7 +309,7 @@ func TestOldDataFolder(t *testing.T) {
 
 	d = specterd(t, data, script)
 	defer d.stop()
-	d.until(r1, `"phase":"Succeeded","budget"`)
+	d.until(r1, `"phase":"Succeeded","interactive":true,"budget"`) // it began before runs could do without people
 	d.checkExample()
 	shared, err := os.ReadFile("../../examples/shared-work/team.yaml")
 	if err != nil {

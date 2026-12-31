@@ -89,7 +89,7 @@ $ ./bin/specter usage RUN
 $ ./bin/specter audit list --run RUN
 ```
 
-If a task is blocked, `specter task resume RUN/TASK "text"` gives it what it needs.
+A run never waits for you. A task that cannot go on is `Blocked` only while the agent that created it can help; otherwise it fails, and `run show` says why. To help blocked tasks yourself with `specter task resume RUN/TASK "text"`, set `interactive: true` in the team's spec.
 
 ### Shared work
 
@@ -137,7 +137,7 @@ $ ./bin/specter run first "Explain to a child why the sea has tides" --follow
 $ ./bin/specter usage RUN
 ```
 
-`secret set` asks for the key and does not show it. Specter stores it encrypted, and never prints it or shows it to an agent. Each run of this team pauses at 20,000 tokens. A reply that is already under way when it gets there still counts, so a run can go somewhat over.
+`secret set` asks for the key and does not show it. Specter stores it encrypted, and never prints it or shows it to an agent. Each run of this team ends at 20,000 tokens. A reply that is already under way when it gets there still counts, so a run can go somewhat over.
 
 The example uses Anthropic's API. For a provider with an OpenAI-compatible API, change these lines in `team.yaml`, with your provider's address, the model's name and the size of its context window:
 

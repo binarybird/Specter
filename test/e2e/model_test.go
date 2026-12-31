@@ -64,9 +64,8 @@ func TestBothFormats(t *testing.T) {
 			team := study(t, s, provider, 200_000)
 			d.apply(team)
 			d.push()
-			d.applyRun(team, "study")
-			d.until(r1, `"SecretNotSet: provider.apiKey"`)
 			d.set("provider", "apiKey", key)
+			d.applyRun(team, "study")
 			d.ended()
 			d.checkShared()
 			d.stop()
@@ -200,7 +199,8 @@ func TestDataFolderFromM3(t *testing.T) {
 }
 
 const undoM4 = `DROP TABLE tool_calls, tool_definitions, image_digests, secret_values, secret_versions; ALTER TABLE agents DROP COLUMN message; ALTER TABLE turns DROP COLUMN images;
-	ALTER TABLE conversations DROP COLUMN view_from, DROP COLUMN context_tokens, DROP COLUMN edits; `
+	ALTER TABLE conversations DROP COLUMN view_from, DROP COLUMN context_tokens, DROP COLUMN edits;
+	ALTER TABLE runs DROP COLUMN interactive; ALTER TABLE tasks DROP COLUMN blocks; ALTER TABLE agents DROP COLUMN paused_at; `
 
 // inDatabase runs SQL in the database of a specterd that has stopped.
 func inDatabase(t *testing.T, data, sql string) {

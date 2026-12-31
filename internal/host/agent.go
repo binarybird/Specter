@@ -19,7 +19,8 @@ import (
 var errStopped = errors.New("stopped")
 
 const (
-	retryFor        = 10 * time.Minute // for temporary model errors
+	retryFor        = time.Hour // when a model or tool server has temporary trouble
+	retryAttended   = 10 * time.Minute
 	refusalsAMinute = 30
 )
 
@@ -30,6 +31,7 @@ type agent struct {
 	h      *Host
 	model  model.Provider
 	key    keyring
+	rules  []condition
 	ref    control.AgentRef
 	self   actor.Ref
 	ctx    context.Context
@@ -121,7 +123,7 @@ func (a *agent) keyFor(ctx context.Context, version int64) (model.Key, error) {
 
 func newAgent(h *Host, a control.Assignment, p model.Provider) *agent {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &agent{Assignment: a, h: h, model: p, ref: control.AgentRef{UID: a.AgentUID, Epoch: a.Epoch}, ctx: ctx, cancel: cancel,
+	return &agent{Assignment: a, h: h, model: p, rules: conditions(a.Role.ToolRules), ref: control.AgentRef{UID: a.AgentUID, Epoch: a.Epoch}, ctx: ctx, cancel: cancel,
 		engine: make(chan engine.ToEngine, 5000), halt: make(chan struct{}),
 		talks: map[string]*talk{}, over: map[string]bool{}, delivered: map[string]bool{}}
 }
@@ -394,6 +396,18 @@ func (a *agent) pause(reason string, why ...control.Halt) {
 		}
 		return paused{}, err
 	})
+}
+
+// patience is how long temporary trouble is retried before the work fails, or
+// waits for a person.
+func (a *agent) patience() time.Duration {
+	switch {
+	case a.h.Patience > 0:
+		return a.h.Patience
+	case a.Run.Interactive:
+		return retryAttended
+	}
+	return retryFor
 }
 
 func (a *agent) refused() bool {

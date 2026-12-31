@@ -91,6 +91,7 @@ New here: hierarchy and powers, message rules, tasks, shared workspaces, and tok
 9. [Operations](08-operations.md)
 10. [Extensions](09-extensions.md)
 11. [Roadmap and acceptance](10-roadmap.md)
+12. [Console](11-console.md)
 
 ## When to use a team
 

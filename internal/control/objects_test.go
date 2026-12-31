@@ -47,6 +47,12 @@ func decode(t *testing.T, text string) []*spec.Object {
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
+	// Most tests resume what is blocked, as only interactive teams can.
+	for _, o := range objs {
+		if team, ok := o.Spec.(*spec.Team); ok && !strings.Contains(text, alone) {
+			team.Interactive = true
+		}
+	}
 	return objs
 }
 

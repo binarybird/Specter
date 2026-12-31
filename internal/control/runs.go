@@ -18,15 +18,16 @@ import (
 // ledger first locks the row in runs. Changes to one run happen in turn.
 
 type Run struct {
-	UID      string      `json:"uid"`
-	Project  string      `json:"project"`
-	Name     string      `json:"name"`
-	Snapshot string      `json:"snapshot"`
-	Phase    string      `json:"phase"` // Running, Succeeded, Failed or Cancelled
-	Reason   string      `json:"reason,omitempty"`
-	Paused   bool        `json:"paused,omitempty"`
-	Budget   spec.Budget `json:"budget"`
-	Used     spec.Budget `json:"used"`
+	UID         string      `json:"uid"`
+	Project     string      `json:"project"`
+	Name        string      `json:"name"`
+	Snapshot    string      `json:"snapshot"`
+	Phase       string      `json:"phase"` // Running, Succeeded, Failed or Cancelled
+	Reason      string      `json:"reason,omitempty"`
+	Paused      bool        `json:"paused,omitempty"`
+	Interactive bool        `json:"interactive,omitempty"` // it may wait for a person
+	Budget      spec.Budget `json:"budget"`
+	Used        spec.Budget `json:"used"`
 }
 
 type RunStatus struct {
@@ -56,11 +57,11 @@ func ended(phase string) bool {
 	return phase == "Succeeded" || phase == "Failed" || phase == "Cancelled"
 }
 
-const selectRun = `SELECT r.uid, o.project, o.name, r.snapshot, r.phase, r.reason, r.paused, r.budget
+const selectRun = `SELECT r.uid, o.project, o.name, r.snapshot, r.phase, r.reason, r.paused, r.interactive, r.budget
 	FROM runs r JOIN objects o USING (uid) `
 
 func scanRun(row pgx.CollectableRow) (r Run, err error) {
-	err = row.Scan(&r.UID, &r.Project, &r.Name, &r.Snapshot, &r.Phase, &r.Reason, &r.Paused, &r.Budget)
+	err = row.Scan(&r.UID, &r.Project, &r.Name, &r.Snapshot, &r.Phase, &r.Reason, &r.Paused, &r.Interactive, &r.Budget)
 	return r, err
 }
 
@@ -121,22 +122,22 @@ func (w *write) createRun(ctx context.Context, k spec.Key, uid string, r *spec.T
 	if err != nil {
 		return err
 	}
-	if _, err := w.Exec(ctx, `INSERT INTO runs (uid, snapshot, phase, paused, budget, created_at) VALUES ($1, $2, 'Pending', $3, $4, now())`,
-		uid, snap.Hash, r.Paused, budget); err != nil {
-		return err
-	}
-	run := Run{UID: uid, Project: k.Project, Name: k.Name, Snapshot: snap.Hash}
-	e := run.entry("run.created", "succeeded")
-	e.Details = map[string]any{"team": r.TeamRef}
-	if err := w.audit(ctx, e); err != nil {
-		return err
-	}
 	p, err := loadSnapshot(ctx, w, snap.Hash)
 	if err != nil {
 		return err
 	}
 	team, err := pin[spec.Team](p, "Team", r.TeamRef)
 	if err != nil {
+		return err
+	}
+	if _, err := w.Exec(ctx, `INSERT INTO runs (uid, snapshot, phase, paused, interactive, budget, created_at) VALUES ($1, $2, 'Pending', $3, $4, $5, now())`,
+		uid, snap.Hash, r.Paused, team.Interactive, budget); err != nil {
+		return err
+	}
+	run := Run{UID: uid, Project: k.Project, Name: k.Name, Snapshot: snap.Hash, Interactive: team.Interactive}
+	e := run.entry("run.created", "succeeded")
+	e.Details = map[string]any{"team": r.TeamRef, "interactive": team.Interactive}
+	if err := w.audit(ctx, e); err != nil {
 		return err
 	}
 	if err := w.startBranches(ctx, run, team); err != nil {
@@ -310,20 +311,33 @@ func (c *Control) CancelRun(ctx context.Context, by Caller, k spec.Key) error {
 		if err := w.audit(ctx, run.entry("run.cancelled", "succeeded")); err != nil {
 			return err
 		}
-		top, err := getTasks(ctx, w, `t.run_uid = $1 AND t.parent_uid IS NULL AND`+unfinished+`ORDER BY t.position`, run.UID)
-		if err != nil {
+		return w.endAll(ctx, run, "Cancelled", "", "")
+	})
+}
+
+// endAll ends a run with all its tasks. The detail joins the run's reason.
+func (w *write) endAll(ctx context.Context, run Run, phase, reason, detail string) error {
+	top, err := getTasks(ctx, w, `t.run_uid = $1 AND t.parent_uid IS NULL AND`+unfinished+`ORDER BY t.position`, run.UID)
+	if err != nil {
+		return err
+	}
+	rooted := false // then the run ends with that task
+	for _, t := range top {
+		rooted = rooted || t.Name == spec.RootTask
+		if err := w.endTask(ctx, run, t, phase, reason, nil); err != nil {
 			return err
 		}
-		for _, t := range top {
-			if err := w.endTask(ctx, run, t, "Cancelled", "", nil); err != nil {
-				return err
-			}
+	}
+	if !rooted {
+		if err := w.endRun(ctx, run, phase, reason, nil); err != nil {
+			return err
 		}
-		if len(top) == 1 && top[0].Name == spec.RootTask {
-			return nil // the run ended with it
-		}
-		return w.endRun(ctx, run, "Cancelled", "", nil)
-	})
+	}
+	if detail == "" {
+		return nil
+	}
+	_, err = w.Exec(ctx, `UPDATE runs SET reason = $2 WHERE uid = $1`, run.UID, reason+": "+detail)
+	return err
 }
 
 func (w *write) checkRunEnded(ctx context.Context, k spec.Key, uid string) error {

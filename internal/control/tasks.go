@@ -78,6 +78,7 @@ type Assignment struct {
 	RuleSets []spec.RuleSet // in the order the model sees them
 	Endpoint spec.ModelEndpoint
 	Team     spec.Team
+	TeamName string
 	Run      Run
 	Roles    map[string]string // the description of each member
 	Contacts []Contact         // whom it may message, without their agents
@@ -158,7 +159,7 @@ func (r Run) taskEntry(action, outcome, task, name string) audit.Entry {
 
 const selectTask = `SELECT t.uid, t.run_uid, coalesce(t.agent_uid::text, ''), coalesce(t.parent_uid::text, ''), coalesce(t.creator::text, ''),
 	t.name, t.member, coalesce(o.name || '/' || a.member || '-' || a.idx, ''), coalesce(p.name, ''), t.phase, t.reason,
-	CASE WHEN t.reason IN ('AgentBlocked', 'ToolUnavailable') THEN t.note ELSE '' END,
+	CASE WHEN t.phase = 'Failed' OR t.reason IN ('AgentBlocked', 'ToolUnavailable') THEN t.note ELSE '' END,
 	CASE WHEN t.reason = 'BudgetExceeded' THEN t.limit_reached END, t.input,
 	ARRAY(SELECT d.name FROM tasks d WHERE d.uid = ANY(t.depends_on) ORDER BY d.position),
 	t.result_schema, t.result, t.review, t.round, t.budget, t.deadline, t.run_anyway
@@ -251,7 +252,7 @@ func assignment(ctx context.Context, q queryer, agent string) (Assignment, error
 	if err != nil {
 		return a, err
 	}
-	a.Team = p.team()
+	a.Team, a.TeamName = p.team(), p.teamName()
 	if a.Role, err = p.role(a.Member); err != nil {
 		return a, err
 	}
@@ -381,6 +382,9 @@ func (c *Control) asAgent(ctx context.Context, ref AgentRef, fn func(*write, Run
 // SetAgentState records that an agent paused or failed, and the limit it reached if that is why.
 func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason string, why ...Halt) error {
 	return c.asAgent(ctx, ref, func(w *write, run Run) error {
+		if ended(run.Phase) {
+			return nil
+		}
 		w.changed = true
 		var h Halt
 		if len(why) > 0 {
@@ -390,13 +394,27 @@ func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason
 		if err := w.clean(ctx, run.Project, &h.Message); err != nil {
 			return err
 		}
+		asked := state
+		if state == "Paused" && !run.Interactive && reason != auditUnavailable {
+			if limit != nil && limit.Level == "run" {
+				if run.Paused {
+					return nil // perhaps to raise the budget; it is checked again when the run goes on
+				}
+				if raised(run.Budget, *limit) {
+					_, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE uid = $1 AND state = 'Active'`, ref.UID)
+					return err
+				}
+				return w.failRun(ctx, run, "BudgetExceeded", limit.String())
+			}
+			state = "Failed" // nobody would let it go on
+		}
 		var restarts int
-		err := w.QueryRow(ctx, `UPDATE agents SET state = $2, reason = $3, limit_reached = $4, message = $5 WHERE uid = $1 AND state NOT IN ('Stopped', 'Failed')
-			AND NOT (state = 'Paused' AND $2 = 'Paused') RETURNING restarts`, ref.UID, state, reason, limit, h.Message).Scan(&restarts)
+		err := w.QueryRow(ctx, `UPDATE agents SET state = $2, reason = $3, limit_reached = $4, message = $5, paused_at = now() WHERE uid = $1 AND state NOT IN ('Stopped', 'Failed')
+			AND NOT (state = 'Paused' AND $6 = 'Paused') RETURNING restarts`, ref.UID, state, reason, limit, h.Message, asked).Scan(&restarts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // it stopped for another reason first
 		}
-		if err != nil || reason == "AuditUnavailable" { // which cannot be recorded, by its nature
+		if err != nil || reason == auditUnavailable { // which cannot be recorded, by its nature
 			return err
 		}
 		e := run.entry("agent.paused", "succeeded")
@@ -497,7 +515,13 @@ func outcomeOf(phase string) string {
 // it did not succeed, its unfinished subtasks end in the same way. The run
 // ends with its root task. The caller holds the run's lock.
 func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason string, r *Result) error {
-	tag, err := w.Exec(ctx, `UPDATE tasks t SET phase = $2, reason = $3, result = $4 WHERE uid = $1 AND`+unfinished, t.UID, phase, reason, r)
+	t.Note = "" // of an earlier trouble
+	return w.endNoted(ctx, run, t, phase, reason, r)
+}
+
+// endNoted ends a task whose Note says more about the reason.
+func (w *write) endNoted(ctx context.Context, run Run, t Task, phase, reason string, r *Result) error {
+	tag, err := w.Exec(ctx, `UPDATE tasks t SET phase = $2, reason = $3, result = $4, note = $5 WHERE uid = $1 AND`+unfinished, t.UID, phase, reason, r, t.Note)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -547,10 +571,11 @@ func (w *write) endTask(ctx context.Context, run Run, t Task, phase, reason stri
 
 // endRun ends a run whose tasks have ended, and stops its agents.
 func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Result) error {
-	w.changed = true
-	if _, err := w.Exec(ctx, `UPDATE runs SET phase = $2, reason = $3, result = $4, ended_at = now() WHERE uid = $1`, run.UID, phase, reason, r); err != nil {
+	tag, err := w.Exec(ctx, `UPDATE runs SET phase = $2, reason = $3, result = $4, ended_at = now() WHERE uid = $1 AND ended_at IS NULL`, run.UID, phase, reason, r)
+	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
+	w.changed = true
 	if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Stopped', reason = '' WHERE run_uid = $1`, run.UID); err != nil {
 		return err
 	}
@@ -637,11 +662,17 @@ func (c *Control) stopWork(ctx context.Context, ref AgentRef, conversation, reas
 			return err
 		}
 		if t.kind == "general" {
+			if !run.Interactive && reason != noProgress {
+				return w.dropTalk(ctx, run, conversation)
+			}
 			return w.abandon(ctx, run, conversation)
 		}
 		t.task.Note = note
 		if err := w.block(ctx, run, t.task, reason, over); err != nil || over == nil {
 			return err
+		}
+		if !run.Interactive {
+			return nil // the task has ended, and its conversation with it
 		}
 		// A limit is fixed, so nobody will answer here any more.
 		if err := w.abandon(ctx, run, conversation); err != nil {
@@ -651,10 +682,16 @@ func (c *Control) stopWork(ctx context.Context, ref AgentRef, conversation, reas
 	})
 }
 
-// block blocks a task. Its Note is stored with the reason AgentBlocked.
+// block records that a task cannot go on. It waits for help, or ends if none
+// can come. Its Note is stored with the reason AgentBlocked.
 func (w *write) block(ctx context.Context, run Run, t Task, reason string, over *Limit) error {
 	w.changed = true
-	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2, limit_reached = $3, note = $4 WHERE uid = $1`, t.UID, reason, over, t.Note); err != nil {
+	if lost, err := w.hopeless(ctx, run, t, over); err != nil {
+		return err
+	} else if lost {
+		return w.fail(ctx, run, t, reason, over)
+	}
+	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2, limit_reached = $3, note = $4, blocks = blocks + 1 WHERE uid = $1`, t.UID, reason, over, t.Note); err != nil {
 		return err
 	}
 	e := run.taskEntry("task.blocked", "succeeded", t.UID, t.Name) // what the agent wrote stays out
@@ -664,11 +701,17 @@ func (w *write) block(ctx context.Context, run Run, t Task, reason string, over 
 	if err := w.audit(ctx, e); err != nil {
 		return err
 	}
+	if !run.Interactive {
+		if err := w.freeCreator(ctx, run, t); err != nil {
+			return err
+		}
+	}
 	return w.tellCreator(ctx, run, t, "Blocked", reason, nil, over)
 }
 
 // DenyTool records a tool call that was refused before it ran, and its result.
-func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation string, call model.ToolCall, code string, record ...model.Message) error {
+// Rule is which of the role's rules refused it, from 1, or 0.
+func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation string, call model.ToolCall, code string, rule int, record ...model.Message) error {
 	return c.inConversation(ctx, ref, conversation, func(w *write, run Run, t talk) error {
 		if err := w.addTurns(ctx, ref, conversation, record...); err != nil {
 			return err
@@ -685,6 +728,9 @@ func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation strin
 		sum := sha256.Sum256([]byte(call.Args))
 		const kept = 4 << 10
 		e.Details = map[string]any{"argumentsSize": len(call.Args), "argumentsHash": "sha256:" + hex.EncodeToString(sum[:])}
+		if rule > 0 {
+			e.Details["rule"] = rule
+		}
 		if !slices.Contains([]string{"send", "ask", "reply"}, call.Name) { // the log holds no message bodies
 			e.Details["arguments"] = call.Args[:min(len(call.Args), kept)]
 		}

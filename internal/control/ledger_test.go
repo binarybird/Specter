@@ -160,7 +160,7 @@ func TestNearLimit(t *testing.T) {
 func TestDenyTool(t *testing.T) {
 	c, pool, a, ref := started(t, "")
 	long := strings.Repeat("x", 100<<10)
-	if err := c.DenyTool(ctx, ref, a.Conv, model.ToolCall{ID: "c1", Name: "fly", Args: long}, "ToolDenied"); err != nil {
+	if err := c.DenyTool(ctx, ref, a.Conv, model.ToolCall{ID: "c1", Name: "fly", Args: long}, "ToolDenied", 0); err != nil {
 		t.Fatal(err)
 	}
 	es := entries(t, pool)
@@ -175,7 +175,7 @@ func TestDeniedMessageStaysOut(t *testing.T) {
 	c, pool := planned(t, delegating, "")
 	ref, v := at(t, c, "root")
 	for _, name := range []string{"send", "ask", "reply"} {
-		if err := c.DenyTool(ctx, ref, v.UID, model.ToolCall{ID: name, Name: name, Args: `{"text":"private words"}`}, "ToolDenied"); err != nil {
+		if err := c.DenyTool(ctx, ref, v.UID, model.ToolCall{ID: name, Name: name, Args: `{"text":"private words"}`}, "ToolDenied", 0); err != nil {
 			t.Fatal(err)
 		}
 		_, e := countOf(t, pool, "tool.denied")

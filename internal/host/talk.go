@@ -190,7 +190,7 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			}
 			continue
 		}
-		if f.Kind != model.Temporary || time.Since(start) > retryFor {
+		if f.Kind != model.Temporary || time.Since(start) > a.patience() {
 			a.h.Log.Error("model call failed", "agent", a.Address, "error", err)
 			switch f.Kind {
 			case model.Refused:
@@ -253,11 +253,11 @@ const maxMessage = 500 // characters
 // stop ends a conversation's work for a reason that another try does not
 // change. Without a task to block, the agent itself has to stop.
 func (t *talk) stop(reason string, f model.Failure) (any, error) {
-	if t.Kind == "general" {
+	if t.Kind == "general" && t.a.Run.Interactive {
 		return called{talk: t, pause: reason, why: control.Halt{Message: f.Message}}, nil
 	}
 	var note []string
-	if reason == control.ToolUnavailable {
+	if reason == control.ToolUnavailable || !t.a.Run.Interactive {
 		note = append(note, f.Message)
 	}
 	err := t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason, note...)
@@ -363,13 +363,20 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 	if i < 0 {
 		r.denied = true
 		r.result.Error, r.result.Text = "ToolDenied", fmt.Sprintf("you have no tool named %q. Your tools: %s", call.Name, toolNames(t.allowed))
-		err := c.DenyTool(t.ctx, ref, t.UID, call, "ToolDenied", resultMessage(r.result))
+		err := c.DenyTool(t.ctx, ref, t.UID, call, "ToolDenied", 0, resultMessage(r.result))
 		r.pause = pauseReason(err)
 		return r, unlessPaused(err)
 	}
 	if problem := checkArgs(t.allowed[i], call.Args); problem != "" {
 		r.result.Error, r.result.Text = "ToolInvalidArguments", problem
 		return r, c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
+	}
+	if v := t.judge(t.ctx, t.allowed[i], call.Args); v.denied {
+		r.denied = true
+		r.result.Error, r.result.Text = "ToolDenied", v.text
+		err := c.DenyTool(t.ctx, ref, t.UID, call, "ToolDenied", v.rule, resultMessage(r.result))
+		r.pause = pauseReason(err)
+		return r, unlessPaused(err)
 	}
 	u := &use{c: c, ref: ref, conv: t.Conversation, call: call, agent: t.a.Assignment}
 	run := t.allowed[i].Run
@@ -410,7 +417,7 @@ func (t *talk) callTool(call model.ToolCall) (any, error) {
 	}
 	if e.Code == "Denied" || e.Code == "FieldGuarded" {
 		r.denied = true
-		err = c.DenyTool(t.ctx, ref, t.UID, call, e.Code, resultMessage(r.result))
+		err = c.DenyTool(t.ctx, ref, t.UID, call, e.Code, 0, resultMessage(r.result))
 	} else {
 		err = c.CommitResult(t.ctx, ref, t.UID, resultMessage(r.result))
 	}

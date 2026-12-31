@@ -71,7 +71,7 @@ type Role struct {
 	Model              ModelRef   `json:"model"`
 	RuleSets           []string   `json:"ruleSets,omitempty"`
 	Tools              []UseTools `json:"tools,omitempty"`
-	ToolRules          Later      `json:"toolRules,omitempty"`
+	ToolRules          []ToolRule `json:"toolRules,omitempty"` // the first that matches decides
 	Sandbox            Later      `json:"sandbox,omitempty"`
 	Secrets            Later      `json:"secrets,omitempty"`
 	Budget             Budget     `json:"budget,omitzero"`
@@ -141,6 +141,7 @@ func (e *ModelEndpoint) SeesImages(name string) bool {
 }
 
 type Team struct {
+	Interactive       bool           `json:"interactive,omitempty"` // a run may wait for a person
 	Entrypoint        string         `json:"entrypoint,omitempty"`
 	Plan              []Planned      `json:"plan,omitempty"`
 	Members           []Member       `json:"members"`
@@ -328,6 +329,14 @@ type TaskInput struct {
 	Text  string          `json:"text,omitempty"`
 	Data  json.RawMessage `json:"data,omitempty"`
 	Files Later           `json:"files,omitempty"`
+}
+
+// ToolRule decides about calls of a tool that the role has.
+type ToolRule struct {
+	Tool   string `json:"tool"`           // a built-in one, server/tool or server/*
+	When   string `json:"when,omitempty"` // a condition in CEL; empty for every call
+	Action string `json:"action"`         // allow or deny
+	Reason string `json:"reason,omitempty"`
 }
 
 // Later marks a field that the specification defines and this version refuses.

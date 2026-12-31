@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +38,12 @@ func over(level string, limit, used, next spec.Budget) *Limit {
 		}
 	}
 	return nil
+}
+
+// raised reports whether a budget has more room now than when a limit was reached.
+func raised(b spec.Budget, l Limit) bool {
+	i := slices.Index(fieldNames[:], l.Field)
+	return i >= 0 && (fields(b)[i] == 0 || fields(b)[i] > l.Max)
 }
 
 // near reports that 80% or more of a limit is already used.

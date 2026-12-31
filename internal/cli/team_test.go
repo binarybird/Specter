@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/db/dbtest"
@@ -39,10 +40,26 @@ func startTeam(t *testing.T, teamSpec string) *control.Control {
 	if teamSpec != "" {
 		text = text[:strings.Index(text, "kind: Team\n")] + "kind: Team\nmetadata: {name: small}\nspec:\n" + teamSpec
 	}
+	if !strings.Contains(text, "interactive: ") { // most tests resume what is blocked
+		text = strings.Replace(text, "metadata: {name: small}\nspec:\n", "metadata: {name: small}\nspec:\n  interactive: true\n", 1)
+	}
 	path := filepath.Join(t.TempDir(), "team.yaml")
 	os.WriteFile(path, []byte(text+"---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: small, task: {input: {text: Say hello}}}\n"), 0o600)
 	want(t, specter("apply", "-f", path), 0)
 	return c
+}
+
+func TestShowInteractive(t *testing.T) {
+	for mode, shown := range map[string]bool{"true": true, "false": false} {
+		t.Run(mode, func(t *testing.T) {
+			startTeam(t, "  interactive: "+mode+"\n  entrypoint: lead\n  members: [{name: lead, roleRef: lead}]\n")
+			r := specter("run", "show", "r1")
+			want(t, r, 0)
+			if strings.Contains(r.out, "Interactive: yes") != shown {
+				t.Error(r.out)
+			}
+		})
+	}
 }
 
 // block blocks a running task as its agent would.
@@ -85,12 +102,12 @@ func TestRunShowTeam(t *testing.T) {
 	r := specter("run", "show", "r1")
 	want(t, r, 0)
 	lines := strings.Split(r.out, "\n")
-	for i, words := range []string{"r1 Running", "root Pending lead", "build Blocked: No [31mpen r1/writer-0", "test Pending checker", "", "r1/checker-0 Idle"} {
+	for i, words := range []string{"r1 Running", "Interactive: yes", "root Pending lead", "build Blocked: No [31mpen r1/writer-0", "test Pending checker", "", "r1/checker-0 Idle"} {
 		if i >= len(lines) || strings.Join(strings.Fields(lines[i]), " ") != words {
 			t.Fatalf("line %d is not %q:\n%s", i, words, r.out)
 		}
 	}
-	if strings.HasPrefix(lines[1], " ") || !strings.HasPrefix(lines[2], "  build") {
+	if strings.HasPrefix(lines[2], " ") || !strings.HasPrefix(lines[3], "  build") {
 		t.Errorf("not indented:\n%s", r.out)
 	}
 	want(t, specter("task", "list", "r1"), 0, "  build", "root")
@@ -230,5 +247,53 @@ func TestTaskCommands(t *testing.T) {
 		if r := specter(args...); r.code != 2 {
 			t.Errorf("%v: %+v", args, r)
 		}
+	}
+}
+
+func TestFollowFailedRun(t *testing.T) {
+	c := startTeam(t, "  interactive: false\n"+members+"  plan:\n    - {name: a, assignee: writer, input: A}\n")
+	block(t, c, "r1/writer-0", "No pen")
+	// The controller, which this server does not have, ends the run.
+	active, err := c.ActiveRuns(t.Context())
+	if err != nil || len(active) != 1 {
+		t.Fatal(active, err)
+	}
+	if err := c.Reconcile(t.Context(), active[0], time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r := specter("run", "show", "r1", "--follow")
+	want(t, r, 1, "r1 did not succeed: Failed", "task a failed: AgentBlocked: No pen")
+	if strings.Contains(r.out+r.err, "resume") {
+		t.Errorf("it suggests to resume: %+v", r)
+	}
+}
+
+func TestFailure(t *testing.T) {
+	for _, tt := range []struct {
+		status control.RunStatus
+		want   []string
+	}{
+		{control.RunStatus{Run: control.Run{Name: "r1", Phase: "Failed", Reason: "SecretNotSet: k.a, k.b"}}, []string{"`specter secret set k a`", "`specter secret set k b`"}},
+		{control.RunStatus{Run: control.Run{Name: "r1", Phase: "Failed", Reason: "BudgetExceeded: 9 tokens"}}, []string{"9 tokens", "Raise the limit"}},
+		{control.RunStatus{Run: control.Run{Name: "r1", Phase: "Failed"}, Tasks: []control.Task{{Name: "a", Phase: "Failed", Reason: "BudgetExceeded", Limit: &control.Limit{Level: "task", Task: "a", Field: "tokens", Max: 5}}}},
+			[]string{"task a failed: BudgetExceeded, the limit of task a, 5 tokens", "Raise the limit"}},
+	} {
+		got := failure(&tt.status).Error()
+		for _, w := range tt.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%q lacks %q", got, w)
+			}
+		}
+	}
+}
+
+// Without people, an agent that cannot write audit entries tries again.
+func TestAuditPauseIsNotStuck(t *testing.T) {
+	s := &control.RunStatus{Run: control.Run{Name: "r1", Phase: "Running"}, Agents: []control.AgentStatus{{Address: "r1/a-0", State: "Paused", Reason: "AuditUnavailable"}}}
+	if err := cannotGoOn(s); err != nil {
+		t.Error(err)
+	}
+	if s.Interactive = true; cannotGoOn(s) == nil {
+		t.Error("an interactive run waits for a person")
 	}
 }

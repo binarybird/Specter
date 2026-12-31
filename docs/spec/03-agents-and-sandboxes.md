@@ -113,7 +113,7 @@ A tool call recorded as started but without a result may or may not have taken e
 |---|---|
 | `retry` | Run it again. Default for `read` tools |
 | `report` | Tell the agent that the outcome is unknown so it can check. Default for `write` tools and `shell` |
-| `operator` | Pause until a human decides |
+| `operator` | Pause until a human decides. Only in an `interactive` team |
 
 ## Configuration changes
 
