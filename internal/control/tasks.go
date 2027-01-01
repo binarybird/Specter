@@ -570,7 +570,7 @@ const (
 const (
 	ModelRefused = "ModelRefused"
 	ReplyTooLong = "ReplyTooLong"
-	ContextFull  = "ContextFull"
+	ContextFull  = api.ContextFull
 
 	ToolUnavailable = "ToolUnavailable" // a tool server that the task needs has not started
 )

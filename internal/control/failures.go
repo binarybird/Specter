@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"specter/api"
 	"specter/internal/audit"
 	"specter/internal/model"
 	"specter/internal/spec"
@@ -148,7 +149,7 @@ func trouble(class string, n int) string {
 }
 
 // AgentClass is the class of an escalation about an agent that broke.
-const AgentClass = "agent"
+const AgentClass = api.AgentClass
 
 const shownEscalations = 20
 

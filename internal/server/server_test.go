@@ -145,6 +145,7 @@ func TestErrorShape(t *testing.T) {
 	}
 	r.want(r.do("GET", "/v1/projects/default/roles/nobody", "", ""), 404, `"NotFound"`)
 	r.want(r.do("GET", "/v1/projects/default/potatoes", "", ""), 404, `"NotFound"`)
+	r.want(r.do("GET", "/v1/projects/default/roles/a/b/c", "", ""), 404, `"NotFound"`, "older than the program")
 	r.want(r.do("POST", "/v1/apply", "2", "{"), 400, `"InvalidRequest"`)
 	r.want(r.do("POST", "/v1/apply", "3", `{"objects": [], "dryrun": true}`), 400, `"InvalidRequest"`)
 	r.want(r.do("POST", "/v1/apply", "4", `{"objects": []}`), 400, `"InvalidRequest"`)

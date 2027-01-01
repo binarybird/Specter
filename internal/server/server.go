@@ -47,7 +47,9 @@ func New(c *control.Control, token string, wake func(), log *slog.Logger, starte
 	for _, r := range routes {
 		mux.HandleFunc(r.pattern, func(w http.ResponseWriter, req *http.Request) { s.serve(w, req, r) })
 	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) { fail(w, requestID(req), notFound()) })
+	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
+		fail(w, requestID(req), &control.Error{Code: "NotFound", Message: "this server has no such operation. It may be older than the program that asks", Retry: "no"})
+	})
 	return s.guard(mux)
 }
 

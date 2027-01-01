@@ -184,3 +184,9 @@ type Image struct {
 	Type string `json:"type"`
 	Hash string `json:"hash"`
 }
+
+// AgentClass is the Class of an escalation about an agent that broke.
+const AgentClass = "agent"
+
+// ContextFull is the Reason of a task whose agent's conversation got too long.
+const ContextFull = "ContextFull"

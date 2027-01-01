@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"flag"
@@ -10,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"specter/internal/control"
 	"specter/internal/spec"
 )
 
@@ -32,7 +32,12 @@ func (c *cli) runs(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := c.call("POST", "teamruns/"+n+"/"+args[0], nil, nil); err != nil {
+		p, err := c.here()
+		if err != nil {
+			return err
+		}
+		do := map[string]func(context.Context, string) error{"pause": p.PauseRun, "resume": p.ResumeRun, "cancel": p.CancelRun}[args[0]]
+		if err := do(ctx, n); err != nil {
 			return err
 		}
 		done := map[string]string{"pause": "paused", "resume": "resumed", "cancel": "cancelled"}
@@ -95,17 +100,21 @@ func (c *cli) runStart(args []string) error {
 	return nil
 }
 
-func (c *cli) getRun(run string) (object, error) {
-	var o object
+func (c *cli) getRun(run string) (*api.Run, error) {
 	n, err := name(run)
 	if err != nil {
-		return o, err
+		return nil, err
 	}
-	if err := c.call("GET", "teamruns/"+n, nil, &o); err != nil {
-		return o, err
+	p, err := c.here()
+	if err != nil {
+		return nil, err
 	}
-	if o.Status == nil {
-		return o, fmt.Errorf("the server sent no status for %s", n)
+	o, err := p.GetRun(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	if o.Status.Phase == "" {
+		return nil, fmt.Errorf("the server sent no status for %s", n)
 	}
 	return o, nil
 }
@@ -114,20 +123,21 @@ func (c *cli) runList(args []string) error {
 	if _, err := c.parse(args, "only flags", 0, 0, nil); err != nil {
 		return err
 	}
-	var all items[object]
-	if err := c.call("GET", "teamruns", nil, &all); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	all, err := p.ListRuns(ctx)
+	if err != nil {
 		return err
 	}
 	rows := [][]string{{"NAME", "PHASE", "TOKENS", "UPDATED"}}
-	for _, o := range all.Items {
-		phase, tokens := "", ""
-		if s := o.Status; s != nil {
-			phase, tokens = s.Phase, fmt.Sprint(s.Used.Tokens)
-			if s.Paused {
-				phase += " (paused)"
-			}
+	for _, o := range all {
+		phase := o.Status.Phase
+		if o.Status.Paused {
+			phase += " (paused)"
 		}
-		rows = append(rows, []string{o.Metadata.Name, phase, tokens, ago(o.Metadata.UpdatedAt)})
+		rows = append(rows, []string{o.Metadata.Name, phase, fmt.Sprint(o.Status.Used.Tokens), ago(o.Metadata.UpdatedAt)})
 	}
 	c.table(rows)
 	return nil
@@ -153,7 +163,7 @@ func (c *cli) runShow(args []string) error {
 	if err != nil {
 		return err
 	}
-	s := o.Status
+	s := &o.Status
 	fmt.Fprintf(c.out, "%s  %s\n", s.Name, withReason(s.Phase, s.Reason))
 	if s.Interactive {
 		fmt.Fprintln(c.out, "Interactive: yes")
@@ -179,7 +189,7 @@ func (c *cli) runShow(args []string) error {
 func escalationLines(all []api.Escalation) (lines []string) {
 	for _, e := range all {
 		line := fmt.Sprintf("%s: %d %s", e.Agent, e.Failures, e.Class)
-		if e.Class == control.AgentClass {
+		if e.Class == api.AgentClass {
 			what := "failed"
 			if e.Paused {
 				what = "paused"
@@ -243,7 +253,7 @@ func stuckTask(run string, t api.Task) string {
 		}
 		return fmt.Sprintf("task %s has reached %s, which is fixed for this run. Cancel it with `%s`, raise the limit, and start another run", t.Name, limitText(*t.Limit), cancel)
 	}
-	if t.Reason == control.ContextFull {
+	if t.Reason == api.ContextFull {
 		return fmt.Sprintf("task %s no longer fits into its model's context window. Cancel it with `specter task cancel %s/%s`, then give smaller tasks or use a model with a larger window", t.Name, run, t.Name)
 	}
 	return fmt.Sprintf("task %s is blocked: %s. Help it with `specter task resume %s/%s \"what it needs\"`", t.Name, t.Why(), run, t.Name)
@@ -392,7 +402,7 @@ func (c *cli) follow(run string) error {
 		if err != nil {
 			return err
 		}
-		s := o.Status
+		s := &o.Status
 		for _, line := range p.changes(s) {
 			fmt.Fprintln(c.out, line)
 		}
@@ -438,7 +448,11 @@ func (c *cli) runBudget(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.call("POST", "teamruns/"+n+"/budget", b, nil); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	if err := p.SetRunBudget(ctx, n, b); err != nil {
 		return err
 	}
 	fmt.Fprintln(c.out, n, "budget changed")

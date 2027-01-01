@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net/url"
 	"specter/api"
 	"strings"
 	"time"
@@ -56,7 +55,11 @@ func (c *cli) task(args []string) error {
 		if verb == "show" {
 			return c.taskShow(run, task)
 		}
-		if err := c.call("POST", "teamruns/"+run+"/tasks/"+task+"/cancel", nil, nil); err != nil {
+		p, err := c.here()
+		if err != nil {
+			return err
+		}
+		if err := p.CancelTask(ctx, run, task); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s/%s cancelled\n", run, task)
@@ -70,7 +73,11 @@ func (c *cli) task(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := c.call("POST", "teamruns/"+run+"/tasks/"+task+"/resume", map[string]string{"text": rest[1]}, nil); err != nil {
+		p, err := c.here()
+		if err != nil {
+			return err
+		}
+		if err := p.ResumeTask(ctx, run, task, rest[1]); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s/%s resumed\n", run, task)
@@ -172,7 +179,15 @@ func (c *cli) agent(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := c.call("POST", "teamruns/"+run+"/agents/"+agent+"/"+verb, nil, nil); err != nil {
+		p, err := c.here()
+		if err != nil {
+			return err
+		}
+		do := p.PauseAgent
+		if verb == "resume" {
+			do = p.ResumeAgent
+		}
+		if err := do(ctx, run, agent); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s/%s %sd\n", run, agent, verb)
@@ -200,12 +215,16 @@ func (c *cli) transcript(args []string) error {
 	if err != nil {
 		return err
 	}
-	var all items[api.Transcript]
-	if err := c.call("GET", "teamruns/"+run+"/agents/"+agent+"/transcript", nil, &all); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	all, err := p.GetTranscript(ctx, run, agent)
+	if err != nil {
 		return err
 	}
 	found := task == ""
-	for _, v := range all.Items {
+	for _, v := range all {
 		if task != "" && v.Task != task {
 			continue
 		}
@@ -238,12 +257,16 @@ func (c *cli) contacts(args []string) error {
 	if err != nil {
 		return err
 	}
-	path := "teamruns/" + run + "/agents/" + agent + "/contacts"
+	word := ""
 	if len(rest) > 1 {
-		path += "?" + url.Values{"query": {rest[1]}}.Encode()
+		word = rest[1]
 	}
-	var l api.ContactList
-	if err := c.call("GET", path, nil, &l); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	l, err := p.GetContacts(ctx, run, agent, word)
+	if err != nil {
 		return err
 	}
 	if len(l.Contacts) == 0 {
@@ -281,12 +304,16 @@ func (c *cli) canSend(args []string) error {
 	if err != nil {
 		return err
 	}
-	q := url.Values{"from": {agent}, "to": {rest[1]}, "kind": {rest[2]}}
+	typ := ""
 	if len(rest) > 3 {
-		q.Set("type", rest[3])
+		typ = rest[3]
 	}
-	var d api.Decision
-	if err := c.call("GET", "teamruns/"+run+"/can-send?"+q.Encode(), nil, &d); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	d, err := p.CanSend(ctx, run, agent, rest[1], rest[2], typ)
+	if err != nil {
 		return err
 	}
 	if !d.Allowed {

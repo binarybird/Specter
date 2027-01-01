@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -18,8 +17,6 @@ import (
 	"specter/internal/db/dbtest"
 	"specter/internal/server"
 )
-
-var ctx = context.Background()
 
 type agent struct {
 	control.AgentRef
@@ -270,7 +267,7 @@ func TestFollowActivity(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got []string
-		for _, line := range p.changes(o.Status) {
+		for _, line := range p.changes(&o.Status) {
 			if strings.Contains(line, "notes") {
 				got = append(got, line)
 			}

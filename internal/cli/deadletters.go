@@ -3,7 +3,6 @@ package cli
 import (
 	"flag"
 	"fmt"
-	"net/url"
 	"regexp"
 	"specter/api"
 
@@ -43,10 +42,13 @@ func (c *cli) deadLetters(args []string) error {
 	if !letterID.MatchString(id) {
 		return usageError(letterForm)
 	}
-	path := "teamruns/" + run + "/deadletters/" + id
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
 	switch verb {
 	case "discard":
-		if err := c.call("POST", path+"/discard", nil, nil); err != nil {
+		if err := p.DiscardDeadLetter(ctx, run, id); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s/%s discarded\n", run, id)
@@ -56,17 +58,17 @@ func (c *cli) deadLetters(args []string) error {
 				return usageError(err.Error())
 			}
 		}
-		var out api.Resent
-		if err := c.call("POST", path+"/resend", map[string]string{"deadline": deadline}, &out); err != nil {
+		out, err := p.ResendDeadLetter(ctx, run, id, deadline)
+		if err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s/%s was sent again as %s/%s, to %s\n", run, id, run, out.ID, out.Agent)
 	case "show":
-		var d api.DeadLetter
-		if err := c.call("GET", path, nil, &d); err != nil {
+		d, err := p.GetDeadLetter(ctx, run, id)
+		if err != nil {
 			return err
 		}
-		c.printDeadLetter(d)
+		c.printDeadLetter(*d)
 	}
 	return nil
 }
@@ -90,16 +92,20 @@ func (c *cli) listDeadLetters(args []string) error {
 	if _, err := c.parse(args, "only flags", 0, 0, func(f *flag.FlagSet) { f.StringVar(&run, "run", "", "") }); err != nil {
 		return err
 	}
-	var all items[api.DeadLetter]
-	if err := c.call("GET", "deadletters?"+url.Values{"run": {run}}.Encode(), nil, &all); err != nil {
+	p, err := c.here()
+	if err != nil {
 		return err
 	}
-	if len(all.Items) == 0 {
+	all, err := p.ListDeadLetters(ctx, run)
+	if err != nil {
+		return err
+	}
+	if len(all) == 0 {
 		fmt.Fprintln(c.out, "There are no dead letters.")
 		return nil
 	}
 	rows := [][]string{{"MESSAGE", "KIND", "FROM", "TO", "REASON", "WHEN", "STATE"}}
-	for _, d := range all.Items {
+	for _, d := range all {
 		rows = append(rows, []string{d.Run + "/" + d.ID, d.Kind, d.From, d.To, d.Reason, ago(d.At), d.ClosedBy})
 	}
 	c.table(rows)
