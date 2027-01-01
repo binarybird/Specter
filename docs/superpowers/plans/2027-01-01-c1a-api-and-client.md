@@ -19,7 +19,7 @@ fmt.Println(run.Status.Phase, run.Status.Agents[0].State)
 ```
 
 ```sh
-curl -H "Authorization: Bearer $SPECTER_TOKEN" $SPECTER_SERVER/v1/openapi.json   # for other languages
+curl --unix-socket .specter/specter.sock -H "Authorization: Bearer $(cat .specter/token)" http://specter/v1/openapi.json   # for other languages
 ```
 
 ## Decisions made here
@@ -32,10 +32,13 @@ curl -H "Authorization: Bearer $SPECTER_TOKEN" $SPECTER_SERVER/v1/openapi.json  
 6. **Values that may grow,** such as phases, states, reasons and error codes, are named in descriptions and not as `enum`, because generated clients refuse unknown values of an `enum`. Schemas of answers allow unknown fields, for the same reason.
 7. **The version route** is `GET /v1/version`: `{"version": "...", "api": "v1", "features": []}`. `version` comes from Go's build information. `features` is empty until C1b adds `watch`.
 8. **Both new routes need the token,** like all others. Somebody without one learns nothing. The file is also in the repository.
-9. **A console that runs in a browser still needs a small server of its own,** because Specter refuses requests from web pages (`Origin`). That protects people who have a browser open beside `specterd`, and stays.
+9. **A console that runs in a browser still needs a small server of its own,** because a web page cannot open a socket file, and Specter refuses requests that come from one (`Origin`).
 10. **`specter` keeps checking files without a server** (`lint`), so it still contains `internal/spec`. It loses the control plane, database, host and sandbox code.
 
-**Not in C1a:** live updates, lists across projects, messages from the operator (C1b); the console and its module (C1c); tokens with fewer rights.
+11. **The API is served on a socket file only,** `specter.sock` in the data folder, with mode 0600. The network port `127.0.0.1:7070` and the flag `--listen` go away. There is one way in, as with Docker's default; a network API with TLS can come later, with the same routes and types. The token stays necessary, so that reaching the socket alone is not enough.
+12. **`SPECTER_SERVER` takes `unix:///path/to/specter.sock`.** The client also still accepts `http://` and `https://` addresses, which tests use and a later network API needs; `specterd` itself offers none.
+
+**Not in C1a:** a network API, live updates, lists across projects, messages from the operator (C1b); the console and its module (C1c); tokens with fewer rights.
 
 ## Global Constraints
 
@@ -50,16 +53,18 @@ Those of [M1](2026-12-24-m1-one-agent.md#global-constraints) to [M7](2026-12-31-
 
 ## Review Focus
 
-1. **The file says something else than the server does:** a field that is sometimes missing or `null`, a list that is `null`, a duration that is text and not a number. (Task 3)
-2. **A change is sent, and the answer is lost or the server is restarting:** the client repeats it with the same key, and never repeats an upload or a stream. (Task 4)
-3. **An older client meets a newer server, or the reverse:** unknown fields are ignored; a route that does not exist gives an error that says so, not a decoding error. (Task 4)
-4. **The token reaches another server:** through a redirect, or because `SPECTER_SERVER` is set while the token comes from the local folder. (Task 4)
-5. **Something private becomes public:** hidden fields of `Task`, secret values, the providers' raw replies, internal error causes. (Tasks 1, 3)
+1. **The file says something else than the server does:** a field that is sometimes missing or `null`, a list that is `null`, a duration that is text and not a number. (Task 4)
+2. **A change is sent, and the answer is lost or the server is restarting:** the client repeats it with the same key, and never repeats an upload or a stream. (Task 5)
+3. **An older client meets a newer server, or the reverse:** unknown fields are ignored; a route that does not exist gives an error that says so, not a decoding error. (Task 5)
+4. **The token reaches another server:** through a redirect, or because `SPECTER_SERVER` is set while the token comes from the local folder. (Task 5)
+5. **Something private becomes public:** hidden fields of `Task`, secret values, the providers' raw replies, internal error causes. (Tasks 2, 4)
+6. **The socket cannot be opened:** a file left by a crash, a second `specterd` on the same folder, a path longer than the system allows, another user account. (Task 1)
 
 ## Files
 
 | File | Responsibility |
 |---|---|
+| `internal/server/socket.go` (new) | Opens the socket file |
 | `api/values.go` (new) | `Duration`, `Size`, `Key`, `Budget` with their text forms |
 | `api/errors.go` (new) | `Error`, `Problem`, `Code(err)`, a constant for each code |
 | `api/objects.go`, `runs.go`, `messages.go`, `workspaces.go`, `tools.go`, `secrets.go`, `audit.go` (new) | The types of each area |
@@ -71,7 +76,18 @@ Those of [M1](2026-12-24-m1-one-agent.md#global-constraints) to [M7](2026-12-31-
 | `test/consumer/` (new) | A program in a module of its own that uses `client` |
 | `.github/workflows/build.yml` | Coverage and race job include `api` and `client` |
 
-### Task 1: The package `api`
+### Task 1: A socket instead of a port
+
+**Files:** Create `internal/server/socket.go`, `socket_test.go`; modify `internal/server/dev.go`, `cmd/specterd/main.go`, `internal/client/client.go`, `test/e2e`.
+
+**Interfaces - Produces:** `listen(folder string) (net.Listener, error)`; `client.Client.Server` may start with `unix://`; `specterd` prints `listening on unix:///...`.
+
+- [ ] **Step 1: Write failing tests.** `TestSocket`: mode 0600, and it is gone after closing. `TestSocketLeftOver`: one left by a crash is replaced; one that answers is not, and the error says that `specterd` runs already; a file that is no socket is not deleted. `TestSocketLongPath`: in a folder with a path of 150 characters it works by a shorter relative path, or the error says to use a folder with a shorter path. `TestClientSocket`: calls, uploads and streams work over a socket. `TestNoPort` (`test/e2e`, Linux): the `specterd` process listens on no TCP port.
+- [ ] **Step 2:** `go test ./internal/server ./internal/client ./test/e2e -run 'Socket|NoPort'` - Expected: FAIL.
+- [ ] **Step 3: Implement.** The file `address` is no longer written; the client looks for the socket.
+- [ ] **Step 4:** The three packages in full - Expected: PASS. **Commit** `feat: the API is served on a socket file`.
+
+### Task 2: The package `api`
 
 **Files:** Create `api/*.go` except the OpenAPI ones; modify `internal/spec`, `internal/control`, `internal/audit/entry.go`, `internal/policy/policy.go`, `internal/server`.
 
@@ -87,7 +103,7 @@ Those of [M1](2026-12-24-m1-one-agent.md#global-constraints) to [M7](2026-12-31-
 - [ ] **Step 4: Move the types.** Comments move too. Methods that only a server needs stay behind as functions. `Error` loses its unexported field `blameless`, which becomes a wrapper type in `control` that `errors.As` still sees through.
 - [ ] **Step 5:** `go test -race ./api ./internal/...` and `go test ./test/e2e` - Expected: PASS. `TestAnswersStay` differs only in the keys and in `raw` and `reasoning`; check that by reading the difference, then update it. **Commit** `refactor: the types of the API are public`.
 
-### Task 2: The OpenAPI file
+### Task 3: The OpenAPI file
 
 **Files:** Create `internal/server/openapi.go`, `openapi_test.go`, `api/openapi.go`, `api/openapi.json`, `internal/server/testdata/openapi-3.1-schema.json`; modify `routes.go`.
 
@@ -118,7 +134,7 @@ func openAPI() ([]byte, error)   // sorted and indented, so that differences are
 - [ ] **Step 3: Implement.** Named types become `components/schemas`. Two inferences of the library are wrong for us and need `TypeSchemas`: `json.RawMessage` is any JSON, not a list of numbers; `Duration`, `Size`, `CPU` and `Count` are text or text and number. Objects in answers do not forbid unknown fields. The nine kinds come from `internal/spec`, without `Later` fields, and with nothing `required`, because Specter fills in defaults; their description says that `specter lint` is what decides. `{kind}` routes list the nine kinds.
 - [ ] **Step 4:** Same command - Expected: PASS. **Commit** `feat: the API describes itself`.
 
-### Task 3: The server keeps to the file
+### Task 4: The server keeps to the file
 
 **Files:** Create `internal/server/conform_test.go`; modify the `do` helper in `server_test.go`, and the tests in `internal/cli`.
 
@@ -127,7 +143,7 @@ func openAPI() ([]byte, error)   // sorted and indented, so that differences are
 - [ ] **Step 3:** `go test ./internal/server ./internal/cli ./test/e2e` - Expected: FAIL where the file or the server is wrong. Correct the description, not the answer, except where an answer is `null` instead of an empty list; those become `[]`, each noted in the ledger.
 - [ ] **Step 4:** Same command - Expected: PASS. Then add a field to an answer without describing it: Expected: FAIL. Undo that. **Commit** `test: every answer matches the description`.
 
-### Task 4: The package `client`
+### Task 5: The package `client`
 
 **Files:** Move `internal/client` to `client`; create `client/operations.go`, `operations_test.go`.
 
@@ -144,7 +160,7 @@ func openAPI() ([]byte, error)   // sorted and indented, so that differences are
 - [ ] **Step 3: Implement.** Random keys from `crypto/rand` replace `google/uuid`. The general `Do` stays public, for routes that a client does not know yet.
 - [ ] **Step 4:** `go test -race ./client` - Expected: PASS. **Commit** `feat: a Go client for the API`.
 
-### Task 5: `specter` uses them
+### Task 6: `specter` uses them
 
 **Files:** Modify `internal/cli/*.go`, `cmd/specter`; create `test/consumer/go.mod`, `main.go`, `test/consumer_test.go`.
 
@@ -155,7 +171,7 @@ func openAPI() ([]byte, error)   // sorted and indented, so that differences are
 - [ ] **Step 3: Implement.** Replace each `c.call` by a method. No command builds a path any more.
 - [ ] **Step 4:** `go test ./internal/cli ./test/...` - Expected: PASS, with the tests of the commands' output unchanged. Note the size of `specter` before (25.99 MB) and after. **Commit** `refactor: specter is an ordinary client`.
 
-### Task 6: Documents and pipeline
+### Task 7: Documents and pipeline
 
 - [ ] **Step 1:** Write into `08-operations.md` the version route, the file, the rules for v1 and the error table as generated; mark C1a as built in `11-console.md` and `10-roadmap.md`; add `docs/api-clients.md`, one page on writing a client in Go and in another language, including decision 9 and the `replace` line. `README.md` stays as it is.
 - [ ] **Step 2:** In `build.yml`, add `./api/...` and `./client/...` to `-coverpkg` and to the race job. Add a step for pull requests: a small Go program in `.github/` compares `api/openapi.json` with the one on `main`, and fails if something was removed or has another type. Test it on two small files, one good and one bad.

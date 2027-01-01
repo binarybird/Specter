@@ -2,7 +2,7 @@
 
 ## API
 
-JSON over HTTPS at `/v1/projects/{project}/{kind}/{name}`. It supports get, list, apply, delete and watch (server-sent events, resumable by revision). Actions such as pause and approve are sub-paths. The CLI uses only this public API.
+JSON over HTTPS at `/v1/projects/{project}/{kind}/{name}`. It supports get, list, apply, delete and watch (server-sent events, resumable by revision). Actions such as pause and approve are sub-paths. The CLI uses only this public API. Until there is a network API, `specterd` serves it as HTTP on a socket file in its data folder; see [Console](11-console.md#the-interface).
 
 ### Requests and retries
 
