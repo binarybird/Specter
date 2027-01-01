@@ -117,7 +117,8 @@ var statuses = map[string]int{
 	"InvalidRequest": 400, "Unauthenticated": 401, "Forbidden": 403, "NotFound": 404,
 	"InvalidPath": 400, "FileTooLarge": 413, "WorkspaceFull": 413, "HasData": 409, "MergeConflict": 409, "Conflict": 409,
 	"StillReferenced": 409, "SecretTooShort": 400, "SecretDetected": 400, "SecretTooLarge": 400, "IdempotencyConflict": 409, "RevisionConflict": 412,
-	"ValidationFailed": 422, "AuditUnavailable": 503, "Unavailable": 503,
+	"UnknownRecipient": 404, "RecipientFailed": 409, "InboxFull": 409, "LoopLimit": 409, "Denied": 403,
+	"SecretNotSet": 409, "SecretNotAllowed": 403, "SecretInvalid": 409, "ValidationFailed": 422, "AuditUnavailable": 503, "Unavailable": 503,
 }
 
 func fail(w http.ResponseWriter, id string, err error) {

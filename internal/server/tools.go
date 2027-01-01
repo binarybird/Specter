@@ -36,10 +36,7 @@ func acceptTools(ctx context.Context, c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var in struct {
-		Tools  map[string]string `json:"tools"` // the hash of each description
-		DryRun bool              `json:"dryRun"`
-	}
+	var in api.AcceptRequest
 	if err := c.body(&in); err != nil {
 		return nil, err
 	}

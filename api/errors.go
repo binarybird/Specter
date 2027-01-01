@@ -23,6 +23,17 @@ const (
 	AuditUnavailable = "AuditUnavailable"
 	Unavailable      = "Unavailable" // the outcome is unknown
 
+	// Of messages and tool servers.
+	Denied           = "Denied" // by the team's rules
+	UnknownRecipient = "UnknownRecipient"
+	RecipientFailed  = "RecipientFailed"
+	InboxFull        = "InboxFull"
+	LoopLimit        = "LoopLimit"
+	SecretNotSet     = "SecretNotSet"
+	SecretNotAllowed = "SecretNotAllowed"
+	SecretInvalid    = "SecretInvalid"
+
+	// IdempotencyConflict means that the key was used for another request.
 	IdempotencyConflict = "IdempotencyConflict"
 )
 

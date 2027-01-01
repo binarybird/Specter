@@ -1,0 +1,7116 @@
+{
+  "components": {
+    "schemas": {
+      "AcceptRequest": {
+        "description": "AcceptRequest accepts what a server says about its tools.",
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "tools": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "the hash of each tool, as listed",
+            "type": "object"
+          }
+        },
+        "required": [
+          "tools"
+        ],
+        "type": "object"
+      },
+      "Access": {
+        "properties": {
+          "artifacts": {
+            "type": "string"
+          },
+          "collections": {
+            "type": "string"
+          },
+          "files": {
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "paths": {
+            "description": "prefixes that limit Files",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "workLog": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Activity": {
+        "description": "Activity is what an agent has done in a workspace during a run.",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "artifacts": {
+            "type": "integer"
+          },
+          "claimed": {
+            "description": "and not finished",
+            "type": "integer"
+          },
+          "commits": {
+            "type": "integer"
+          },
+          "confirmations": {
+            "description": "records of others that it changed last",
+            "type": "integer"
+          },
+          "done": {
+            "type": "integer"
+          },
+          "records": {
+            "type": "integer"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "workspace",
+          "commits",
+          "records",
+          "confirmations",
+          "artifacts",
+          "claimed",
+          "done"
+        ],
+        "type": "object"
+      },
+      "Actor": {
+        "properties": {
+          "epoch": {
+            "type": "integer"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "user, agent, host or system",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "AgentStatus": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "epoch": {
+            "type": "integer"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/Limit",
+            "description": "set when the reason is BudgetExceeded"
+          },
+          "message": {
+            "description": "explains the reason",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "restarts": {
+            "type": "integer"
+          },
+          "state": {
+            "description": "Idle, Pending, Active, Paused, Stopped or Failed",
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "waiting": {
+            "description": "it is active only because it waits for subtasks",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "uid",
+          "address",
+          "state",
+          "epoch",
+          "restarts"
+        ],
+        "type": "object"
+      },
+      "Allowed": {
+        "description": "Allowed is a kind of message, and the types that it may have.",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "types"
+        ],
+        "type": "object"
+      },
+      "ApplyAnswer": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "type": "object"
+      },
+      "ApplyRequest": {
+        "description": "ApplyRequest creates or updates objects, all or none.",
+        "properties": {
+          "dryRun": {
+            "description": "check, and change nothing",
+            "type": "boolean"
+          },
+          "ifRevision": {
+            "description": "refuse if an object is at another revision",
+            "type": "integer"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/Definition"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "objects"
+        ],
+        "type": "object"
+      },
+      "Artifact": {
+        "description": "Artifact is a file that never changes.",
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "id": {
+            "description": "such as a7, within its workspace",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "task": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace",
+          "name",
+          "type",
+          "size",
+          "hash",
+          "author",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "ArtifactList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Artifact"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AuditContext": {
+        "properties": {
+          "request": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "toolCall": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AuditEntry": {
+        "description": "AuditEntry is what somebody did or tried. The hash covers all other fields.",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "configuration": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/AuditContext"
+          },
+          "details": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Reason"
+          },
+          "schema": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          },
+          "time": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "id",
+          "stream",
+          "sequence",
+          "time",
+          "actor",
+          "action",
+          "outcome",
+          "target",
+          "operation"
+        ],
+        "type": "object"
+      },
+      "AuditEntryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Auth": {
+        "properties": {
+          "secretRef": {
+            "$ref": "#/components/schemas/SecretRef"
+          }
+        },
+        "type": "object"
+      },
+      "Authority": {
+        "description": "Authority gives a supervisor powers over members or groups.",
+        "properties": {
+          "over": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "powers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "supervisor": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Budget": {
+        "description": "Budget limits work. Zero means no limit.",
+        "properties": {
+          "activeTime": {
+            "description": "A whole number and a unit, such as 30s, 10m, 4h or 90d. Measured times may have a fraction, such as 3.2s.",
+            "type": "string"
+          },
+          "cachedTokens": {
+            "type": "integer"
+          },
+          "tokens": {
+            "type": "integer"
+          },
+          "turns": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Change": {
+        "description": "Change says what applying a definition did to an object.",
+        "properties": {
+          "action": {
+            "description": "created, updated or unchanged",
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/Key"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "action",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "Collection": {
+        "properties": {
+          "guarded": {
+            "description": "fields that need write access",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "schema": {}
+        },
+        "type": "object"
+      },
+      "Commit": {
+        "description": "Commit is a change to the files of a workspace.",
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commit",
+          "author",
+          "time",
+          "message"
+        ],
+        "type": "object"
+      },
+      "CommitList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Commit"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Communication": {
+        "properties": {
+          "allow": {
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "type": "array"
+          },
+          "deny": {
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "type": "array"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/MessageLimits"
+          },
+          "onFailure": {
+            "$ref": "#/components/schemas/FailurePolicies"
+          }
+        },
+        "type": "object"
+      },
+      "Condition": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "boolean"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "status"
+        ],
+        "type": "object"
+      },
+      "Contact": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ContactAgent"
+            },
+            "type": "array"
+          },
+          "allowed": {
+            "items": {
+              "$ref": "#/components/schemas/Allowed"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "description",
+          "allowed"
+        ],
+        "type": "object"
+      },
+      "ContactAgent": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "state": {
+            "description": "idle, working, paused or failed",
+            "type": "string"
+          },
+          "waiting": {
+            "description": "unread messages",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "address",
+          "state",
+          "waiting"
+        ],
+        "type": "object"
+      },
+      "ContactList": {
+        "description": "ContactList says whom an agent may message.",
+        "properties": {
+          "contacts": {
+            "items": {
+              "$ref": "#/components/schemas/Contact"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "some were left out",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contacts"
+        ],
+        "type": "object"
+      },
+      "DeadLetter": {
+        "description": "DeadLetter is a message that was accepted and then failed.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "closedBy": {
+            "description": "resent or discarded",
+            "type": "string"
+          },
+          "data": {},
+          "from": {
+            "type": "string"
+          },
+          "id": {
+            "description": "as agents see it, such as m12",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "text": {
+            "description": "left out of lists",
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "until": {
+            "description": "when it leaves the list",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "id",
+          "from",
+          "to",
+          "kind",
+          "type",
+          "reason",
+          "at",
+          "until"
+        ],
+        "type": "object"
+      },
+      "DeadLetterList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeadLetter"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Decision": {
+        "description": "Decision is an answer, and the rule that gave it.",
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "rate": {
+            "description": "how often the rule lets an agent send, such as 30/m",
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowed",
+          "rule"
+        ],
+        "type": "object"
+      },
+      "Definition": {
+        "description": "Definition is an object as somebody writes it. What Spec holds depends on Kind.",
+        "properties": {
+          "apiVersion": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/DefinitionMetadata"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelEndpoint"
+              },
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "$ref": "#/components/schemas/RuleSet"
+              },
+              {
+                "$ref": "#/components/schemas/SandboxProfile"
+              },
+              {
+                "$ref": "#/components/schemas/Secret"
+              },
+              {
+                "$ref": "#/components/schemas/Team"
+              },
+              {
+                "$ref": "#/components/schemas/TeamRun"
+              },
+              {
+                "$ref": "#/components/schemas/ToolServer"
+              },
+              {
+                "$ref": "#/components/schemas/Workspace"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object"
+      },
+      "DefinitionMetadata": {
+        "properties": {
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "description": "default, if left out",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "Destination": {
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Diff": {
+        "properties": {
+          "more": {
+            "description": "it was cut off",
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "more"
+        ],
+        "type": "object"
+      },
+      "EndpointModel": {
+        "properties": {
+          "contextWindow": {
+            "type": "integer"
+          },
+          "images": {
+            "description": "it can see images; known for Claude",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Error": {
+        "description": "Error is a refusal with a stable code.",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "type": "array"
+          },
+          "message": {
+            "type": "string"
+          },
+          "request": {
+            "description": "for finding it in the audit log",
+            "type": "string"
+          },
+          "retry": {
+            "description": "no, sameKey or after",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retry",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "Escalation": {
+        "description": "Escalation is trouble that an agent's supervisor was told about.",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "class": {
+            "description": "of the failed messages, or AgentClass",
+            "type": "string"
+          },
+          "code": {
+            "description": "of the last failure",
+            "type": "string"
+          },
+          "failures": {
+            "type": "integer"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "told": {
+            "description": "empty if there was nobody",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "class",
+          "code",
+          "failures",
+          "at"
+        ],
+        "type": "object"
+      },
+      "ExposeAs": {
+        "description": "ExposeAs has exactly one of its fields.",
+        "properties": {
+          "env": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ExposedSecret": {
+        "properties": {
+          "exposeAs": {
+            "$ref": "#/components/schemas/ExposeAs"
+          },
+          "secretRef": {
+            "$ref": "#/components/schemas/SecretRef"
+          }
+        },
+        "type": "object"
+      },
+      "FailurePolicies": {
+        "description": "FailurePolicies says what follows when an agent's messages fail, for each class of failure. Without one, the sender gets the error and decides.",
+        "properties": {
+          "denied": {
+            "$ref": "#/components/schemas/FailurePolicy"
+          },
+          "invalid": {
+            "$ref": "#/components/schemas/FailurePolicy"
+          },
+          "limited": {
+            "$ref": "#/components/schemas/FailurePolicy"
+          },
+          "refused": {
+            "$ref": "#/components/schemas/FailurePolicy"
+          },
+          "timeout": {
+            "$ref": "#/components/schemas/FailurePolicy"
+          },
+          "undeliverable": {
+            "$ref": "#/components/schemas/FailurePolicy"
+          }
+        },
+        "type": "object"
+      },
+      "FailurePolicy": {
+        "properties": {
+          "action": {
+            "description": "return, escalate or pause",
+            "type": "string"
+          },
+          "escalateAfter": {
+            "description": "failures within an hour; 0 is for the action's default",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "File": {
+        "description": "File is a file of a workspace.",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "revision",
+          "size"
+        ],
+        "type": "object"
+      },
+      "FileList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/File"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Files": {
+        "properties": {
+          "maxFileSize": {
+            "description": "Bytes, or a number and a unit, such as 50Mi or 5Gi. Answers hold text.",
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "maxSize": {
+            "description": "Bytes, or a number and a unit, such as 50Mi or 5Gi. Answers hold text.",
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "mergeOn": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "FoundTool": {
+        "description": "FoundTool is a tool that a server offers.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "effect",
+          "description"
+        ],
+        "type": "object"
+      },
+      "Group": {
+        "properties": {
+          "members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Image": {
+        "description": "Image is a picture that a tool returned, without its content.",
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "hash"
+        ],
+        "type": "object"
+      },
+      "Input": {
+        "properties": {
+          "data": {},
+          "results": {
+            "description": "of the tasks it depends on, once they have ended",
+            "items": {
+              "$ref": "#/components/schemas/Outcome"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Key": {
+        "description": "Key names an object.",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "KeyCheck": {
+        "description": "KeyCheck says whether a derived key can be built.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "KeyCheckList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KeyCheck"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Limit": {
+        "description": "Limit is the budget that a call would exceed.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "level": {
+            "description": "run, role or task",
+            "type": "string"
+          },
+          "max": {
+            "type": "integer"
+          },
+          "task": {
+            "description": "whose budget it is, if not the caller's own task",
+            "type": "string"
+          },
+          "used": {
+            "description": "activeTime is in milliseconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level",
+          "field",
+          "used",
+          "max"
+        ],
+        "type": "object"
+      },
+      "LocalServer": {
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "artifacts": {
+            "type": "string"
+          },
+          "command": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "profileRef": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/ExposedSecret"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "Member": {
+        "properties": {
+          "count": {
+            "description": "A number, or {initial, max} when agents may be started later.",
+            "type": [
+              "integer",
+              "object"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "roleRef": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "MessageLimits": {
+        "properties": {
+          "depth": {
+            "type": "integer"
+          },
+          "inbox": {
+            "type": "integer"
+          },
+          "threadMessages": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "MessageType": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "schema": {}
+        },
+        "type": "object"
+      },
+      "Metadata": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "project",
+          "uid",
+          "revision",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ModelEndpoint": {
+        "description": "This is the spec of a ModelEndpoint. Fields that are left out get defaults; `specter lint` says whether a definition is right.",
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/Auth"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/EndpointModel"
+            },
+            "type": "array"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ModelRef": {
+        "properties": {
+          "effort": {
+            "type": "string"
+          },
+          "endpointRef": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parameters": {}
+        },
+        "type": "object"
+      },
+      "Network": {
+        "properties": {
+          "allow": {
+            "items": {
+              "$ref": "#/components/schemas/Destination"
+            },
+            "type": "array"
+          },
+          "default": {
+            "description": "deny or allow",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Object": {
+        "description": "Object is a stored object. What Spec and Status hold depends on Kind.",
+        "properties": {
+          "apiVersion": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelEndpoint"
+              },
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "$ref": "#/components/schemas/RuleSet"
+              },
+              {
+                "$ref": "#/components/schemas/SandboxProfile"
+              },
+              {
+                "$ref": "#/components/schemas/Secret"
+              },
+              {
+                "$ref": "#/components/schemas/Team"
+              },
+              {
+                "$ref": "#/components/schemas/TeamRun"
+              },
+              {
+                "$ref": "#/components/schemas/ToolServer"
+              },
+              {
+                "$ref": "#/components/schemas/Workspace"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "$ref": "#/components/schemas/SecretStatus"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object"
+      },
+      "ObjectList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Outcome": {
+        "description": "Outcome is how a task ended.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/Result"
+          }
+        },
+        "required": [
+          "name",
+          "phase"
+        ],
+        "type": "object"
+      },
+      "Parameter": {
+        "properties": {
+          "default": {
+            "description": "without one, each run must set it",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Planned": {
+        "description": "Planned is a task that every run of the team starts with.",
+        "properties": {
+          "assignee": {
+            "type": "string"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "deadline": {
+            "description": "default: the run's",
+            "type": "string"
+          },
+          "dependsOn": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "input": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "onDependencyFailure": {
+            "description": "fail or run",
+            "type": "string"
+          },
+          "resultSchema": {},
+          "review": {
+            "$ref": "#/components/schemas/Review"
+          }
+        },
+        "type": "object"
+      },
+      "Problem": {
+        "description": "Problem is what is wrong with one field of a definition.",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/Key"
+          },
+          "pos": {
+            "description": "such as team.yaml:12, when it came from a file",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "field",
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "Progress": {
+        "description": "Progress is one line of an answer that takes a while. The last has Tools or Error.",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/FoundTool"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "Prompt": {
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Pushed": {
+        "description": "Pushed says what a push changed on main. Without changes, From is To.",
+        "properties": {
+          "added": {
+            "type": "integer"
+          },
+          "changed": {
+            "type": "integer"
+          },
+          "deleted": {
+            "type": "integer"
+          },
+          "files": {
+            "description": "that were sent",
+            "type": "integer"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "files",
+          "added",
+          "changed",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "Reason": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "Record": {
+        "description": "Record is a record of a collection, with who made and changed it.",
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "data": {},
+          "editor": {
+            "description": "who changed it last",
+            "type": "string"
+          },
+          "id": {
+            "description": "such as r12, within its workspace",
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "task": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "author",
+          "editor",
+          "createdAt",
+          "updatedAt",
+          "data"
+        ],
+        "type": "object"
+      },
+      "RecordPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "type": "array"
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "type": "object"
+      },
+      "RemoteServer": {
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/ServerAuth"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ResendRequest": {
+        "properties": {
+          "deadline": {
+            "description": "such as 30m; default: that of the message's kind",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Resent": {
+        "description": "Resent says what a dead letter was sent again as.",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent"
+        ],
+        "type": "object"
+      },
+      "Resources": {
+        "properties": {
+          "cpu": {
+            "description": "Processors, such as 2, 0.5 or 500m. Answers hold text.",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "disk": {
+            "description": "of each writable folder; all of them count as memory",
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "memory": {
+            "description": "Bytes, or a number and a unit, such as 50Mi or 5Gi. Answers hold text.",
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "pids": {
+            "type": "integer"
+          },
+          "shm": {
+            "description": "Bytes, or a number and a unit, such as 50Mi or 5Gi. Answers hold text.",
+            "type": [
+              "string",
+              "integer"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "Restart": {
+        "properties": {
+          "maxRestarts": {
+            "type": "integer"
+          },
+          "window": {
+            "description": "A whole number and a unit, such as 30s, 10m, 4h or 90d. Measured times may have a fraction, such as 3.2s.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Result": {
+        "properties": {
+          "data": {},
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ResumeRequest": {
+        "description": "ResumeRequest gives a blocked task what it was missing.",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "Retention": {
+        "properties": {
+          "artifacts": {
+            "description": "A whole number and a unit, such as 30s, 10m, 4h or 90d. Measured times may have a fraction, such as 3.2s.",
+            "type": "string"
+          },
+          "runs": {
+            "description": "A whole number and a unit, such as 30s, 10m, 4h or 90d. Measured times may have a fraction, such as 3.2s.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Review": {
+        "description": "Review says who checks a task's result.",
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "maxRounds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "by",
+          "maxRounds"
+        ],
+        "type": "object"
+      },
+      "Role": {
+        "description": "This is the spec of a Role. Fields that are left out get defaults; `specter lint` says whether a definition is right.",
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "context": {
+            "$ref": "#/components/schemas/RoleCtx"
+          },
+          "description": {
+            "type": "string"
+          },
+          "maxConcurrentTasks": {
+            "type": "integer"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelRef"
+          },
+          "prompt": {
+            "$ref": "#/components/schemas/Prompt"
+          },
+          "restart": {
+            "$ref": "#/components/schemas/Restart"
+          },
+          "ruleSets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "runtime": {
+            "type": "string"
+          },
+          "toolRules": {
+            "description": "the first that matches decides",
+            "items": {
+              "$ref": "#/components/schemas/ToolRule"
+            },
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/UseTools"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "RoleCtx": {
+        "properties": {
+          "compactAt": {
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "Rule": {
+        "properties": {
+          "durability": {
+            "type": "string"
+          },
+          "from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rate": {
+            "type": "string"
+          },
+          "to": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "RuleSet": {
+        "description": "This is the spec of a RuleSet. Fields that are left out get defaults; `specter lint` says whether a definition is right.",
+        "properties": {
+          "order": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "RunStatus": {
+        "properties": {
+          "activity": {
+            "description": "in workspaces",
+            "items": {
+              "$ref": "#/components/schemas/Activity"
+            },
+            "type": "array"
+          },
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentStatus"
+            },
+            "type": "array"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "escalations": {
+            "description": "the newest, latest last",
+            "items": {
+              "$ref": "#/components/schemas/Escalation"
+            },
+            "type": "array"
+          },
+          "interactive": {
+            "description": "it may wait for a person",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "phase": {
+            "description": "Running, Succeeded, Failed or Cancelled",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/Result"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "tasks": {
+            "description": "in order of creation",
+            "items": {
+              "$ref": "#/components/schemas/Task"
+            },
+            "type": "array"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "used": {
+            "$ref": "#/components/schemas/Budget"
+          }
+        },
+        "required": [
+          "uid",
+          "project",
+          "name",
+          "snapshot",
+          "phase",
+          "budget",
+          "used",
+          "agents",
+          "tasks"
+        ],
+        "type": "object"
+      },
+      "RunTask": {
+        "properties": {
+          "deadline": {
+            "description": "A whole number and a unit, such as 30s, 10m, 4h or 90d. Measured times may have a fraction, such as 3.2s.",
+            "type": "string"
+          },
+          "input": {
+            "$ref": "#/components/schemas/TaskInput"
+          },
+          "resultSchema": {}
+        },
+        "type": "object"
+      },
+      "SandboxLimits": {
+        "properties": {
+          "idleStop": {
+            "description": "A whole number and a unit, such as 30s, 10m, 4h or 90d. Measured times may have a fraction, such as 3.2s.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SandboxProfile": {
+        "description": "SandboxProfile describes the sandboxes that local tool servers run in. This is the spec of a SandboxProfile. Fields that are left out get defaults; `specter lint` says whether a definition is right.",
+        "properties": {
+          "driver": {
+            "type": "string"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "image": {
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/SandboxLimits"
+          },
+          "network": {
+            "$ref": "#/components/schemas/Network"
+          },
+          "resources": {
+            "$ref": "#/components/schemas/Resources"
+          }
+        },
+        "type": "object"
+      },
+      "Secret": {
+        "description": "Secret names sensitive values, which are stored apart from it, and builds new ones from them. This is the spec of a Secret. Fields that are left out get defaults; `specter lint` says whether a definition is right.",
+        "properties": {
+          "derived": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "usableBy": {
+            "description": "empty means any object in the project",
+            "items": {
+              "$ref": "#/components/schemas/User"
+            },
+            "type": "array"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "SecretHeader": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "secretRef": {
+            "$ref": "#/components/schemas/SecretRef"
+          }
+        },
+        "type": "object"
+      },
+      "SecretRef": {
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SecretStatus": {
+        "properties": {
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array"
+          },
+          "keys": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "whether each has a value",
+            "type": "object"
+          },
+          "usedBy": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys",
+          "usedBy",
+          "conditions"
+        ],
+        "type": "object"
+      },
+      "ServerAuth": {
+        "description": "ServerAuth has a bearer token, or headers.",
+        "properties": {
+          "headers": {
+            "items": {
+              "$ref": "#/components/schemas/SecretHeader"
+            },
+            "type": "array"
+          },
+          "secretRef": {
+            "$ref": "#/components/schemas/SecretRef"
+          }
+        },
+        "type": "object"
+      },
+      "ServerTool": {
+        "properties": {
+          "effect": {
+            "description": "read or write",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "onUncertain": {
+            "description": "retry or report",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "A whole number and a unit, such as 30s, 10m, 4h or 90d. Measured times may have a fraction, such as 3.2s.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "StringList": {
+        "properties": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Target": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "Task": {
+        "properties": {
+          "agent": {
+            "description": "its address, once it has one",
+            "type": "string"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "deadline": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dependsOn": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "input": {
+            "$ref": "#/components/schemas/Input"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/Limit",
+            "description": "set when the reason is BudgetExceeded"
+          },
+          "member": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "description": "what is missing, when the reason is AgentBlocked or ToolUnavailable",
+            "type": "string"
+          },
+          "parent": {
+            "description": "the name of the task it belongs to",
+            "type": "string"
+          },
+          "phase": {
+            "description": "Pending, Queued, Running, InReview, Blocked, Succeeded, Failed or Cancelled",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/Result",
+            "description": "under review or rejected, until the task has succeeded"
+          },
+          "resultSchema": {},
+          "review": {
+            "$ref": "#/components/schemas/Review"
+          },
+          "round": {
+            "description": "reviews asked for so far",
+            "type": "integer"
+          },
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid",
+          "name",
+          "member",
+          "phase",
+          "input",
+          "deadline"
+        ],
+        "type": "object"
+      },
+      "TaskInput": {
+        "properties": {
+          "data": {},
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Team": {
+        "description": "This is the spec of a Team. Fields that are left out get defaults; `specter lint` says whether a definition is right.",
+        "properties": {
+          "communication": {
+            "$ref": "#/components/schemas/Communication"
+          },
+          "entrypoint": {
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            },
+            "type": "array"
+          },
+          "hierarchy": {
+            "items": {
+              "$ref": "#/components/schemas/Authority"
+            },
+            "type": "array"
+          },
+          "interactive": {
+            "description": "a run may wait for a person",
+            "type": "boolean"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "type": "array"
+          },
+          "messageTypes": {
+            "items": {
+              "$ref": "#/components/schemas/MessageType"
+            },
+            "type": "array"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array"
+          },
+          "plan": {
+            "items": {
+              "$ref": "#/components/schemas/Planned"
+            },
+            "type": "array"
+          },
+          "runBudget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "workspaces": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceUse"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "TeamRun": {
+        "description": "This is the spec of a TeamRun. Fields that are left out get defaults; `specter lint` says whether a definition is right.",
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "onSuccess": {
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "task": {
+            "$ref": "#/components/schemas/RunTask"
+          },
+          "teamRef": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ToolCall": {
+        "properties": {
+          "args": {
+            "description": "as the model wrote it, so possibly not valid JSON",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "redacted": {
+            "description": "a secret's value in Args was replaced",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "args"
+        ],
+        "type": "object"
+      },
+      "ToolResult": {
+        "properties": {
+          "callId": {
+            "type": "string"
+          },
+          "error": {
+            "description": "a stable code, or empty on success",
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/Image"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "callId",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ToolRule": {
+        "description": "ToolRule decides about calls of a tool that the role has.",
+        "properties": {
+          "action": {
+            "description": "allow or deny",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "tool": {
+            "description": "a built-in one, server/tool or server/*",
+            "type": "string"
+          },
+          "when": {
+            "description": "a condition in CEL; empty for every call",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ToolServer": {
+        "description": "ToolServer is an MCP server that Specter calls, or runs in a sandbox. This is the spec of a ToolServer. Fields that are left out get defaults; `specter lint` says whether a definition is right.",
+        "properties": {
+          "local": {
+            "$ref": "#/components/schemas/LocalServer"
+          },
+          "pinDefinitions": {
+            "type": "boolean"
+          },
+          "remote": {
+            "$ref": "#/components/schemas/RemoteServer"
+          },
+          "startTimeout": {
+            "description": "A whole number and a unit, such as 30s, 10m, 4h or 90d. Measured times may have a fraction, such as 3.2s.",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ServerTool"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ToolState": {
+        "description": "ToolState describes a tool of a server for people.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string"
+          },
+          "hash": {
+            "description": "of what waits to be accepted",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "newSchema": {
+            "description": "that waits to be accepted"
+          },
+          "schema": {},
+          "state": {
+            "description": "Accepted, Changed or NotSeen",
+            "type": "string"
+          },
+          "waiting": {
+            "description": "the description that waits to be accepted",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "effect",
+          "state"
+        ],
+        "type": "object"
+      },
+      "ToolStateList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ToolState"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Transcript": {
+        "description": "Transcript is one conversation of an agent.",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "open": {
+            "type": "boolean"
+          },
+          "task": {
+            "type": "string"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/Turn"
+            },
+            "type": "array"
+          },
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid",
+          "kind",
+          "open",
+          "turns"
+        ],
+        "type": "object"
+      },
+      "TranscriptList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Transcript"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Turn": {
+        "description": "Turn is one step of a conversation. Role is user, assistant or tool.",
+        "properties": {
+          "cut": {
+            "description": "the reply reached its size limit, and so has no tool calls",
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string"
+          },
+          "summary": {
+            "description": "it replaces all turns before it for the model",
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "toolCalls": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCall"
+            },
+            "type": "array"
+          },
+          "toolResults": {
+            "items": {
+              "$ref": "#/components/schemas/ToolResult"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "type": "object"
+      },
+      "Usage": {
+        "description": "Usage is the size of each part of a workspace, for all runs together.",
+        "properties": {
+          "artifactBytes": {
+            "type": "integer"
+          },
+          "artifacts": {
+            "type": "integer"
+          },
+          "branches": {
+            "type": "integer"
+          },
+          "claimed": {
+            "type": "integer"
+          },
+          "commits": {
+            "type": "integer"
+          },
+          "done": {
+            "type": "integer"
+          },
+          "files": {
+            "description": "bytes on disk, with all history",
+            "type": "integer"
+          },
+          "maxFiles": {
+            "description": "Bytes, or a number and a unit, such as 50Mi or 5Gi. Answers hold text.",
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "recordBytes": {
+            "type": "integer"
+          },
+          "records": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files",
+          "maxFiles",
+          "commits",
+          "branches",
+          "records",
+          "recordBytes",
+          "artifacts",
+          "artifactBytes",
+          "claimed",
+          "done"
+        ],
+        "type": "object"
+      },
+      "UseTools": {
+        "description": "UseTools lets a role call tools of a server. \"*\" stands for all.",
+        "properties": {
+          "allow": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "serverRef": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "User": {
+        "description": "User is an object that may refer to a secret.",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Version": {
+        "description": "Version says what a server is and can do.",
+        "properties": {
+          "api": {
+            "type": "string"
+          },
+          "features": {
+            "description": "that not every server with this API has",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "api",
+          "features"
+        ],
+        "type": "object"
+      },
+      "WorkItem": {
+        "description": "WorkItem is a piece of work that a task has claimed or finished.",
+        "properties": {
+          "claimedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "doneAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "holder": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          },
+          "state": {
+            "description": "claimed or done",
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "yours": {
+            "description": "claimed by the task that asks",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "holder",
+          "claimedAt"
+        ],
+        "type": "object"
+      },
+      "WorkItemPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkItem"
+            },
+            "type": "array"
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "type": "object"
+      },
+      "Workspace": {
+        "description": "Workspace is storage that a team's agents share. This is the spec of a Workspace. Fields that are left out get defaults; `specter lint` says whether a definition is right.",
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/Collection"
+            },
+            "type": "array"
+          },
+          "files": {
+            "$ref": "#/components/schemas/Files"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/Retention"
+          }
+        },
+        "type": "object"
+      },
+      "WorkspaceUse": {
+        "description": "WorkspaceUse is how a team uses a workspace.",
+        "properties": {
+          "access": {
+            "items": {
+              "$ref": "#/components/schemas/Access"
+            },
+            "type": "array"
+          },
+          "isolation": {
+            "description": "run or none",
+            "type": "string"
+          },
+          "workspaceRef": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "token": {
+        "description": "The token in the folder of specterd",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Everything that Specter does for people and programs. Within v1, routes, parameters, fields, values and error codes may be added, and none removed or given another meaning: ignore what you do not know. Send the same Idempotency-Key again when a change got no answer, or an error whose retry is sameKey; nothing happens twice. Requests from web pages are refused.",
+    "license": {
+      "identifier": "MIT",
+      "name": "MIT"
+    },
+    "title": "Specter",
+    "version": "v1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/apply": {
+      "post": {
+        "operationId": "Apply",
+        "parameters": [
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyAnswer"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`, `SecretDetected`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`, `StillReferenced`"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Precondition Failed: `RevisionConflict`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity: `ValidationFailed`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Create or update objects"
+      }
+    },
+    "/v1/openapi.json": {
+      "get": {
+        "operationId": "GetOpenAPI",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {},
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Get this description"
+      }
+    },
+    "/v1/projects/{project}/audit": {
+      "get": {
+        "operationId": "ListAudit",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only of this run.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only of this task, by UID.",
+            "in": "query",
+            "name": "task",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this action, such as run.created.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only by this actor.",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only with this outcome, such as denied.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A time, or an age such as 2h.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A time, or an age such as 2h.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEntryList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List audit entries, oldest first"
+      }
+    },
+    "/v1/projects/{project}/audit/{id}": {
+      "get": {
+        "operationId": "GetAuditEntry",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ID from the list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEntry"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Get an audit entry"
+      }
+    },
+    "/v1/projects/{project}/deadletters": {
+      "get": {
+        "operationId": "ListDeadLetters",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only of this run.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeadLetterList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List messages that were accepted and then failed, without their content"
+      }
+    },
+    "/v1/projects/{project}/secrets/{name}/check": {
+      "get": {
+        "operationId": "CheckSecret",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyCheckList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Say whether the derived keys can be built"
+      }
+    },
+    "/v1/projects/{project}/secrets/{name}/values/{key}": {
+      "put": {
+        "operationId": "SetSecret",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The key of the secret.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Accept a value that is too short to be found in texts and removed.",
+            "in": "query",
+            "name": "allowShort",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`, `SecretTooLarge`, `SecretTooShort`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Set the value of a secret's key. No route gives it back"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/agents/{agent}/contacts": {
+      "get": {
+        "operationId": "GetContacts",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent's name within its run, such as writer-0.",
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A word to look for.",
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List whom an agent may message now"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/agents/{agent}/pause": {
+      "post": {
+        "operationId": "PauseAgent",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent's name within its run, such as writer-0.",
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Pause an agent"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/agents/{agent}/resume": {
+      "post": {
+        "operationId": "ResumeAgent",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent's name within its run, such as writer-0.",
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Let a paused or failed agent go on"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/agents/{agent}/transcript": {
+      "get": {
+        "operationId": "GetTranscript",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent's name within its run, such as writer-0.",
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Read the conversations of an agent"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/budget": {
+      "post": {
+        "operationId": "SetRunBudget",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Budget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity: `ValidationFailed`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Change the limits of a run that are named"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/can-send": {
+      "get": {
+        "operationId": "CanSend",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent that would send, such as lead-0.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "An agent, member or group.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of message: ask or tell.",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The type of message; text if left out.",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decision"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`, `UnknownRecipient`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Say whether an agent may message another, and which rule decides"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/cancel": {
+      "post": {
+        "operationId": "CancelRun",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "End a run now"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/deadletters/{letter}": {
+      "get": {
+        "operationId": "GetDeadLetter",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The message, such as m12.",
+            "in": "path",
+            "name": "letter",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeadLetter"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Read a dead letter"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/deadletters/{letter}/discard": {
+      "post": {
+        "operationId": "DiscardDeadLetter",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The message, such as m12.",
+            "in": "path",
+            "name": "letter",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Mark a dead letter as dealt with"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/deadletters/{letter}/resend": {
+      "post": {
+        "operationId": "ResendDeadLetter",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The message, such as m12.",
+            "in": "path",
+            "name": "letter",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resent"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Denied`, `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`, `UnknownRecipient`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`, `InboxFull`, `LoopLimit`, `RecipientFailed`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Send a dead letter again"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/pause": {
+      "post": {
+        "operationId": "PauseRun",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Pause a run"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/resume": {
+      "post": {
+        "operationId": "ResumeRun",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Let a paused run go on"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/tasks/{task}/cancel": {
+      "post": {
+        "operationId": "CancelTask",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The task's name within its run.",
+            "in": "path",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Cancel a task and its subtasks"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/tasks/{task}/resume": {
+      "post": {
+        "operationId": "ResumeTask",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The task's name within its run.",
+            "in": "path",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`, `SecretDetected`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Give a blocked task what it was missing"
+      }
+    },
+    "/v1/projects/{project}/toolservers/{name}/test": {
+      "post": {
+        "operationId": "TestToolServer",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/Progress"
+                }
+              }
+            },
+            "description": "One JSON value a line, each sent as soon as it is known"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`, `SecretNotAllowed`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`, `SecretInvalid`, `SecretNotSet`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Start a tool server, and list its tools"
+      }
+    },
+    "/v1/projects/{project}/toolservers/{name}/tools": {
+      "get": {
+        "operationId": "ListTools",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolStateList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List what is known about the tools of a server"
+      },
+      "post": {
+        "operationId": "AcceptTools",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StringList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Accept what a server says about its tools now"
+      }
+    },
+    "/v1/projects/{project}/workspaces/{name}/artifacts": {
+      "get": {
+        "operationId": "ListArtifacts",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As this run sees the workspace.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List the artifacts of a workspace"
+      }
+    },
+    "/v1/projects/{project}/workspaces/{name}/artifacts/{id}": {
+      "get": {
+        "operationId": "ReadArtifact",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ID from the list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Read an artifact"
+      }
+    },
+    "/v1/projects/{project}/workspaces/{name}/diff": {
+      "get": {
+        "operationId": "GetDiff",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As this run sees the workspace.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The commit to compare from; the start of the run if left out.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The commit to compare with; the newest if left out.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this file or folder.",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diff"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Compare two commits"
+      }
+    },
+    "/v1/projects/{project}/workspaces/{name}/file": {
+      "get": {
+        "operationId": "ReadFile",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The file.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As this run sees the workspace.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As of this commit.",
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Read a file"
+      }
+    },
+    "/v1/projects/{project}/workspaces/{name}/files": {
+      "get": {
+        "operationId": "ListFiles",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As this run sees the workspace.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only below this folder.",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As of this commit.",
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List the files of a workspace"
+      },
+      "post": {
+        "operationId": "PushFiles",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "What the change is about.",
+            "in": "query",
+            "name": "message",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also delete the files that were not sent.",
+            "in": "query",
+            "name": "delete",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-tar": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pushed"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`, `SecretDetected`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `Conflict`, `IdempotencyConflict`, `MergeConflict`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large: `FileTooLarge`, `WorkspaceFull`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Add and change files"
+      }
+    },
+    "/v1/projects/{project}/workspaces/{name}/history": {
+      "get": {
+        "operationId": "GetHistory",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As this run sees the workspace.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only changes to this file or folder.",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As of this commit.",
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List the newest changes to the files"
+      }
+    },
+    "/v1/projects/{project}/workspaces/{name}/records": {
+      "get": {
+        "operationId": "ListRecords",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The collection.",
+            "in": "query",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As this run sees the workspace.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many records to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordPage"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List the records of a collection"
+      }
+    },
+    "/v1/projects/{project}/workspaces/{name}/usage": {
+      "get": {
+        "operationId": "GetUsage",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Usage"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Say how large a workspace is"
+      }
+    },
+    "/v1/projects/{project}/workspaces/{name}/work": {
+      "get": {
+        "operationId": "ListWork",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As this run sees the workspace.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of the last item of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemPage"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List the work that tasks have claimed or finished"
+      }
+    },
+    "/v1/projects/{project}/{kind}": {
+      "get": {
+        "operationId": "ListObjects",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of object, in lower case and with an s: modelendpoints, roles, rulesets, sandboxprofiles, secrets, teamruns, teams, toolservers, workspaces.",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List the objects of a kind"
+      }
+    },
+    "/v1/projects/{project}/{kind}/{name}": {
+      "delete": {
+        "operationId": "DeleteObject",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of object, in lower case and with an s: modelendpoints, roles, rulesets, sandboxprofiles, secrets, teamruns, teams, toolservers, workspaces.",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also delete the contents of a workspace or the values of a secret.",
+            "in": "query",
+            "name": "data",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `HasData`, `IdempotencyConflict`, `StillReferenced`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Delete an object"
+      },
+      "get": {
+        "operationId": "GetObject",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of object, in lower case and with an s: modelendpoints, roles, rulesets, sandboxprofiles, secrets, teamruns, teams, toolservers, workspaces.",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Get an object with its status"
+      }
+    },
+    "/v1/version": {
+      "get": {
+        "operationId": "GetVersion",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Say what this server is and can do"
+      }
+    }
+  },
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "servers": [
+    {
+      "description": "Where specterd listens unless it is told otherwise",
+      "url": "http://127.0.0.1:7070"
+    }
+  ]
+}

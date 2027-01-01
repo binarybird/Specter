@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"slices"
 	"specter/api"
 	"specter/internal/model"
@@ -32,7 +33,27 @@ type route struct {
 	pattern string
 	audit   []string // what it records; required for every route that changes something
 	run     func(context.Context, *call) (any, error)
+	doc
 }
+
+// doc is what api/openapi.json says about a route.
+type doc struct {
+	id      string // the name of the client's method too
+	summary string
+	in, out any // values of the types of the body and the answer, or the media type of bytes; without out, the answer is {}
+	query   []param
+	errors  []string // codes, besides those that any route may give
+}
+
+type param struct {
+	name, kind, about string // kind is string if empty
+	required          bool
+}
+
+// lines is an answer with one JSON value a line.
+type lines struct{ of any }
+
+const binary = "application/octet-stream"
 
 var kindOf = func() map[string]string {
 	m := map[string]string{}
@@ -49,43 +70,90 @@ const (
 	servers   = project + "/toolservers/{name}"
 )
 
+// What the routes of workspaces share.
+var (
+	ofRun    = param{"run", "", "As this run sees the workspace.", false}
+	atCommit = param{"commit", "", "As of this commit.", false}
+	looking  = []string{api.InvalidRequest, api.InvalidPath}
+)
+
 var routes = []route{
-	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, apply},
-	{"GET " + project + "/{kind}", nil, list},
-	{"GET " + project + "/{kind}/{name}", nil, get},
-	{"DELETE " + project + "/{kind}/{name}", []string{"object.deleted"}, remove},
-	{"POST " + project + "/teamruns/{name}/pause", []string{"object.applied", "run.paused", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, action((*control.Control).PauseRun)},
-	{"POST " + project + "/teamruns/{name}/resume", []string{"object.applied", "run.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, action((*control.Control).ResumeRun)},
-	{"POST " + project + "/teamruns/{name}/cancel", []string{"run.cancelled", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, action((*control.Control).CancelRun)},
-	{"POST " + project + "/teamruns/{name}/budget", []string{"object.applied", "run.budgetChanged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, setBudget},
-	{"GET " + project + "/teamruns/{name}/can-send", nil, canSend},
-	{"GET " + project + "/teamruns/{name}/agents/{agent}/transcript", []string{"transcript.read"}, transcript},
-	{"GET " + project + "/teamruns/{name}/agents/{agent}/contacts", nil, contacts},
-	{"POST " + project + "/teamruns/{name}/agents/{agent}/pause", []string{"agent.paused", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("agent", (*control.Control).PauseAgent)},
-	{"POST " + project + "/teamruns/{name}/agents/{agent}/resume", []string{"agent.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("agent", (*control.Control).ResumeAgent)},
-	{"POST " + project + "/teamruns/{name}/tasks/{task}/cancel", []string{"task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("task", (*control.Control).CancelTaskAs)},
-	{"POST " + project + "/teamruns/{name}/tasks/{task}/resume", []string{"task.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, resumeTask},
-	{"GET " + project + "/deadletters", nil, deadLetters},
-	{"GET " + project + "/teamruns/{name}/deadletters/{letter}", []string{"message.read"}, deadLetter},
-	{"POST " + project + "/teamruns/{name}/deadletters/{letter}/resend", []string{"message.resent"}, resend},
-	{"POST " + project + "/teamruns/{name}/deadletters/{letter}/discard", []string{"message.discarded"}, discard},
-	{"GET " + workspace + "/files", nil, files},
-	{"POST " + workspace + "/files", []string{"workspace.pushed"}, push},
-	{"GET " + workspace + "/file", []string{"workspace.read"}, readFile},
-	{"GET " + workspace + "/history", []string{"workspace.read"}, history},
-	{"GET " + workspace + "/diff", []string{"workspace.read"}, diff},
-	{"GET " + workspace + "/records", []string{"workspace.read"}, records},
-	{"GET " + workspace + "/artifacts", []string{"workspace.read"}, artifacts},
-	{"GET " + workspace + "/artifacts/{id}", []string{"artifact.read"}, artifact},
-	{"GET " + workspace + "/work", []string{"workspace.read"}, work},
-	{"GET " + workspace + "/usage", nil, usage},
-	{"PUT " + secrets + "/values/{key}", []string{"secret.set", "object.applied"}, setSecret},
-	{"GET " + secrets + "/check", nil, checkSecret},
-	{"GET " + servers + "/tools", nil, listTools},
-	{"POST " + servers + "/tools", []string{"tool.accepted"}, acceptTools},
-	{"POST " + servers + "/test", []string{"tool.tested", "secret.fetched"}, testServer},
-	{"GET " + project + "/audit", []string{"audit.queried"}, auditList},
-	{"GET " + project + "/audit/{id}", []string{"audit.queried"}, auditGet},
+	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, apply,
+		doc{"Apply", "Create or update objects", api.ApplyRequest{}, api.ApplyAnswer{}, nil, []string{api.ValidationFailed, api.RevisionConflict, api.StillReferenced, api.SecretDetected}}},
+	{"GET " + project + "/{kind}", nil, list,
+		doc{"ListObjects", "List the objects of a kind", nil, api.List[api.Object]{}, nil, nil}},
+	{"GET " + project + "/{kind}/{name}", nil, get,
+		doc{"GetObject", "Get an object with its status", nil, api.Object{}, nil, nil}},
+	{"DELETE " + project + "/{kind}/{name}", []string{"object.deleted"}, remove,
+		doc{"DeleteObject", "Delete an object", nil, nil, []param{{"data", "boolean", "Also delete the contents of a workspace or the values of a secret.", false}}, []string{api.StillReferenced, api.HasData}}},
+	{"POST " + project + "/teamruns/{name}/pause", []string{"object.applied", "run.paused", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, action((*control.Control).PauseRun),
+		doc{id: "PauseRun", summary: "Pause a run"}},
+	{"POST " + project + "/teamruns/{name}/resume", []string{"object.applied", "run.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, action((*control.Control).ResumeRun),
+		doc{id: "ResumeRun", summary: "Let a paused run go on"}},
+	{"POST " + project + "/teamruns/{name}/cancel", []string{"run.cancelled", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, action((*control.Control).CancelRun),
+		doc{id: "CancelRun", summary: "End a run now"}},
+	{"POST " + project + "/teamruns/{name}/budget", []string{"object.applied", "run.budgetChanged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, setBudget,
+		doc{id: "SetRunBudget", summary: "Change the limits of a run that are named", in: api.Budget{}, errors: []string{api.ValidationFailed}}},
+	{"GET " + project + "/teamruns/{name}/can-send", nil, canSend,
+		doc{"CanSend", "Say whether an agent may message another, and which rule decides", nil, api.Decision{}, []param{{"from", "", "The agent that would send, such as lead-0.", true}, {"to", "", "An agent, member or group.", true}, {"kind", "", "The kind of message: ask or tell.", true}, {"type", "", "The type of message; text if left out.", false}}, []string{api.InvalidRequest, api.UnknownRecipient}}},
+	{"GET " + project + "/teamruns/{name}/agents/{agent}/transcript", []string{"transcript.read"}, transcript,
+		doc{id: "GetTranscript", summary: "Read the conversations of an agent", out: api.List[api.Transcript]{}}},
+	{"GET " + project + "/teamruns/{name}/agents/{agent}/contacts", nil, contacts,
+		doc{id: "GetContacts", summary: "List whom an agent may message now", out: api.ContactList{}, query: []param{{"query", "", "A word to look for.", false}}}},
+	{"POST " + project + "/teamruns/{name}/agents/{agent}/pause", []string{"agent.paused", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("agent", (*control.Control).PauseAgent),
+		doc{id: "PauseAgent", summary: "Pause an agent"}},
+	{"POST " + project + "/teamruns/{name}/agents/{agent}/resume", []string{"agent.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("agent", (*control.Control).ResumeAgent),
+		doc{id: "ResumeAgent", summary: "Let a paused or failed agent go on"}},
+	{"POST " + project + "/teamruns/{name}/tasks/{task}/cancel", []string{"task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("task", (*control.Control).CancelTaskAs),
+		doc{id: "CancelTask", summary: "Cancel a task and its subtasks"}},
+	{"POST " + project + "/teamruns/{name}/tasks/{task}/resume", []string{"task.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, resumeTask,
+		doc{id: "ResumeTask", summary: "Give a blocked task what it was missing", in: api.ResumeRequest{}, errors: []string{api.SecretDetected}}},
+	{"GET " + project + "/deadletters", nil, deadLetters,
+		doc{id: "ListDeadLetters", summary: "List messages that were accepted and then failed, without their content", out: api.List[api.DeadLetter]{}, query: []param{{"run", "", "Only of this run.", false}}}},
+	{"GET " + project + "/teamruns/{name}/deadletters/{letter}", []string{"message.read"}, deadLetter,
+		doc{id: "GetDeadLetter", summary: "Read a dead letter", out: api.DeadLetter{}, errors: []string{api.InvalidRequest}}},
+	{"POST " + project + "/teamruns/{name}/deadletters/{letter}/resend", []string{"message.resent"}, resend,
+		doc{id: "ResendDeadLetter", summary: "Send a dead letter again", in: api.ResendRequest{}, out: api.Resent{}, errors: []string{api.Denied, api.LoopLimit, api.InboxFull, api.RecipientFailed, api.UnknownRecipient}}},
+	{"POST " + project + "/teamruns/{name}/deadletters/{letter}/discard", []string{"message.discarded"}, discard,
+		doc{id: "DiscardDeadLetter", summary: "Mark a dead letter as dealt with"}},
+	{"GET " + workspace + "/files", nil, files,
+		doc{"ListFiles", "List the files of a workspace", nil, api.List[api.File]{}, []param{ofRun, {"path", "", "Only below this folder.", false}, atCommit}, looking}},
+	{"POST " + workspace + "/files", []string{"workspace.pushed"}, push,
+		doc{"PushFiles", "Add and change files", "application/x-tar", api.Pushed{}, []param{{"message", "", "What the change is about.", false}, {"delete", "boolean", "Also delete the files that were not sent.", false}}, []string{api.InvalidPath, api.FileTooLarge, api.WorkspaceFull, api.MergeConflict, api.Conflict, api.SecretDetected}}},
+	{"GET " + workspace + "/file", []string{"workspace.read"}, readFile,
+		doc{"ReadFile", "Read a file", nil, binary, []param{{"path", "", "The file.", true}, ofRun, atCommit}, looking}},
+	{"GET " + workspace + "/history", []string{"workspace.read"}, history,
+		doc{"GetHistory", "List the newest changes to the files", nil, api.List[api.Commit]{}, []param{ofRun, {"path", "", "Only changes to this file or folder.", false}, atCommit}, looking}},
+	{"GET " + workspace + "/diff", []string{"workspace.read"}, diff,
+		doc{"GetDiff", "Compare two commits", nil, api.Diff{}, []param{ofRun, {"from", "", "The commit to compare from; the start of the run if left out.", false}, {"to", "", "The commit to compare with; the newest if left out.", false}, {"path", "", "Only this file or folder.", false}}, looking}},
+	{"GET " + workspace + "/records", []string{"workspace.read"}, records,
+		doc{"ListRecords", "List the records of a collection", nil, api.Page[api.Record]{}, []param{{"collection", "", "The collection.", true}, ofRun, {"offset", "integer", "How many records to skip.", false}}, looking}},
+	{"GET " + workspace + "/artifacts", []string{"workspace.read"}, artifacts,
+		doc{"ListArtifacts", "List the artifacts of a workspace", nil, api.List[api.Artifact]{}, []param{ofRun}, looking}},
+	{"GET " + workspace + "/artifacts/{id}", []string{"artifact.read"}, artifact,
+		doc{id: "ReadArtifact", summary: "Read an artifact", out: binary}},
+	{"GET " + workspace + "/work", []string{"workspace.read"}, work,
+		doc{"ListWork", "List the work that tasks have claimed or finished", nil, api.Page[api.WorkItem]{}, []param{ofRun, {"after", "", "The name of the last item of the page before.", false}}, looking}},
+	{"GET " + workspace + "/usage", nil, usage,
+		doc{id: "GetUsage", summary: "Say how large a workspace is", out: api.Usage{}}},
+	{"PUT " + secrets + "/values/{key}", []string{"secret.set", "object.applied"}, setSecret,
+		doc{"SetSecret", "Set the value of a secret's key. No route gives it back", binary, nil, []param{{"allowShort", "boolean", "Accept a value that is too short to be found in texts and removed.", false}}, []string{api.SecretTooShort, api.SecretTooLarge}}},
+	{"GET " + secrets + "/check", nil, checkSecret,
+		doc{id: "CheckSecret", summary: "Say whether the derived keys can be built", out: api.List[api.KeyCheck]{}}},
+	{"GET " + servers + "/tools", nil, listTools,
+		doc{id: "ListTools", summary: "List what is known about the tools of a server", out: api.List[api.ToolState]{}}},
+	{"POST " + servers + "/tools", []string{"tool.accepted"}, acceptTools,
+		doc{id: "AcceptTools", summary: "Accept what a server says about its tools now", in: api.AcceptRequest{}, out: api.List[string]{}}},
+	{"POST " + servers + "/test", []string{"tool.tested", "secret.fetched"}, testServer,
+		doc{id: "TestToolServer", summary: "Start a tool server, and list its tools", out: lines{api.Progress{}}, errors: []string{api.SecretNotSet, api.SecretNotAllowed, api.SecretInvalid}}},
+	{"GET " + project + "/audit", []string{"audit.queried"}, auditList,
+		doc{"ListAudit", "List audit entries, oldest first", nil, api.List[api.AuditEntry]{}, []param{{"run", "", "Only of this run.", false}, {"task", "", "Only of this task, by UID.", false}, {"action", "", "Only this action, such as run.created.", false}, {"actor", "", "Only by this actor.", false}, {"outcome", "", "Only with this outcome, such as denied.", false}, {"since", "", "A time, or an age such as 2h.", false}, {"until", "", "A time, or an age such as 2h.", false}}, []string{api.InvalidRequest}}},
+	{"GET " + project + "/audit/{id}", []string{"audit.queried"}, auditGet,
+		doc{id: "GetAuditEntry", summary: "Get an audit entry", out: api.AuditEntry{}}},
+	{"GET /v1/version", nil, version,
+		doc{id: "GetVersion", summary: "Say what this server is and can do", out: api.Version{}}},
+	{"GET /v1/openapi.json", nil, func(context.Context, *call) (any, error) { return json.RawMessage(api.OpenAPI), nil },
+		doc{id: "GetOpenAPI", summary: "Get this description", out: map[string]any{}}},
 }
 
 func (c *call) key() (spec.Key, error) {
@@ -166,7 +234,7 @@ func apply(ctx context.Context, c *call) (any, error) {
 		return nil, &control.Error{Code: "ValidationFailed", Message: problems[0].String(), Retry: "no", Fields: problems}
 	}
 	changes, err := c.control.Apply(ctx, c.by, objs, control.ApplyOptions{DryRun: in.DryRun, IfRevision: in.IfRevision})
-	return map[string]any{"changes": changes}, err
+	return api.ApplyAnswer{Changes: changes}, err
 }
 
 func list(ctx context.Context, c *call) (any, error) {
@@ -254,9 +322,7 @@ func resumeTask(ctx context.Context, c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var in struct {
-		Text string `json:"text"`
-	}
+	var in api.ResumeRequest
 	if err := c.body(&in); err != nil {
 		return nil, err
 	}
@@ -340,9 +406,7 @@ func resend(ctx context.Context, c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var in struct {
-		Deadline string `json:"deadline"`
-	}
+	var in api.ResendRequest
 	if err := c.body(&in); err != nil {
 		return nil, err
 	}
@@ -425,4 +489,13 @@ func auditGet(ctx context.Context, c *call) (any, error) {
 		return nil, notFound()
 	}
 	return es[0], nil
+}
+
+// version comes from the build. Go records the commit when it builds a package.
+func version(context.Context, *call) (any, error) {
+	v := api.Version{Version: "unknown", API: "v1", Features: []string{}}
+	if b, ok := debug.ReadBuildInfo(); ok && b.Main.Version != "" {
+		v.Version = b.Main.Version
+	}
+	return v, nil
 }
