@@ -32,6 +32,17 @@ type ResumeRequest struct {
 	Text string `json:"text"`
 }
 
+// MessageRequest is what the operator says to an agent.
+type MessageRequest struct {
+	Text string `json:"text"`
+}
+
+// Sent says where a message of the operator went.
+type Sent struct {
+	ID   string `json:"id"`             // such as m12
+	Task string `json:"task,omitempty"` // whose conversation has it; empty for the agent's general one
+}
+
 type ResendRequest struct {
 	Deadline string `json:"deadline,omitempty"` // such as 30m; default: that of the message's kind
 }

@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"specter/api"
 	"specter/internal/audit"
 	"specter/internal/model"
 	"specter/internal/spec"
@@ -139,10 +141,72 @@ func (c *Control) ResumeTask(ctx context.Context, by Caller, k spec.Key, task, t
 		if err := w.clean(ctx, run.Project, &text); err != nil {
 			return err
 		}
-		if err := w.notify(ctx, run, conversation, "The operator says:\n"+text); err != nil { // which resumes it
+		if err := w.notify(ctx, run, conversation, operatorSays+text); err != nil { // which resumes it
 			return err
 		}
 		return w.audit(ctx, taskEntry(run, "task.resumed", "succeeded", t.UID, t.Name))
+	})
+}
+
+const operatorSays = "The operator says:\n"
+
+// MessageAgent tells an agent something on a user's behalf. It goes to the
+// conversation of the task that the agent works on, which goes on if it was
+// blocked, and otherwise to the general one. Nothing waits for an answer.
+func (c *Control) MessageAgent(ctx context.Context, by Caller, k spec.Key, agent, text string) (api.Sent, error) {
+	return change(ctx, c, by, "messageAgent", []any{k, agent, text}, false, func(w *write) (sent api.Sent, err error) {
+		if strings.TrimSpace(text) == "" {
+			return sent, refuse("InvalidRequest", "say something to the agent")
+		}
+		if len(text) > maxBody {
+			return sent, refuse("InvalidRequest", "a message may have at most %d KiB", maxBody>>10)
+		}
+		if err := lockProject(ctx, w, k.Project); err != nil {
+			return sent, err
+		}
+		s, err := get(ctx, w, k)
+		if err != nil {
+			return sent, err
+		}
+		run, err := w.lockRun(ctx, s.UID)
+		if err != nil {
+			return sent, err
+		}
+		if ended(run.Phase) {
+			return sent, refuse("RecipientFailed", "%s has already ended: %s", k, run.Phase)
+		}
+		a, err := findAgent(ctx, w, run, agent)
+		if err != nil {
+			return sent, err
+		}
+		if a.State == "Failed" || a.State == "Stopped" {
+			return sent, refuse("RecipientFailed", "%s takes no messages: it is %s", a.Address, a.State)
+		}
+		var conversation string
+		err = w.QueryRow(ctx, `SELECT v.uid, t.name FROM conversations v JOIN tasks t ON t.uid = v.task_uid
+			WHERE v.agent_uid = $1 AND v.open AND v.kind = 'task' AND NOT (t.phase = 'InReview' OR t.phase = 'Blocked' AND t.reason = 'BudgetExceeded')
+			ORDER BY v.created_at DESC LIMIT 1`, a.UID).Scan(&conversation, &sent.Task)
+		if errors.Is(err, pgx.ErrNoRows) {
+			conversation, err = w.general(ctx, run, a.UID)
+		}
+		if err != nil {
+			return sent, err
+		}
+		if err := w.clean(ctx, run.Project, &text); err != nil {
+			return sent, err
+		}
+		id := uuid.NewString()
+		number, err := w.deliver(ctx, run, letter{id: id, to: a.UID, kind: "notice", typ: spec.TextType, body: body{Text: operatorSays + text}, thread: id, depth: 1, conversation: conversation})
+		if err != nil {
+			return sent, err
+		}
+		sent.ID = fmt.Sprintf("m%d", number)
+		e := agentEntry(run, "operator.messaged", a)
+		e.Details = map[string]any{"message": sent.ID}
+		if err := w.audit(ctx, e); err != nil {
+			return sent, err
+		}
+		return sent, w.advance(ctx, run.UID, time.Now())
 	})
 }
 

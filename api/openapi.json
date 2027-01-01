@@ -1323,6 +1323,18 @@
         },
         "type": "object"
       },
+      "MessageRequest": {
+        "description": "MessageRequest is what the operator says to an agent.",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "MessageType": {
         "properties": {
           "name": {
@@ -2360,6 +2372,23 @@
           "keys",
           "usedBy",
           "conditions"
+        ],
+        "type": "object"
+      },
+      "Sent": {
+        "description": "Sent says where a message of the operator went.",
+        "properties": {
+          "id": {
+            "description": "such as m12",
+            "type": "string"
+          },
+          "task": {
+            "description": "whose conversation has it; empty for the agent's general one",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -4270,6 +4299,162 @@
           }
         },
         "summary": "List whom an agent may message now"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/agents/{agent}/messages": {
+      "post": {
+        "operationId": "SendMessage",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent's name within its run, such as writer-0.",
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sent"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict: `IdempotencyConflict`, `RecipientFailed`",
+            "x-codes": [
+              "IdempotencyConflict",
+              "RecipientFailed"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Say something to an agent, whose current task goes on if it was blocked. The agent does not answer"
       }
     },
     "/v1/projects/{project}/teamruns/{name}/agents/{agent}/pause": {

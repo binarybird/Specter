@@ -164,6 +164,9 @@ func TestEveryOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.want(r.do("POST", run+"/tasks/a/resume", "r1", `{"text": "Use a pencil."}`), 200)
+	r.want(r.do("POST", run+"/agents/lead-0/messages", "m1", `{"text": "Where is it?"}`), 200, `"task":"a"`, `"id":"m`)
+	r.want(r.do("POST", run+"/agents/lead-0/messages", "m2", `{"text": ""}`), 400, "InvalidRequest")
+	r.want(r.do("POST", run+"/agents/none-0/messages", "m3", `{"text": "x"}`), 404, "NotFound")
 	r.want(r.do("POST", run+"/tasks/b/cancel", "r2", ""), 200)
 	r.want(r.do("POST", run+"/deadletters/m1/discard", "r3", ""), 200)
 
@@ -270,7 +273,7 @@ func TestVersionRoute(t *testing.T) {
 	r := start(t)
 	var v api.Version
 	got := r.do("GET", "/v1/version", "", "")
-	r.want(got, 200, `"features":["watch"]`)
+	r.want(got, 200, `"features":["watch","operator-messages"]`)
 	if err := json.Unmarshal([]byte(got.body), &v); err != nil || v.API != "v1" || v.Version == "" {
 		t.Errorf("%+v %v", v, err)
 	}

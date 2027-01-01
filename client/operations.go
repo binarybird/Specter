@@ -263,6 +263,16 @@ func (p *Project) ResumeTask(ctx context.Context, run, task, text string) error 
 	return p.post(ctx, api.ResumeRequest{Text: text}, nil, runs, run, "tasks", task, "resume")
 }
 
+// SendMessage says something to an agent. Its current task goes on if it was
+// blocked. The agent does not answer, and never waits for more.
+func (p *Project) SendMessage(ctx context.Context, run, agent, text string) (*api.Sent, error) {
+	var out api.Sent
+	if err := p.post(ctx, api.MessageRequest{Text: text}, &out, runs, run, "agents", agent, "messages"); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Messages
 
 // ListDeadLetters lists the newest of one run, or of all if run is empty.

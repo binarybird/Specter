@@ -1,9 +1,14 @@
 package control
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"specter/api"
 	"specter/internal/model"
 )
 
@@ -202,4 +207,129 @@ func TestCanSendToOneself(t *testing.T) {
 	if err != nil || !d.Allowed {
 		t.Errorf("%+v %v", d, err)
 	}
+}
+
+// unreadBy lists what an agent has not read, each after the kind of its conversation.
+func unreadBy(t *testing.T, c *Control, pool *pgxpool.Pool, address string) string {
+	t.Helper()
+	rows, err := pool.Query(ctx, `SELECT v.kind || coalesce(' ' || t.name, '') || ': ' || (i.body->>'text') FROM inbox i JOIN conversations v ON v.uid = i.conversation
+		LEFT JOIN tasks t ON t.uid = v.task_uid JOIN agents a ON a.uid = i.to_agent JOIN objects o ON o.uid = a.run_uid
+		WHERE i.state = 'accepted' AND o.name || '/' || a.member || '-' || a.idx = $1 ORDER BY i.number`, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(all, " | ")
+}
+
+func TestOperatorMessage(t *testing.T) {
+	const says = "The operator says:\n"
+	tell := func(c *Control, key, agent, text string) (api.Sent, error) {
+		return c.MessageAgent(ctx, by(key), runKey("r1"), agent, text)
+	}
+	t.Run("a running task", func(t *testing.T) {
+		c, pool := planned(t, abc, "")
+		withSecret(t, c)
+		at(t, c, "a")
+		sent, err := tell(c, "1", "writer-0", "Use v2, not "+hard)
+		if err != nil || sent.Task != "a" || sent.ID != "m1" {
+			t.Fatalf("%+v, %v", sent, err)
+		}
+		if again, err := tell(c, "1", "writer-0", "Use v2, not "+hard); err != nil || again != sent {
+			t.Errorf("the same key: %+v, %v", again, err)
+		}
+		if _, err := tell(c, "1", "writer-0", "Another"); Code(err) != "IdempotencyConflict" {
+			t.Errorf("the same key for another text: %v", err)
+		}
+		if got := unreadBy(t, c, pool, "r1/writer-0"); got != "task a: "+says+"Use v2, not "+hidden {
+			t.Error(got)
+		}
+		nowhere(t, c, pool, hard)
+		n, e := countOf(t, pool, "operator.messaged")
+		if b, _ := json.Marshal(e); n != 1 || e.Actor.Name != "admin" || e.Target.Name != "r1/writer-0" || e.Details["message"] != "m1" || strings.Contains(string(b), "v2") {
+			t.Errorf("%d entries, last %s", n, b)
+		}
+	})
+	t.Run("an idle agent", func(t *testing.T) {
+		c, pool := planned(t, abc, "")
+		sent, err := tell(c, "1", "checker-0", "Get ready.")
+		if err != nil || sent.Task != "" {
+			t.Fatalf("%+v, %v", sent, err)
+		}
+		if got := unreadBy(t, c, pool, "r1/checker-0"); got != "general: "+says+"Get ready." {
+			t.Error(got)
+		}
+		if !slices.ContainsFunc(assignments(t, c), func(a Assignment) bool { return a.Address == "r1/checker-0" }) {
+			t.Error("it does not wake")
+		}
+		if _, err := tell(c, "2", "checker-0", "More."); err != nil {
+			t.Fatal(err)
+		}
+		if n := rows(t, pool, "conversations WHERE kind = 'general'"); n != 1 {
+			t.Errorf("%d general conversations", n)
+		}
+	})
+	t.Run("a blocked task", func(t *testing.T) {
+		c, _ := planned(t, abc, "")
+		ref, v := at(t, c, "a")
+		if err := c.BlockTask(ctx, ref, v.UID, "No pen", nil); err != nil {
+			t.Fatal(err)
+		}
+		if sent, err := tell(c, "1", "writer-0", "Use a pencil."); err != nil || sent.Task != "a" || taskOf(t, c, "a").Phase != "Running" {
+			t.Errorf("%+v, %v, %+v", sent, err, taskOf(t, c, "a"))
+		}
+	})
+	t.Run("a task in review or over its limit", func(t *testing.T) {
+		c, pool := planned(t, reviewed, "")
+		finish(t, c, "a", Result{Text: "x"})
+		if sent, err := tell(c, "1", "writer-0", "One."); err != nil || sent.Task != "" || taskOf(t, c, "a").Phase != "InReview" {
+			t.Errorf("%+v, %v", sent, err)
+		}
+		decide(t, c, "a", false, "No.")
+		ref, v := at(t, c, "a")
+		if err := c.BlockTask(ctx, ref, v.UID, "BudgetExceeded", &Limit{Level: "role", Field: "turns", Used: 10, Max: 10}); err != nil {
+			t.Fatal(err)
+		}
+		if sent, err := tell(c, "2", "writer-0", "Two."); err != nil || sent.Task != "" || taskOf(t, c, "a").Phase != "Blocked" {
+			t.Errorf("%+v, %v", sent, err)
+		}
+		if got := unreadBy(t, c, pool, "r1/writer-0"); !strings.Contains(got, "general: "+says+"One. | ") || !strings.HasSuffix(got, "general: "+says+"Two.") {
+			t.Error(got)
+		}
+	})
+	t.Run("a paused agent", func(t *testing.T) {
+		c, pool := planned(t, abc, "")
+		at(t, c, "a")
+		if err := c.PauseAgent(ctx, by("p"), runKey("r1"), "writer-0"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tell(c, "1", "writer-0", "Later."); err != nil {
+			t.Fatal(err)
+		}
+		tick(t, c)
+		if a, err := findAgent(ctx, c.db, status(t, c, "r1").RunState, "writer-0"); err != nil || a.State != "Paused" || unreadBy(t, c, pool, "r1/writer-0") == "" {
+			t.Errorf("%+v, %v", a, err)
+		}
+	})
+	t.Run("nobody is left", func(t *testing.T) {
+		c, _ := planned(t, abc, "")
+		for _, text := range []string{"", " \n", strings.Repeat("x", maxBody+1)} {
+			_, err := tell(c, "0", "writer-0", text)
+			wantCode(t, err, "InvalidRequest")
+		}
+		_, err := tell(c, "0", "nobody-0", "x")
+		wantCode(t, err, "NotFound")
+		ref, _ := at(t, c, "a")
+		c.SetAgentState(ctx, ref, "Failed", "CrashLimit")
+		_, err = tell(c, "1", "writer-0", "x")
+		wantCode(t, err, "RecipientFailed")
+		if err := c.CancelRun(ctx, by("c"), runKey("r1")); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tell(c, "2", "checker-0", "x")
+		wantCode(t, err, "RecipientFailed")
+	})
 }

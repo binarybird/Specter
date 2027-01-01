@@ -128,6 +128,8 @@ var routes = []route{
 		doc{id: "PauseAgent", summary: "Pause an agent"}},
 	{"POST " + project + "/teamruns/{name}/agents/{agent}/resume", []string{"agent.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("agent", (*control.Control).ResumeAgent),
 		doc{id: "ResumeAgent", summary: "Let a paused or failed agent go on"}},
+	{"POST " + project + "/teamruns/{name}/agents/{agent}/messages", []string{"operator.messaged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, sendMessage,
+		doc{id: "SendMessage", summary: "Say something to an agent, whose current task goes on if it was blocked. The agent does not answer", in: api.MessageRequest{}, out: api.Sent{}, errors: []string{api.InvalidRequest, api.RecipientFailed}}},
 	{"POST " + project + "/teamruns/{name}/tasks/{task}/cancel", []string{"task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("task", (*control.Control).CancelTaskAs),
 		doc{id: "CancelTask", summary: "Cancel a task and its subtasks"}},
 	{"POST " + project + "/teamruns/{name}/tasks/{task}/resume", []string{"task.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, resumeTask,
@@ -361,6 +363,18 @@ func resumeTask(ctx context.Context, c *call) (any, error) {
 	return struct{}{}, c.control.ResumeTask(ctx, c.by, k, c.PathValue("task"), in.Text)
 }
 
+func sendMessage(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	var in api.MessageRequest
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	return c.control.MessageAgent(ctx, c.by, k, c.PathValue("agent"), in.Text)
+}
+
 func transcript(ctx context.Context, c *call) (any, error) {
 	k, err := c.key()
 	if err != nil {
@@ -530,7 +544,7 @@ func auditGet(ctx context.Context, c *call) (any, error) {
 
 // version comes from the build. Go records the commit when it builds a package.
 func version(context.Context, *call) (any, error) {
-	v := api.Version{Version: "unknown", API: "v1", Features: []string{"watch"}}
+	v := api.Version{Version: "unknown", API: "v1", Features: []string{"watch", "operator-messages"}}
 	if b, ok := debug.ReadBuildInfo(); ok && b.Main.Version != "" {
 		v.Version = b.Main.Version
 	}
