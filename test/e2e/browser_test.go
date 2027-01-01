@@ -211,7 +211,7 @@ spec:
 		if shot == nil || len(all[4].Images) != 1 {
 			t.Fatalf("%s: %q, %d images", agent, all[4].Text, len(all[4].Images))
 		}
-		if b := d.request("GET", "/v1/projects/default/workspaces/shots/artifacts/"+shot[1]+"?run=r1", ""); !strings.HasPrefix(b, "\x89PNG") {
+		if b := d.request("GET", "/v1/projects/default/workspaces/shots/artifacts/"+shot[1], ""); !strings.HasPrefix(b, "\x89PNG") {
 			t.Errorf("%s: the artifact begins with %q", agent, b[:min(len(b), 20)])
 		}
 		for i, host := range map[int]string{5: "not-listed.example:443", 6: "192.168.1.1:80"} {
