@@ -1,6 +1,6 @@
 # Console
 
-Status: [the interface](#the-interface) is built (step C1a). The console itself is not.
+Status: [the interface](#the-interface) and [what the API needs](#what-the-api-needs) are built (steps C1a and C1b). The console itself is not.
 
 `specter-console` is a terminal program with two jobs: a live view of everything Specter runs, and a prompt where a person can ask for things in plain words.
 
@@ -76,19 +76,20 @@ The assistant answers questions about what is running, explains failures, writes
 
 ## What the API needs
 
-- **A description,** the OpenAPI file, and a route that reports the server's version and features. Built.
-- **Watch,** as described in [Operations](08-operations.md#api): changes as server-sent events that can be resumed by revision, for a run, a project, or everything the user may see. Today `--follow` asks again every 0.3 seconds.
-- **Lists across projects,** with pages, filters and totals.
-- **A transcript that can be followed.** Opening it writes one `transcript.read` entry; what arrives while it stays open adds none.
-- **A message from the operator** to an agent, with the action `operator.messaged`.
+All of it is built:
+
+- **A description,** the OpenAPI file, and a route that reports the server's version and features.
+- **[Watches](08-operations.md#watches)** of everything the user may see, of a project, of a run and of an agent's transcript. They go on after a break.
+- **[Lists across projects](08-operations.md#across-projects),** with pages, filters and totals.
+- **[A message from the operator](08-operations.md#messages-from-the-operator)** to an agent.
 
 ## Order
 
 | Step | Content | When |
 |---|---|---|
 | C1a | The interface: OpenAPI file, public `api` and `client`, `specter` moved over to them | Built |
-| C1b | Watch, lists across projects, messages to agents | After C1a |
-| C1c | The console: views and commands | After C1b |
+| C1b | Watch, lists across projects, messages to agents | Built |
+| C1c | The console: views and commands | Next |
 | C2 | The assistant | After phase 3's branches and merges |
 | C3 | Inbox and approvals | With M11 |
 

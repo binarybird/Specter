@@ -2,7 +2,7 @@
 
 ## API
 
-JSON over HTTPS at `/v1/projects/{project}/{kind}/{name}`. It supports get, list, apply, delete and watch (server-sent events, resumable by revision). Actions such as pause and approve are sub-paths. The CLI uses only this public API.
+JSON over HTTPS at `/v1/projects/{project}/{kind}/{name}`. It supports get, list, apply, delete and [watch](#watches). Actions such as pause and approve are sub-paths. The CLI uses only this public API.
 
 **The description.** [`api/openapi.json`](../../api/openapi.json) describes every operation, type and error in OpenAPI 3.1. The server also serves it, at `/v1/openapi.json`. Tests make every operation succeed and fail, and compare each answer with the file. [Writing an API client](../api-clients.md) shows how to use it.
 
@@ -18,11 +18,42 @@ Requests from web pages, which carry an `Origin`, are refused.
 - The key, a hash of the request and the outcome are committed with the change and kept for 7 days. The same key and request returns the original outcome. The same key with a different request fails with `IdempotencyConflict`. Keys are separate for each user and host.
 - **Request ID.** The server gives every request, including reads, an ID for logs and support.
 - **Revisions.** `If-Match` with a revision refuses the change if the object has moved on. Pause, resume and cancel do not need it.
-- **Lists** that can be long return a page, and `more` says whether something was left out. Planned: every list returns up to 500 items and an opaque `next` cursor. A cursor lasts 1 hour and shows the data as of the first page.
-- **Watches** start from a revision and send `added`, `modified`, `deleted` and periodic `bookmark` events. History is kept for 1 hour. An older revision fails with `RevisionExpired`, and the caller lists again.
+- **Lists** that can be long return a page, and `more` says whether something was left out. The lists of all runs and of all agents give an opaque `next` with it, to pass as `after`; `limit` is 100 if left out, and 500 at most. Planned: the same for every list.
 - **Rate limits** default to 20 requests a second per user and 1,000 per host. Over the limit gives `RateLimited` and a time to retry.
 
 Each request is checked in this order: TLS, authentication, rate limit, permission, request format, idempotency, validation, then revision. A caller without permission learns nothing about whether an object exists.
+
+### Across projects
+
+`GET /v1/projects` shows what goes on in each project. `GET /v1/runs` lists the runs of all projects, newest first, with their tasks and agents counted. `GET /v1/agents` lists all agents by project, run and name. The server filters them, as there may be thousands.
+
+### Watches
+
+A watch is an answer that goes on, with one JSON value a line. There are three: of everything (`/v1/watch`, or one project of it), of one run, and of one agent's transcript.
+
+| Event | Meaning |
+|---|---|
+| `reset` | Forget what you know. Everything there is follows |
+| `changed` | Something is new or has changed, and this is how it is now |
+| `deleted` | Something is gone |
+| `bookmark` | You are up to date. To go on from here later, pass its `position` as `after` |
+
+- **It tells how things are, not what happened.** If a run changes ten times in a moment, the reader gets its last state once. What happened in between is in the audit log.
+- **Repeats are possible,** and readers MUST accept them. Nothing is left out. In a transcript, a turn with a number that its conversation had before takes the earlier one's place.
+- **After a break,** `after` gives only what has changed since. Changes are kept for 1 hour. An older position, or one from another database, fails with `RevisionExpired`; ask again without one.
+- **A bookmark comes at least every 15 seconds.** A reader that gets nothing for 45 seconds SHOULD take the connection as lost.
+- **The watch of everything sends summaries:** a run with its counts, and other objects by kind, name and revision. The watch of a run sends the whole run.
+- **Runs do not notice them.** A watch takes no locks, and holds no connection to the database while it waits. A reader that takes nothing for 30 seconds is cut off. At most 100 watches are open at a time; another gets `RateLimited`.
+- **Each opening of a transcript,** also after a break, writes one `transcript.read` entry. What arrives while it is open writes none.
+
+### Messages from the operator
+
+`POST .../agents/{agent}/messages` tells an agent something. It goes to the conversation of the agent's current task, and otherwise to its general one, and begins with "The operator says:".
+
+- A blocked task goes on with it, and an idle agent wakes. Both use the run's budget. A task that is in review, or has reached a limit that is fixed, is left alone.
+- A paused agent reads it once it is resumed. If the agent has failed or stopped, or the run has ended, the answer is `RecipientFailed`.
+- It works in every team. Nothing waits for it, and the agent does not answer.
+- The audit log records `operator.messaged` with the message's ID, without its text.
 
 ### Errors
 
@@ -40,11 +71,11 @@ Each request is checked in this order: TLS, authentication, rate limit, permissi
 | 403 | `Forbidden`, `Denied` (by the team's rules), `SecretNotAllowed` |
 | 404 | `NotFound`, `UnknownRecipient` |
 | 409 | `StillReferenced`, `HasData`, `IdempotencyConflict`, `MergeConflict`, `Conflict`, `RecipientFailed`, `InboxFull`, `LoopLimit`, `SecretNotSet`, `SecretInvalid` |
-| 410 | `RevisionExpired` (with watches) |
+| 410 | `RevisionExpired` |
 | 412 | `RevisionConflict` |
 | 413 | `FileTooLarge`, `WorkspaceFull` |
 | 422 | `ValidationFailed` with `fields` |
-| 429 | `RateLimited`, `QuotaExceeded` (with rate limits and quotas) |
+| 429 | `RateLimited` (so far only for watches), `QuotaExceeded` (with quotas) |
 | 503 | `Unavailable`, `AuditUnavailable` |
 
 ## CLI
@@ -59,13 +90,14 @@ specter describe KIND NAME                           status, conditions, recent 
 specter delete KIND NAME [--delete-data]             --delete-data: also what a workspace holds
 
 specter run TEAM "request" [--param K=V] [--follow]  start a run and stream progress
-specter run list | show [--follow] | pause | resume | cancel
+specter run list [--all-projects] | show [--follow] | pause | resume | cancel
 specter run update RUN [--now] [--to-revision N]     move a run to other revisions
 specter run budget RUN --tokens N                    raise a limit
 specter task list RUN | show RUN/TASK | cancel RUN/TASK
 specter task resume RUN/TASK "text"                  give a blocked task what it needs
 specter agent list | pause | resume | stop
 specter agent transcript AGENT [--task NAME] [--follow]
+specter agent message AGENT "text"                   tell an agent something; it does not answer
 specter contacts AGENT [WORD]                        whom an agent may message now
 specter graph TEAM [--indirect]                      show hierarchy and every information path
 specter can-send FROM TO KIND [TYPE]                 explain which rule decides
@@ -93,7 +125,7 @@ specter token create | list | revoke
 specter keys list | rotate | revoke
 ```
 
-`--follow` ends with the run, and with an error if the run failed. In an [interactive](05-coordination.md#working-without-people) team it also ends with an error when nothing in the run can go on by itself. It names each task or agent that needs help, the reason, and the command to use. `specter agent pause` holds until `specter agent resume`; resuming the whole run does not lift it.
+`--follow` ends with the run, and with an error if the run failed. In an [interactive](05-coordination.md#working-without-people) team it also ends with an error when nothing in the run can go on by itself. It names each task or agent that needs help, the reason, and the command to use. `specter agent pause` holds until `specter agent resume`; resuming the whole run does not lift it. Following a transcript ends with the run too. Both go on by themselves after a break, also if `specterd` was restarted.
 
 A first run should look like this:
 

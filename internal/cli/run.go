@@ -6,11 +6,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"specter/api"
 	"strconv"
 	"strings"
 	"time"
 
+	"specter/api"
+	"specter/client"
 	"specter/internal/spec"
 )
 
@@ -120,8 +121,12 @@ func (c *cli) getRun(run string) (*api.Run, error) {
 }
 
 func (c *cli) runList(args []string) error {
-	if _, err := c.parse(args, "only flags", 0, 0, nil); err != nil {
+	var everywhere bool
+	if _, err := c.parse(args, "only flags", 0, 0, func(f *flag.FlagSet) { f.BoolVar(&everywhere, "all-projects", false, "") }); err != nil {
 		return err
+	}
+	if everywhere {
+		return c.runListAll()
 	}
 	p, err := c.here()
 	if err != nil {
@@ -138,6 +143,35 @@ func (c *cli) runList(args []string) error {
 			phase += " (paused)"
 		}
 		rows = append(rows, []string{o.Metadata.Name, phase, fmt.Sprint(o.Status.Used.Tokens), ago(o.Metadata.UpdatedAt)})
+	}
+	c.table(rows)
+	return nil
+}
+
+func (c *cli) runListAll() error {
+	if err := c.connect(); err != nil {
+		return err
+	}
+	rows := [][]string{{"PROJECT", "NAME", "TEAM", "PHASE", "TASKS", "TOKENS", "STARTED"}}
+	for f := (client.RunFilter{Limit: 500}); ; {
+		page, err := c.client.ListAllRuns(ctx, f)
+		if err != nil {
+			return err
+		}
+		for _, r := range page.Items {
+			phase := r.Phase
+			if r.Paused {
+				phase += " (paused)"
+			}
+			tasks := fmt.Sprintf("%d/%d", r.Tasks.Ended, r.Tasks.Total)
+			if r.Tasks.Blocked > 0 {
+				tasks += fmt.Sprintf(", %d blocked", r.Tasks.Blocked)
+			}
+			rows = append(rows, []string{r.Project, r.Name, r.Team, phase, tasks, fmt.Sprint(r.Used.Tokens), ago(r.CreatedAt)})
+		}
+		if f.After = page.Next; f.After == "" {
+			break
+		}
 	}
 	c.table(rows)
 	return nil
@@ -395,34 +429,75 @@ func failure(s *api.RunStatus) error {
 
 // follow prints each change until the run ends, or cannot go on by itself.
 func (c *cli) follow(run string) error {
-	p := progress{}
-	stuck := 0
-	for {
-		o, err := c.getRun(run)
-		if err != nil {
-			return err
-		}
-		s := &o.Status
-		for _, line := range p.changes(s) {
+	n, err := name(run)
+	if err != nil {
+		return err
+	}
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	states, ended := make(chan *api.RunStatus), make(chan error, 1)
+	go func() {
+		ended <- p.WatchRun(ctx, n, client.WatchOptions{}, func(e api.RunEvent) error {
+			switch {
+			case e.Type == api.EventDeleted:
+				return fmt.Errorf("%s was deleted", n)
+			case e.Run == nil:
+				return nil
+			}
+			select {
+			case states <- &e.Run.Status:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	seen := progress{}
+	show := func(s *api.RunStatus) {
+		for _, line := range seen.changes(s) {
 			fmt.Fprintln(c.out, line)
 		}
-		switch {
-		case s.Phase == "Succeeded":
-			c.printResult(s)
-			return nil
-		case s.Phase != "Running" && s.Phase != "Pending":
-			return failure(s)
-		case s.Paused:
-			return fmt.Errorf("%s is paused. Continue it with `specter run resume %s`", s.Name, s.Name)
-		}
-		if err := cannotGoOn(s); err == nil {
-			stuck = 0
-		} else if stuck++; stuck > 3 { // the controller may be about to move it
+	}
+	var quiet <-chan time.Time // runs only while nothing seems to go on
+	for {
+		select {
+		case err := <-ended:
 			return err
+		case s := <-states:
+			show(s)
+			switch {
+			case s.Phase == "Succeeded":
+				c.printResult(s)
+				return nil
+			case runEnded(s.Phase):
+				return failure(s)
+			case s.Paused:
+				return fmt.Errorf("%s is paused. Continue it with `specter run resume %s`", s.Name, s.Name)
+			}
+			if quiet = nil; cannotGoOn(s) != nil { // the controller may be about to move it
+				quiet = time.After(time.Second)
+			}
+		case <-quiet:
+			// The connection may have been lost meanwhile, so what was told
+			// last is not enough.
+			quiet = time.After(time.Second)
+			o, err := p.GetRun(ctx, n)
+			if err != nil || runEnded(o.Status.Phase) {
+				continue // the watch will tell
+			}
+			if err := cannotGoOn(&o.Status); err != nil {
+				show(&o.Status)
+				return err
+			}
 		}
-		time.Sleep(300 * time.Millisecond)
 	}
 }
+
+func runEnded(phase string) bool { return phase != "Running" && phase != "Pending" }
 
 func (c *cli) runBudget(args []string) error {
 	var b spec.Budget

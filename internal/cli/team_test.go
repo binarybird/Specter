@@ -1,19 +1,28 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"specter/api"
 	"specter/internal/apitest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"specter/internal/control"
 	"specter/internal/db/dbtest"
+	"specter/internal/model"
 	"specter/internal/server"
+	"specter/internal/spec"
 )
 
 const smallTeam = "../spec/testdata/small-team.yaml"
@@ -207,6 +216,190 @@ func TestFollowStopsWhenStuck(t *testing.T) {
 	c := startTeam(t, members+"  plan:\n    - {name: a, assignee: writer, input: A}\n")
 	block(t, c, "r1/writer-0", "No pen")
 	want(t, specter("run", "show", "r1", "--follow"), 1, "  a  Blocked: No pen  r1/writer-0", "specter task resume r1/a")
+}
+
+// counted puts a counter between the commands and their server.
+func counted(t *testing.T) func() []string {
+	t.Helper()
+	to, err := url.Parse(os.Getenv("SPECTER_SERVER"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var all []string
+	proxy := httputil.NewSingleHostReverseProxy(to)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		all = append(all, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(s.Close)
+	t.Setenv("SPECTER_SERVER", s.URL)
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(all)
+	}
+}
+
+// background runs a command, and gives what it has printed so far.
+func background(args ...string) (printed func() string, done chan int) {
+	var mu sync.Mutex
+	var b bytes.Buffer
+	w := writes(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return b.Write(p)
+	})
+	done = make(chan int, 1)
+	go func() { done <- Main(args, strings.NewReader(""), w, w) }()
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return b.String()
+	}, done
+}
+
+type writes func([]byte) (int, error)
+
+func (w writes) Write(p []byte) (int, error) { return w(p) }
+
+func until(t *testing.T, printed func() string, text string) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !strings.Contains(printed(), text); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never printed %q:\n%s", text, printed())
+		}
+	}
+}
+
+func ends(t *testing.T, printed func() string, done chan int, code int) {
+	t.Helper()
+	select {
+	case got := <-done:
+		if got != code {
+			t.Errorf("returned %d, want %d:\n%s", got, code, printed())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("it does not end:\n%s", printed())
+	}
+}
+
+func TestFollowWatches(t *testing.T) {
+	startTeam(t, planned)
+	requests := counted(t)
+	printed, done := background("run", "show", "r1", "--follow")
+	until(t, printed, "build  Running")
+	want(t, specter("agent", "pause", "r1/checker-0"), 0)
+	until(t, printed, "r1/checker-0  Paused: PausedByOperator")
+	want(t, specter("run", "cancel", "r1"), 0)
+	ends(t, printed, done, 1)
+	if got := printed(); !strings.HasPrefix(got, "r1  Running\n  root  Pending  lead\n  build  Running  r1/writer-0\n  test  Pending  checker\n") || !strings.Contains(got, "r1 did not succeed: Cancelled") || strings.Count(got, "build  Running") != 1 {
+		t.Errorf("%s", got)
+	}
+	watches := 0
+	for _, r := range requests() {
+		if strings.Contains(r, "GET") {
+			watches++
+		}
+	}
+	if watches != 1 {
+		t.Errorf("%q", requests())
+	}
+	want(t, specter("run", "show", "none", "--follow"), 1, "none")
+}
+
+func TestFollowPausedRun(t *testing.T) {
+	startTeam(t, planned)
+	printed, done := background("run", "show", "r1", "--follow")
+	until(t, printed, "build  Running")
+	want(t, specter("run", "pause", "r1"), 0)
+	ends(t, printed, done, 1)
+	until(t, printed, "r1 is paused. Continue it with `specter run resume r1`")
+}
+
+// says adds replies to the transcript of a task's agent.
+func says(t *testing.T, c *control.Control, address string, texts ...string) {
+	t.Helper()
+	ctx := context.Background()
+	wanted, err := c.Wanted(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range wanted {
+		if w.Address != address {
+			continue
+		}
+		a, err := c.StartAgent(ctx, w.AgentUID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := control.AgentRef{UID: a.AgentUID, Epoch: a.Epoch}
+		work, err := c.Work(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range texts {
+			r, err := c.Reserve(ctx, ref, work.Conversations[0].UID, spec.Budget{Turns: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.CommitReply(ctx, ref, r.ID, nil, nil, model.Message{Role: "assistant", Text: text}, nil, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+	t.Fatalf("%s is not running", address)
+}
+
+func TestTranscriptFollow(t *testing.T) {
+	c := startTeam(t, planned)
+	says(t, c, "r1/writer-0", "First.")
+	printed, done := background("agent", "transcript", "r1/writer-0", "--follow")
+	until(t, printed, "First.")
+	says(t, c, "r1/writer-0", "Second.")
+	until(t, printed, "Second.")
+	says(t, c, "r1/writer-0", "Last.")
+	want(t, specter("run", "cancel", "r1"), 0) // at once, so that the last may not have been told yet
+	ends(t, printed, done, 0)
+	if got, all := printed(), specter("agent", "transcript", "r1/writer-0").out; got != all || strings.Count(got, "=== task build") != 1 || !strings.Contains(got, "Last.") {
+		t.Errorf("followed:\n%s\nshown:\n%s", got, all)
+	}
+	want(t, specter("agent", "transcript", "r1/writer-0", "--follow"), 0, "Last.") // of a run that has ended
+	want(t, specter("agent", "transcript", "r1/writer-0", "--follow", "--task", "other"), 1, "no conversation about a task other")
+	want(t, specter("agent", "transcript", "r1/writer-9", "--follow"), 1, "writer-9")
+}
+
+func TestRunListAll(t *testing.T) {
+	c := startTeam(t, planned)
+	block(t, c, "r1/writer-0", "No pen")
+	b, _ := os.ReadFile(smallTeam)
+	path := filepath.Join(t.TempDir(), "other.yaml")
+	os.WriteFile(path, []byte(strings.ReplaceAll(string(b)+"---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r2}\nspec: {teamRef: small, task: {input: {text: Say hello}}}\n", "metadata: {", "metadata: {project: other, ")), 0o600)
+	want(t, specter("apply", "-f", path), 0)
+	want(t, specter("run", "pause", "r2", "--project", "other"), 0)
+	r := specter("run", "list", "--all-projects")
+	want(t, r, 0)
+	var got []string
+	for _, l := range strings.Split(strings.TrimSpace(r.out), "\n") {
+		f := strings.Fields(l)
+		got = append(got, strings.Join(f[:len(f)-min(len(f), 2)], " "))
+	}
+	if all := strings.Join(got, "|"); !strings.HasPrefix(r.out, "PROJECT  NAME  TEAM   PHASE") || len(got) != 3 || !strings.HasPrefix(got[1], "other r2 small Running (paused) 0/") || !strings.HasPrefix(got[2], "default r1 small Running 0/3, 1 blocked") {
+		t.Errorf("%s\n%s", all, r.out)
+	}
+}
+
+func TestAgentMessage(t *testing.T) {
+	c := startTeam(t, planned)
+	block(t, c, "r1/writer-0", "No pen")
+	want(t, specter("agent", "message", "r1/writer-0", "Use a pencil."), 0, "r1/writer-0 has m1, about task build")
+	want(t, specter("agent", "message", "r1/checker-0", "Get ready."), 0, "r1/checker-0 has m2\n")
+	want(t, specter("task", "list", "r1"), 0, "build  Running")
+	want(t, specter("agent", "message", "r1/writer-0", " "), 1, "say something")
+	want(t, specter("agent", "message", "r1/writer-0"), 2)
 }
 
 func TestParams(t *testing.T) {

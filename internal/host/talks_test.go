@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,7 +16,6 @@ import (
 	"specter/api"
 	"specter/internal/control"
 	"specter/internal/model"
-	"specter/internal/spec"
 )
 
 // second gives the run's agent another task, as a plan would.
@@ -207,30 +207,11 @@ func TestMessageWhileBlocking(t *testing.T) {
 	}
 }
 
-// holding gives no reply until it is let go.
-type holding struct {
-	model.Provider
-	let chan struct{}
-}
-
-func (h holding) Call(ctx context.Context, q model.Request) (model.Message, *model.Usage, error) {
-	select {
-	case <-h.let:
-	case <-ctx.Done():
-		return model.Message{}, nil, ctx.Err()
-	}
-	return h.Provider.Call(ctx, q)
-}
-
 // What the operator says is read, and no run waits for the operator because of it.
 func TestOperatorMessageUnattended(t *testing.T) {
-	let := make(chan struct{})
+	var let atomic.Bool
 	r := startSmall(t, "  - {match: You are r1/lead-0, text: Thinking.}\n"+done+"  - {match: You are r1/writer-0, text: Noted.}\n", alone+"  entrypoint: lead\n"+crew, func(o *Options) {
-		made := o.Providers
-		o.Providers = func(e spec.ModelEndpoint) (model.Provider, error) {
-			p, err := made(e)
-			return holding{p, let}, err
-		}
+		o.Providers = heldBack(o, func(model.Request) bool { return !let.Load() })
 	})
 	r.until("working", func(s *control.RunStatus) bool {
 		return slices.ContainsFunc(s.Agents, func(a api.AgentStatus) bool { return a.Address == "r1/lead-0" && a.State == "Active" })
@@ -240,7 +221,7 @@ func TestOperatorMessageUnattended(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	close(let)
+	let.Store(true)
 	r.succeeds()
 	if q := r.asked("r1/lead-0"); !strings.Contains(textOf(q[len(q)-1]), "The operator says:\nAnything new?") {
 		t.Errorf("it does not know: %s", textOf(q[len(q)-1]))

@@ -198,10 +198,14 @@ func TestDataFolderFromM3(t *testing.T) {
 	}
 }
 
-const undoM4 = `DROP TABLE tool_calls, tool_definitions, image_digests, secret_values, secret_versions; ALTER TABLE agents DROP COLUMN message; ALTER TABLE turns DROP COLUMN images;
+const undoM4 = undoC1b + `DROP TABLE tool_calls, tool_definitions, image_digests, secret_values, secret_versions; ALTER TABLE agents DROP COLUMN message; ALTER TABLE turns DROP COLUMN images;
 	ALTER TABLE conversations DROP COLUMN view_from, DROP COLUMN context_tokens, DROP COLUMN edits;
 	ALTER TABLE runs DROP COLUMN interactive; ALTER TABLE tasks DROP COLUMN blocks; ALTER TABLE agents DROP COLUMN paused_at;
 	DROP TABLE message_failures, escalations; DROP INDEX inbox_reply_to; ALTER TABLE inbox DROP COLUMN rule, DROP COLUMN resend_of, DROP COLUMN dead_at, DROP COLUMN closed_by; `
+
+// Without the functions, their triggers are gone too.
+const undoC1b = `DROP FUNCTION object_changed, uid_changed, run_uid_changed, run_changed, timer_changed, review_changed, record_edited CASCADE; DROP FUNCTION note_change;
+	DROP TABLE changes, changes_forgotten; ALTER TABLE turns DROP COLUMN xid; DROP INDEX runs_newest; `
 
 // inDatabase runs SQL in the database of a specterd that has stopped.
 func inDatabase(t *testing.T, data, sql string) {

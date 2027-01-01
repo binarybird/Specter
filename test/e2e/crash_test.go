@@ -3,10 +3,12 @@ package e2e
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -243,5 +245,51 @@ func TestKillWhileWaiting(t *testing.T) {
 	transcript := d.request("GET", run+"/agents/lead-0/transcript", "")
 	if n := strings.Count(transcript, "Blue is the answer to m1"); n != 1 || strings.Contains(transcript, "m2") {
 		t.Errorf("the answer appears %d times: %s", n, transcript)
+	}
+}
+
+// A command that follows a run outlives a crash of specterd.
+func TestFollowThroughKill(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	script := filepath.Join(data, "script.yaml")
+	os.WriteFile(script, []byte(`replies:
+  - {match: You are r1/lead-0, toolCalls: [{name: ask, args: {to: writer, text: "Which color?"}}]}
+  - {match: You are r1/writer, delay: 2s, toolCalls: [{name: reply, args: {message: $message, text: Blue is the answer to $message}}]}
+  - {match: You are r1/writer, text: Answered.}
+  - {match: [You are r1/lead-0, Blue is the answer to m1], toolCalls: [{name: task_complete, args: {text: Survived.}}]}
+`), 0o600)
+	b, _ := os.ReadFile("../../internal/spec/testdata/small-team.yaml")
+	team := filepath.Join(data, "team.yaml")
+	os.WriteFile(team, append(b, "---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: small, task: {input: {text: Say hello}}}\n"...), 0o600)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	d := specterd(t, data, script, "--listen", l.Addr().String()) // the same address after the crash
+	specter := func(args ...string) *exec.Cmd {
+		c := exec.Command(filepath.Join(bin, "specter"), args...)
+		c.Env = append(os.Environ(), "SPECTER_SERVER="+d.url, "SPECTER_TOKEN="+d.token)
+		return c
+	}
+	if out, err := specter("apply", "-f", team).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	follow := specter("run", "show", "r1", "--follow")
+	var out bytes.Buffer
+	follow.Stdout, follow.Stderr = &out, &out
+	if err := follow.Start(); err != nil {
+		t.Fatal(err)
+	}
+	d.until("/v1/projects/default/teamruns/r1", `"turns":2`)
+	d.cmd.Process.Kill()
+	d.cmd.Wait()
+	d = d.again(data)
+	defer d.stop()
+	timer := time.AfterFunc(60*time.Second, func() { follow.Process.Kill() })
+	defer timer.Stop()
+	if err := follow.Wait(); err != nil || !strings.HasPrefix(out.String(), "r1  Running\n") || strings.Count(out.String(), "r1  Running\n") != 1 || !strings.Contains(out.String(), "r1  Succeeded") || !strings.Contains(out.String(), "Survived.") {
+		t.Errorf("%v:\n%s", err, &out)
 	}
 }

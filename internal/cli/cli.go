@@ -24,7 +24,7 @@ specter get KIND [NAME] [-o yaml]                    show objects
 specter delete KIND NAME [--delete-data]             --delete-data: also what a workspace holds
 
 specter run TEAM "request" [--param K=V] [--follow]  start a run
-specter run list
+specter run list [--all-projects]
 specter run show RUN [--follow]
 specter run pause | resume | cancel RUN
 specter run budget RUN [--tokens N] [--cached-tokens N] [--turns N] [--active-time 1h]
@@ -33,7 +33,8 @@ specter task show | cancel RUN/TASK
 specter task resume RUN/TASK "text"                  give a blocked task what it needs
 specter agent list RUN
 specter agent pause | resume AGENT                   AGENT is RUN/MEMBER-N
-specter agent transcript AGENT [--task NAME]         an agent's conversations
+specter agent transcript AGENT [--task NAME] [--follow]   an agent's conversations
+specter agent message AGENT "text"                   tell an agent something; it does not answer
 specter contacts AGENT [WORD]                        whom an agent may message
 specter can-send AGENT TO KIND [TYPE]                whether it may send a message, and by which rule
 specter dead-letters list [--run RUN]                messages that were accepted and then failed
