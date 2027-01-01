@@ -72,8 +72,8 @@ func history(ctx context.Context, c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	all, err := c.control.ViewHistory(ctx, c.by, l)
-	return listOf(all), err
+	all, more, err := c.control.ViewHistory(ctx, c.by, l)
+	return pageOf(all, more), err
 }
 
 func diff(ctx context.Context, c *call) (any, error) {

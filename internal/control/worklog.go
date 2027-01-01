@@ -21,6 +21,7 @@ const (
 // WorkItem is a piece of work that a task has claimed or finished.
 type WorkItem struct {
 	api.WorkItem
+	Yours bool `json:"yours,omitempty"` // claimed by the task that asks
 
 	key string
 }

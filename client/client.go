@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +27,7 @@ import (
 
 const (
 	defaultServer = "http://127.0.0.1:7070"
-	attempts      = 4
+	attempts      = 6 // over 12 seconds, in which a server can start again
 )
 
 type Client struct {
@@ -64,9 +65,14 @@ func FromEnv() (*Client, error) {
 	if local == "" {
 		local = defaultServer
 	}
-	server, token := strings.TrimRight(os.Getenv("SPECTER_SERVER"), "/"), os.Getenv("SPECTER_TOKEN")
+	env := os.Getenv("SPECTER_TOKEN")
+	server, token := strings.TrimRight(os.Getenv("SPECTER_SERVER"), "/"), env
 	if server == "" {
 		server = local
+		// The folder may have come with somebody's files, and say anything.
+		if u, err := url.Parse(local); env != "" && (err != nil || u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()) {
+			return nil, fmt.Errorf("the %s folder here names the server %s, which is not on this machine. To send it the token in SPECTER_TOKEN, set SPECTER_SERVER too", Folder, local)
+		}
 	}
 	// The local server's token must not be sent to another one.
 	if token == "" && server == local {
@@ -96,6 +102,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, into any) er
 	}
 	key := rand.Text()
 	var err error
+	arrived := false // whether any attempt may have reached the server
 	for n := range attempts {
 		if n > 0 {
 			select {
@@ -105,20 +112,39 @@ func (c *Client) Do(ctx context.Context, method, path string, body, into any) er
 			}
 		}
 		var again bool
-		if again, err = c.once(ctx, method, path, key, sent, into); !again {
+		again, err = c.once(ctx, method, path, key, sent, into)
+		if errors.As(err, new(unreachable)) {
+			again = arrived
+		} else {
+			arrived = true
+		}
+		if !again {
 			return err
 		}
+	}
+	if api.Code(err) == "" && method != http.MethodGet {
+		return fmt.Errorf("%w. It is not known whether the change was made", err)
 	}
 	return err
 }
 
+// unreachable is the error of a request that was not sent.
+type unreachable struct{ server string }
+
+func (u unreachable) Error() string {
+	return "Cannot reach Specter at " + u.server + ". Is `specterd dev` running?"
+}
+
 // send sends content of any size, once.
-func (c *Client) send(ctx context.Context, path string, content io.Reader, into any) error {
+func (c *Client) send(ctx context.Context, path, key string, content io.Reader, into any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.server+path, content)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-tar")
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
 	res, err := c.answer(&c.slow, req)
 	if err != nil {
 		return err
@@ -169,14 +195,14 @@ func (c *Client) stream(ctx context.Context, path string, line func(json.RawMess
 // answer sends a request, and turns a refusal into an error.
 func (c *Client) answer(by *http.Client, req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	if req.Method != http.MethodGet {
+	if req.Method != http.MethodGet && req.Header.Get("Idempotency-Key") == "" {
 		req.Header.Set("Idempotency-Key", rand.Text())
 	}
 	res, err := by.Do(req)
 	if err != nil {
 		var op *net.OpError
 		if errors.As(err, &op) && op.Op == "dial" {
-			return nil, fmt.Errorf("Cannot reach Specter at %s. Is `specterd dev` running?", c.server)
+			return nil, unreachable{c.server}
 		}
 		return nil, fmt.Errorf("no answer from Specter at %s: %w", c.server, err)
 	}
@@ -204,7 +230,7 @@ func (c *Client) once(ctx context.Context, method, path, key string, body []byte
 	if err != nil {
 		var op *net.OpError
 		if errors.As(err, &op) && op.Op == "dial" {
-			return false, fmt.Errorf("Cannot reach Specter at %s. Is `specterd dev` running?", c.server)
+			return false, unreachable{c.server}
 		}
 		return ctx.Err() == nil, fmt.Errorf("no answer from Specter at %s: %w", c.server, err)
 	}

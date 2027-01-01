@@ -100,15 +100,18 @@ func (c *cli) listDeadLetters(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(all) == 0 {
+	if len(all.Items) == 0 {
 		fmt.Fprintln(c.out, "There are no dead letters.")
 		return nil
 	}
 	rows := [][]string{{"MESSAGE", "KIND", "FROM", "TO", "REASON", "WHEN", "STATE"}}
-	for _, d := range all {
+	for _, d := range all.Items {
 		rows = append(rows, []string{d.Run + "/" + d.ID, d.Kind, d.From, d.To, d.Reason, ago(d.At), d.ClosedBy})
 	}
 	c.table(rows)
+	if all.More {
+		fmt.Fprintf(c.err, "Only the newest %d are shown. See those of one run with --run.\n", len(all.Items))
+	}
 	fmt.Fprintln(c.out, "\nRead one with `specter dead-letters show MESSAGE`.")
 	return nil
 }

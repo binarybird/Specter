@@ -16,10 +16,11 @@ import (
 
 const (
 	deadLettersKept = 14 * 24 * time.Hour
-	maxDeadLetters  = 500
 	resent          = "resent"
 	discarded       = "discarded"
 )
+
+var maxDeadLetters = 500 // fewer in tests
 
 // DeadLetter is a message that was accepted and then failed.
 type DeadLetter struct {
@@ -36,7 +37,7 @@ func deadLetters(ctx context.Context, q queryer, where string, args ...any) ([]D
 			i.id, f.uid, a.uid, i.from_conversation, i.thread, i.depth
 		FROM inbox i JOIN objects o ON o.uid = i.run_uid JOIN agents f ON f.uid = i.from_agent JOIN agents a ON a.uid = i.to_agent
 		WHERE i.state = 'dead' AND i.dead_at > now() - $1::interval AND `+where+` ORDER BY i.dead_at DESC, i.number DESC LIMIT $2) newest ORDER BY dead_at, number`,
-		append([]any{deadLettersKept, maxDeadLetters}, args...)...)
+		append([]any{deadLettersKept, maxDeadLetters + 1}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -53,13 +54,17 @@ func deadLetters(ctx context.Context, q queryer, where string, args ...any) ([]D
 	})
 }
 
-// DeadLetters lists a project's, or those of one run, without their content.
-func (c *Control) DeadLetters(ctx context.Context, project, run string) ([]DeadLetter, error) {
+// DeadLetters lists a project's, or those of one run, without their content. If
+// there are more, they are older.
+func (c *Control) DeadLetters(ctx context.Context, project, run string) (newest []DeadLetter, more bool, err error) {
 	all, err := deadLetters(ctx, c.db, `o.project = $3 AND ($4 = '' OR o.name = $4)`, project, run)
 	for i := range all {
 		all[i].Text, all[i].Data = "", nil
 	}
-	return all, err
+	if more = len(all) > maxDeadLetters; more {
+		all = all[1:]
+	}
+	return all, more, err
 }
 
 func deadLetter(ctx context.Context, q queryer, run Run, number int64) (DeadLetter, error) {

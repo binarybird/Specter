@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"specter/client"
 	"specter/internal/spec"
 )
 
@@ -312,7 +313,7 @@ func (c *cli) canSend(args []string) error {
 	if err != nil {
 		return err
 	}
-	d, err := p.CanSend(ctx, run, agent, rest[1], rest[2], typ)
+	d, err := p.CanSend(ctx, run, client.Sending{From: agent, To: rest[1], Kind: rest[2], Type: typ})
 	if err != nil {
 		return err
 	}

@@ -179,10 +179,17 @@ func (p *Project) SetRunBudget(ctx context.Context, name string, b api.Budget) e
 	return p.post(ctx, b, nil, runs, name, "budget")
 }
 
-// CanSend says whether an agent may send a message of a kind, ask or tell, to
-// another. Without a type, it is about text.
-func (p *Project) CanSend(ctx context.Context, run, from, to, kind, typ string) (*api.Decision, error) {
-	return read[api.Decision](ctx, p, query("from", from, "to", to, "kind", kind, "type", typ), runs, run, "can-send")
+// Sending is a message that an agent might send.
+type Sending struct {
+	From string // an agent, such as lead-0
+	To   string // an agent, member or group
+	Kind string // ask or tell
+	Type string // text if empty
+}
+
+// CanSend says whether an agent may send a message, and which rule decides.
+func (p *Project) CanSend(ctx context.Context, run string, s Sending) (*api.Decision, error) {
+	return read[api.Decision](ctx, p, query("from", s.From, "to", s.To, "kind", s.Kind, "type", s.Type), runs, run, "can-send")
 }
 
 // Agents and tasks
@@ -217,9 +224,9 @@ func (p *Project) ResumeTask(ctx context.Context, run, task, text string) error 
 
 // Messages
 
-// ListDeadLetters lists those of one run, or of all if run is empty.
-func (p *Project) ListDeadLetters(ctx context.Context, run string) ([]api.DeadLetter, error) {
-	return list[api.DeadLetter](ctx, p, query("run", run), "deadletters")
+// ListDeadLetters lists the newest of one run, or of all if run is empty.
+func (p *Project) ListDeadLetters(ctx context.Context, run string) (*api.Page[api.DeadLetter], error) {
+	return read[api.Page[api.DeadLetter]](ctx, p, query("run", run), "deadletters")
 }
 
 // GetDeadLetter reads a dead letter, such as m12.
@@ -266,25 +273,28 @@ func (p *Project) ReadFile(ctx context.Context, workspace, path string, v View, 
 
 type PushOptions struct {
 	Message string
-	Delete  bool // also the files that are not in content
+	Delete  bool   // also the files that are not in content
+	Key     string // any new random value. A push that is repeated with its key happens once
 }
 
-// PushFiles adds and changes files. content is a tar file. It is sent once, so
-// after an unclear error, look at the history before sending it again.
+// PushFiles adds and changes files. content is a tar file. It is sent once. To
+// be able to send it again after an unclear error, choose a Key.
 func (p *Project) PushFiles(ctx context.Context, workspace string, content io.Reader, o PushOptions) (*api.Pushed, error) {
 	path, err := p.path(workspaces, workspace, "files")
 	if err != nil {
 		return nil, err
 	}
 	out := new(api.Pushed)
-	if err := p.client.send(ctx, withQuery(path, query("message", o.Message, "delete", yes(o.Delete))), content, out); err != nil {
+	if err := p.client.send(ctx, withQuery(path, query("message", o.Message, "delete", yes(o.Delete))), o.Key, content, out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (p *Project) GetHistory(ctx context.Context, workspace string, v View) ([]api.Commit, error) {
-	return list[api.Commit](ctx, p, v.query(), workspaces, workspace, "history")
+// GetHistory lists the newest changes. For older ones, ask again with the last
+// as v.Commit, which comes first in the answer.
+func (p *Project) GetHistory(ctx context.Context, workspace string, v View) (*api.Page[api.Commit], error) {
+	return read[api.Page[api.Commit]](ctx, p, v.query(), workspaces, workspace, "history")
 }
 
 type DiffOptions struct {
@@ -385,10 +395,16 @@ func (p *Project) TestToolServer(ctx context.Context, server string, progress fu
 type AuditFilter struct {
 	Run, Task, Action, Actor, Outcome string
 	Since, Until                      string // a time such as 2026-01-31T09:00:00Z, or an age such as 2h
+	After                             int64  // the Sequence of the last entry of the page before
 }
 
-func (p *Project) ListAudit(ctx context.Context, f AuditFilter) ([]api.AuditEntry, error) {
-	return list[api.AuditEntry](ctx, p, query("run", f.Run, "task", f.Task, "action", f.Action, "actor", f.Actor, "outcome", f.Outcome, "since", f.Since, "until", f.Until), "audit")
+// ListAudit lists entries, oldest first.
+func (p *Project) ListAudit(ctx context.Context, f AuditFilter) (*api.Page[api.AuditEntry], error) {
+	after := ""
+	if f.After != 0 {
+		after = strconv.FormatInt(f.After, 10)
+	}
+	return read[api.Page[api.AuditEntry]](ctx, p, query("after", after, "run", f.Run, "task", f.Task, "action", f.Action, "actor", f.Actor, "outcome", f.Outcome, "since", f.Since, "until", f.Until), "audit")
 }
 
 func (p *Project) GetAuditEntry(ctx context.Context, id string) (*api.AuditEntry, error) {

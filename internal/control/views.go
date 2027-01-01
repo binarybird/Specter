@@ -17,7 +17,7 @@ import (
 // What users may see of a workspace: all of it. Without a run, that is what
 // all runs share. A read that returns content is recorded before it happens.
 
-const shownHistory = 200
+var shownHistory = 200 // shorter in tests
 
 // Looking is a request to see a part of a workspace.
 type Looking struct {
@@ -117,15 +117,17 @@ func (c *Control) ViewFile(ctx context.Context, by Caller, l Looking) (gitrepo.F
 	return f, r, err
 }
 
-func (c *Control) ViewHistory(ctx context.Context, by Caller, l Looking) ([]gitrepo.Entry, error) {
+func (c *Control) ViewHistory(ctx context.Context, by Caller, l Looking) (all []gitrepo.Entry, more bool, err error) {
 	v, run, err := c.openFiles(ctx, &l)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := c.recordRead(ctx, by, l, v.space, run, "history"); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return v.repo.History(ctx, v.commit, v.prefixes, shownHistory)
+	all, err = v.repo.History(ctx, v.commit, v.prefixes, shownHistory+1)
+	all, more = firstOf(all, shownHistory)
+	return all, more, err
 }
 
 const maxShownDiff = 5 << 20

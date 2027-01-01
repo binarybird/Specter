@@ -95,7 +95,7 @@ func TestNoSecretIsStored(t *testing.T) {
 			t.Errorf("a model was sent the value: %+v", q)
 		}
 	}
-	if h, err := r.ViewHistory(ctx, by("history"), control.Looking{Workspace: spec.Key{Project: "default", Kind: "Workspace", Name: "notes"}, Run: "r1"}); err != nil || len(h) != 1 || h[0].Message != "without "+hidden {
+	if h, _, err := r.ViewHistory(ctx, by("history"), control.Looking{Workspace: spec.Key{Project: "default", Kind: "Workspace", Name: "notes"}, Run: "r1"}); err != nil || len(h) != 1 || h[0].Message != "without "+hidden {
 		t.Errorf("%+v %v", h, err)
 	}
 }

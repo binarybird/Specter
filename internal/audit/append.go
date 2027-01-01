@@ -77,8 +77,11 @@ type Filter struct {
 	Until   time.Time `json:"until,omitzero"` // exclusive
 	After   int64     `json:"after,omitempty"`
 	Before  int64     `json:"-"`               // sequence numbers below this one
-	Limit   int       `json:"limit,omitempty"` // default and maximum: 500
+	Limit   int       `json:"limit,omitempty"` // Page by default
 }
+
+// Page is the most entries that people get at once.
+const Page = 500
 
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -88,8 +91,8 @@ var _ querier = (*pgxpool.Pool)(nil)
 
 // List returns entries in log order.
 func List(ctx context.Context, db querier, f Filter) ([]Entry, error) {
-	if f.Limit <= 0 || f.Limit > 500 {
-		f.Limit = 500
+	if f.Limit <= 0 {
+		f.Limit = Page
 	}
 	null := func(t time.Time) *time.Time {
 		if t.IsZero() {

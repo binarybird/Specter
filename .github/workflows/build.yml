@@ -43,10 +43,13 @@ jobs:
       - name: Check that the API only has additions
         if: ${{ github.event_name == 'pull_request' }}
         run: |
-          go vet ./.github/compat && go test ./.github/compat
+          go vet ./.github/compat
+          go test ./.github/compat
           if git cat-file -e HEAD^1:api/openapi.json; then
             git show HEAD^1:api/openapi.json > "$RUNNER_TEMP/openapi.json"
             go run ./.github/compat "$RUNNER_TEMP/openapi.json" api/openapi.json
+          else
+            echo "The branch has no api/openapi.json yet"
           fi
       - name: Test
         run: go test -count=1 -coverpkg=./api/...,./client/...,./internal/...,./cmd/... -coverprofile=coverage.out ./...

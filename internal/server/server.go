@@ -48,7 +48,7 @@ func New(c *control.Control, token string, wake func(), log *slog.Logger, starte
 		mux.HandleFunc(r.pattern, func(w http.ResponseWriter, req *http.Request) { s.serve(w, req, r) })
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
-		fail(w, requestID(req), &control.Error{Code: "NotFound", Message: "this server has no such operation. It may be older than the program that asks", Retry: "no"})
+		fail(w, requestID(req), noSuchOperation())
 	})
 	return s.guard(mux)
 }
@@ -96,7 +96,13 @@ func (s *server) failedLogin(ctx context.Context, id string) {
 func (s *server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	id := requestID(r)
 	c := &call{r, s.control, control.Caller{Actor: admin, OperationKey: r.Header.Get("Idempotency-Key"), RequestID: id}, s.starter}
-	out, err := rt.run(r.Context(), c)
+	var out any
+	var err error
+	if r.Method != http.MethodGet && c.by.OperationKey == "" {
+		err = invalid("a change needs an Idempotency-Key")
+	} else {
+		out, err = rt.run(r.Context(), c)
+	}
 	if err != nil {
 		var known *control.Error
 		if !errors.As(err, &known) && r.Context().Err() == nil {

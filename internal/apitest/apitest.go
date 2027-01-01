@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,15 +21,16 @@ import (
 type operation struct {
 	OperationID string `json:"operationId"`
 	Parameters  []struct {
-		Name string `json:"name"`
-		In   string `json:"in"`
+		Name     string `json:"name"`
+		In       string `json:"in"`
+		Required bool   `json:"required"`
 	} `json:"parameters"`
 	RequestBody struct {
 		Content map[string]media `json:"content"`
 	} `json:"requestBody"`
 	Responses map[string]struct {
-		Description string           `json:"description"`
-		Content     map[string]media `json:"content"`
+		Codes   []string         `json:"x-codes"`
+		Content map[string]media `json:"content"`
 	} `json:"responses"`
 }
 
@@ -125,6 +125,9 @@ func strict(v any) any {
 		}
 		if _, isMap := v["properties"].(map[string]any); isMap && v["type"] == "object" {
 			out["additionalProperties"] = false
+			if all := conditions(v["properties"].(map[string]any)); all != nil {
+				out["allOf"] = all
+			}
 		}
 		return out
 	case []any:
@@ -137,7 +140,27 @@ func strict(v any) any {
 	return v
 }
 
-var code = regexp.MustCompile("`(\\w+)`")
+// conditions says in JSON Schema what x-by-kind means: each kind has its own
+// schema, and others do not have the field.
+func conditions(properties map[string]any) (all []any) {
+	type object = map[string]any
+	for name, p := range properties {
+		p, _ := p.(object)
+		kinds, _ := p["x-by-kind"].(object)
+		if kinds == nil {
+			continue
+		}
+		var known []any
+		for kind, ref := range kinds {
+			known = append(known, kind)
+			all = append(all, object{"if": object{"properties": object{"kind": object{"const": kind}}},
+				"then": object{"properties": object{name: object{"$ref": ref}}}})
+		}
+		all = append(all, object{"if": object{"not": object{"properties": object{"kind": object{"enum": known}}}},
+			"then": object{"not": object{"required": []any{name}}}})
+	}
+	return all
+}
 
 // Check says how an exchange differs from the file.
 func Check(r *http.Request, sent []byte, status int, header http.Header, body []byte) error {
@@ -168,7 +191,7 @@ func Check(r *http.Request, sent []byte, status int, header http.Header, body []
 	if status != http.StatusOK {
 		var e api.Error
 		json.Unmarshal(body, &e)
-		if !slices.ContainsFunc(code.FindAllStringSubmatch(answer.Description, -1), func(m []string) bool { return m[1] == e.Code }) {
+		if !slices.Contains(answer.Codes, e.Code) {
 			return fmt.Errorf("the file does not name the code %s for status %d", e.Code, status)
 		}
 	}
@@ -187,13 +210,17 @@ func Check(r *http.Request, sent []byte, status int, header http.Header, body []
 	if status != http.StatusOK {
 		return nil // what was sent may be wrong
 	}
+	for _, p := range op.Parameters {
+		if p.Required && (p.In == "query" && !r.URL.Query().Has(p.Name) || p.In == "header" && r.Header.Get(p.Name) == "") {
+			return fmt.Errorf("the file demands %s", p.Name)
+		}
+	}
 	for name := range r.URL.Query() {
-		if !slices.ContainsFunc(op.Parameters, func(p struct {
-			Name string `json:"name"`
-			In   string `json:"in"`
-		}) bool {
-			return p.In == "query" && p.Name == name
-		}) {
+		found := false
+		for _, p := range op.Parameters {
+			found = found || p.In == "query" && p.Name == name
+		}
+		if !found {
 			return fmt.Errorf("the file has no parameter %s", name)
 		}
 	}

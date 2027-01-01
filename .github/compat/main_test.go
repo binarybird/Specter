@@ -7,18 +7,23 @@ import (
 )
 
 const before = `{
+  "security": [{"token": []}],
   "paths": {"/v1/runs": {
     "get": {"operationId": "ListRuns", "parameters": [{"name": "after", "in": "query", "schema": {"type": "string"}}],
-      "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}}}},
+      "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}}, "409": {"x-codes": ["Full", "Gone"]}}},
     "post": {"operationId": "AddRun",
       "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Wish"}}}},
       "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}}}}}},
-  "components": {"schemas": {
+  "components": {"securitySchemes": {"token": {"type": "http", "scheme": "bearer"}}, "schemas": {
     "Run": {"type": "object", "required": ["name"], "properties": {
       "name": {"type": "string", "description": "Its name."}, "size": {"type": "integer"},
       "status": {"anyOf": [{"$ref": "#/components/schemas/State"}, {"type": "string"}]},
+      "spec": {"type": "object", "x-by-kind": {"Role": "#/components/schemas/Role"}},
+      "detail": {"type": "object", "x-by-kind": {"Role": "#/components/schemas/Detail"}},
       "parts": {"type": "array", "items": {"$ref": "#/components/schemas/Run"}},
       "labels": {"type": "object", "additionalProperties": {"type": "string"}}}},
+    "Role": {"type": "object", "properties": {"prompt": {"type": "string"}}},
+    "Detail": {"type": "object", "properties": {"phase": {"type": "string"}}},
     "State": {"type": "object", "properties": {"paused": {"type": "boolean"}}},
     "Wish": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "size": {"type": "integer"}}}}}
 }`
@@ -34,6 +39,15 @@ func TestCompare(t *testing.T) {
 		"may be left out now": {`"required": ["text"]`, `"required": []`, ""},
 		"a new choice":        {`{"type": "string"}]`, `{"type": "string"}, {"type": "integer"}]`, ""},
 
+		"a definition": {`"prompt"`, `"text"`, ""}, // has its own version
+		"a new kind":   {`"#/components/schemas/Detail"}`, `"#/components/schemas/Detail", "Team": "#/components/schemas/State"}`, ""},
+		"a new code":   {`["Full"`, `["New", "Full"`, ""},
+
+		"no code":              {`["Full", `, `[`, "409 Full is gone"},
+		"another sign-in":      {`"bearer"`, `"basic"`, "sign in"},
+		"no token needed":      {`[{"token": []}]`, `[]`, "sign in"},
+		"no kind":              {`"x-by-kind": {"Role": "#/components/schemas/Role"}`, `"x-by-kind": {}`, "spec of a Role"},
+		"deep in a kind":       {`"phase"`, `"state"`, "Detail.phase is gone"},
 		"no address":           {`"/v1/runs"`, `"/v1/teamruns"`, "GET /v1/runs is gone"},
 		"no operation":         {`"post"`, `"put"`, "POST /v1/runs is gone"},
 		"another name":         {`"AddRun"`, `"CreateRun"`, "AddRun"},

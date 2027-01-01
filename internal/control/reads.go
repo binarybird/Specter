@@ -21,22 +21,34 @@ func (c *Control) record(ctx context.Context, by Caller, e audit.Entry) (out aud
 
 // QueryAudit reads the audit log. The read is recorded first, and is not part
 // of its own result.
-func (c *Control) QueryAudit(ctx context.Context, by Caller, f audit.Filter) ([]audit.Entry, error) {
+func (c *Control) QueryAudit(ctx context.Context, by Caller, f audit.Filter) (all []audit.Entry, more bool, err error) {
 	b, err := json.Marshal(f)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var filter map[string]any
 	if err := json.Unmarshal(b, &filter); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	e, err := c.record(ctx, by, audit.Entry{Stream: f.Stream, Action: "audit.queried", Outcome: "succeeded",
 		Target: audit.Target{Kind: "Audit", ID: f.Stream}, Details: map[string]any{"filter": filter}})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f.Before = e.Sequence
-	return audit.List(ctx, c.db, f)
+	most := f.Limit
+	if most <= 0 {
+		most = audit.Page
+	}
+	f.Limit = most + 1
+	all, err = audit.List(ctx, c.db, f)
+	all, more = firstOf(all, most)
+	return all, more, err
+}
+
+// firstOf keeps a page of a list, and says whether there was more.
+func firstOf[T any](all []T, most int) ([]T, bool) {
+	return all[:min(len(all), most)], len(all) > most
 }
 
 // RecordAccess notes a token's creation or a failed sign-in.

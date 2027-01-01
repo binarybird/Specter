@@ -15,7 +15,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
 	"specter/internal/audit"
 	"specter/internal/gitrepo"
 	"specter/internal/secret"
@@ -33,7 +32,8 @@ type Pushed = api.Pushed
 type sentFile struct{ path, name, hash string }
 
 // PushFiles puts the files of a tar stream on main. With remove, files that are
-// not in it are deleted. Sending the same files again changes nothing.
+// not in it are deleted. A repeat with the same key changes nothing, whatever
+// has happened to the files since.
 func (c *Control) PushFiles(ctx context.Context, by Caller, k spec.Key, content io.Reader, message string, remove bool) (Pushed, error) {
 	var p Pushed
 	sp, _, err := c.lookAt(ctx, Looking{Workspace: k})
@@ -70,26 +70,30 @@ func (c *Control) PushFiles(ctx context.Context, by Caller, k spec.Key, content 
 	}
 	defer leave()
 	author := gitrepo.Author{Name: by.Actor.Name}
+	request := []any{k, message, remove}
+	for _, f := range files {
+		request = append(request, f.path, f.hash)
+	}
 	for range attempts {
-		if p, err = c.preparePush(ctx, repo, sp, files, author, message, remove); err != nil || p.From == p.To {
-			return p, err
-		}
-		w := &write{actor: by.Actor, operation: uuid.NewString(), request: by.RequestID}
-		err := c.transact(ctx, w, func() error {
-			if err := w.moveBranch(ctx, sp, "", p.From, p.To, author); err != nil {
-				return err
+		p, err := change(ctx, c, by, "PushFiles", request, false, func(w *write) (Pushed, error) {
+			p, err := c.preparePush(ctx, w, repo, sp, files, author, message, remove)
+			if err != nil || p.From == p.To {
+				return p, err
 			}
-			return w.audit(ctx, audit.Entry{Stream: k.Project, Action: "workspace.pushed", Outcome: "succeeded",
+			if err := w.moveBranch(ctx, sp, "", p.From, p.To, author); err != nil {
+				return p, err
+			}
+			return p, w.audit(ctx, audit.Entry{Stream: k.Project, Action: "workspace.pushed", Outcome: "succeeded",
 				Target:  audit.Target{Kind: "Workspace", ID: sp.uid, Name: sp.name},
 				Details: map[string]any{"from": p.From, "to": p.To, "added": p.Added, "changed": p.Changed, "deleted": p.Deleted}})
 		})
 		if errors.Is(err, errMoved) {
 			continue
 		}
-		if err == nil {
+		if err == nil && p.From != p.To {
 			c.publishBranch(ctx, repo, sp.uid, mainBranch)
 		}
-		return p, wrap(err)
+		return p, err
 	}
 	return p, busyBranch()
 }
@@ -161,9 +165,9 @@ func store(name string, content io.Reader, size int64) (string, error) {
 }
 
 // preparePush writes a commit with what differs from main.
-func (c *Control) preparePush(ctx context.Context, repo *gitrepo.Repo, sp space, files []sentFile, by gitrepo.Author, message string, remove bool) (Pushed, error) {
+func (c *Control) preparePush(ctx context.Context, q queryer, repo *gitrepo.Repo, sp space, files []sentFile, by gitrepo.Author, message string, remove bool) (Pushed, error) {
 	p := Pushed{Files: len(files)}
-	head, err := branchCommit(ctx, c.db, sp.uid, mainBranch)
+	head, err := branchCommit(ctx, q, sp.uid, mainBranch)
 	if err != nil {
 		return p, err
 	}

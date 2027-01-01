@@ -8,7 +8,7 @@ JSON over HTTPS at `/v1/projects/{project}/{kind}/{name}`. It supports get, list
 
 **The version.** `GET /v1/version` gives the version of the server, that of the API (`v1`), and the optional features that this server has. Like everything else, both need a token.
 
-**Changes within `v1`.** Operations, optional parameters, fields, values and error codes may be added. None is removed, renamed or given another type or meaning, and nothing optional becomes required in a request. Clients MUST ignore fields, and accept values, that they do not know. The pipeline compares the file of each pull request with that of `main`. The definitions inside `spec` follow their own version, `v1alpha1`; see [Upgrades](#upgrades).
+**Changes within `v1`.** Operations, optional parameters, fields, values and error codes may be added. None is removed, renamed or given another type or meaning, and nothing optional becomes required in a request. Clients MUST ignore fields, and accept values, that they do not know. The pipeline compares the file of each pull request with that of `main`. The definitions inside `spec` follow their own version, `v1alpha1`, and are not compared; see [Upgrades](#upgrades).
 
 Requests from web pages, which carry an `Origin`, are refused.
 
@@ -18,7 +18,7 @@ Requests from web pages, which carry an `Origin`, are refused.
 - The key, a hash of the request and the outcome are committed with the change and kept for 7 days. The same key and request returns the original outcome. The same key with a different request fails with `IdempotencyConflict`. Keys are separate for each user and host.
 - **Request ID.** The server gives every request, including reads, an ID for logs and support.
 - **Revisions.** `If-Match` with a revision refuses the change if the object has moved on. Pause, resume and cancel do not need it.
-- **Lists** return up to 500 items and an opaque `next` cursor. A cursor lasts 1 hour and shows the data as of the first page.
+- **Lists** that can be long return a page, and `more` says whether something was left out. Planned: every list returns up to 500 items and an opaque `next` cursor. A cursor lasts 1 hour and shows the data as of the first page.
 - **Watches** start from a revision and send `added`, `modified`, `deleted` and periodic `bookmark` events. History is kept for 1 hour. An older revision fails with `RevisionExpired`, and the caller lists again.
 - **Rate limits** default to 20 requests a second per user and 1,000 per host. Over the limit gives `RateLimited` and a time to retry.
 

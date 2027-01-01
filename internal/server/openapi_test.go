@@ -182,6 +182,90 @@ func TestEveryOperation(t *testing.T) {
 	}
 }
 
+func TestPushOnce(t *testing.T) {
+	r := full(t)
+	push := func(key, text, query string) reply {
+		return r.do("POST", notes+"/files"+query, key, tarOf(reg("a.md", text)))
+	}
+	first := push("same", "first", "")
+	r.want(first, 200)
+	r.want(push("other", "newer", ""), 200)
+	if again := push("same", "first", ""); again != first {
+		t.Errorf("a repeat gives %+v, not %+v", again, first)
+	}
+	r.want(r.do("GET", notes+"/file?path=a.md", "", ""), 200, "newer")
+	r.want(push("same", "else", ""), 409, "IdempotencyConflict")
+	r.want(push("same", "first", "?delete=true"), 409, "IdempotencyConflict")
+	r.want(push("nothing", "newer", ""), 200, `"added":0`)
+	r.want(push("third", "third", ""), 200)
+	r.want(push("nothing", "newer", ""), 200, `"added":0`)
+	r.want(r.do("GET", notes+"/file?path=a.md", "", ""), 200, "third")
+}
+
+func TestChangesNeedAKey(t *testing.T) {
+	r := full(t)
+	values := strings.NewReplacer("{project}", "default", "{kind}", "teamruns", "{name}", "r1", "{agent}", "lead-0", "{task}", "a", "{letter}", "m1", "{key}", "user", "{id}", "x")
+	for _, rt := range routes {
+		if method, path, _ := strings.Cut(rt.pattern, " "); method != "GET" {
+			r.want(r.do(method, values.Replace(path), "", "{}"), 400, "Idempotency-Key")
+		}
+	}
+}
+
+// A newer program may ask for anything.
+func TestUnknownAddresses(t *testing.T) {
+	r := start(t)
+	for _, path := range []string{"/v2", "/v1/projects/default/events", "/v1/projects/default/agents/x", "/v1/projects/default/roles/a/b"} {
+		r.want(r.do("GET", path, "", ""), 404, "older than the program")
+	}
+	if got := r.do("GET", "/v1/projects/default/roles/none", "", ""); got.code != 404 || strings.Contains(got.body, "older") {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestAuditPages(t *testing.T) {
+	r := full(t)
+	var p api.Page[api.AuditEntry]
+	r.want(r.do("GET", "/v1/projects/default/audit?after=x", "", ""), 400, "InvalidRequest")
+	json.Unmarshal([]byte(r.do("GET", "/v1/projects/default/audit", "", "").body), &p)
+	if len(p.Items) < 3 || p.More {
+		t.Fatalf("%d entries, more %v", len(p.Items), p.More)
+	}
+	second := p.Items[1]
+	json.Unmarshal([]byte(r.do("GET", fmt.Sprintf("/v1/projects/default/audit?after=%d", second.Sequence), "", "").body), &p)
+	if p.Items[0].Sequence <= second.Sequence {
+		t.Errorf("%+v", p.Items[0])
+	}
+}
+
+// What an object holds can only be read by its kind.
+func TestKindsAreTold(t *testing.T) {
+	var file struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Kinds map[string]string `json:"x-by-kind"`
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(api.OpenAPI, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Object", "Definition"} {
+		got := file.Components.Schemas[name].Properties["spec"].Kinds
+		if !slices.Equal(slices.Sorted(maps.Keys(got)), slices.Sorted(slices.Values(spec.Kinds()))) || got["Role"] != "#/components/schemas/Role" {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if got := file.Components.Schemas["Object"].Properties["status"].Kinds; len(got) != 2 || got["TeamRun"] != "#/components/schemas/RunStatus" {
+		t.Errorf("%v", got)
+	}
+	if strings.Contains(string(api.OpenAPI), `"yours"`) {
+		t.Error("who asks is no matter of the API")
+	}
+}
+
 func TestVersionRoute(t *testing.T) {
 	r := start(t)
 	var v api.Version
@@ -296,15 +380,27 @@ var written = map[reflect.Type]object{
 var known = map[string]func() object{
 	"Object.Spec":     func() object { return anyKind() },
 	"Definition.Spec": func() object { return anyKind() },
-	"Object.Status":   func() object { return object{"anyOf": []any{ref("RunStatus"), ref("SecretStatus")}} },
+	"Object.Status":   func() object { return byKind(map[string]string{"TeamRun": "RunStatus", "Secret": "SecretStatus"}) },
 }
 
 func anyKind() object {
-	var all []any
+	all := map[string]string{}
 	for _, k := range spec.Kinds() {
-		all = append(all, ref(k))
+		all[k] = k
 	}
-	return object{"anyOf": all}
+	return byKind(all)
+}
+
+// byKind is a field whose schema depends on the field kind beside it. OpenAPI
+// has no words for that which programs that generate clients understand, and a
+// choice of schemas would let them take a wrong one. So for them it is any
+// object, and an extension names the schemas.
+func byKind(all map[string]string) object {
+	refs := object{}
+	for kind, name := range all {
+		refs[kind] = "#/components/schemas/" + name
+	}
+	return object{"type": "object", "x-by-kind": refs}
 }
 
 var generic = regexp.MustCompile(`^(\w+)\[.*?(\w+)\]$`)
@@ -369,6 +465,9 @@ func (g *generator) schema(t reflect.Type) object {
 			if d := g.docs[id]; d != "" {
 				s["description"] = d
 			}
+			if s["x-by-kind"] != nil {
+				s["description"] = "It depends on kind: x-by-kind names the schema for each."
+			}
 			properties[tag] = s
 			if options == "" && owner.PkgPath() != reflect.TypeFor[spec.Role]().PkgPath() {
 				required = append(required, tag)
@@ -395,7 +494,7 @@ func specOf(t *testing.T, kind string) reflect.Type {
 
 const aboutAPI = "Everything that Specter does for people and programs. " +
 	"Within v1, routes, parameters, fields, values and error codes may be added, and none removed or given another meaning: ignore what you do not know. " +
-	"Send the same Idempotency-Key again when a change got no answer, or an error whose retry is sameKey; nothing happens twice. " +
+	"Send the same Idempotency-Key again when a change got no answer, or an error whose retry is sameKey; nothing happens twice, except that TestToolServer tests again. " +
 	"Requests from web pages are refused."
 
 var aboutPath = map[string]string{
@@ -447,8 +546,11 @@ func openAPI(t *testing.T) []byte {
 			codes = append(codes, api.AuditUnavailable)
 		}
 		if method != "GET" {
-			params = append(params, object{"name": "Idempotency-Key", "in": "header", "required": true, "schema": object{"type": "string"},
-				"description": "A new random value for each change. Repeating the request with it gives the first answer again."})
+			about := "A new random value for each change. Repeating the request with it gives the first answer again."
+			if rt.repeats {
+				about = "A new random value. Repeating the request with it does the work again."
+			}
+			params = append(params, object{"name": "Idempotency-Key", "in": "header", "required": true, "schema": object{"type": "string"}, "description": about})
 			codes = append(codes, api.InvalidRequest, api.IdempotencyConflict)
 		}
 		if op["parameters"] = params; len(params) == 0 {
@@ -475,14 +577,14 @@ func openAPI(t *testing.T) []byte {
 		}
 		byStatus := map[int][]string{}
 		for _, c := range codes {
-			if s := statuses[c]; !slices.Contains(byStatus[s], "`"+c+"`") {
-				byStatus[s] = append(byStatus[s], "`"+c+"`")
+			if s := statuses[c]; !slices.Contains(byStatus[s], c) {
+				byStatus[s] = append(byStatus[s], c)
 			}
 		}
 		responses := object{"200": answer, "default": object{"description": "Another error", "content": failure}}
 		for s, all := range byStatus {
 			slices.Sort(all)
-			responses[strconv.Itoa(s)] = object{"description": http.StatusText(s) + ": " + strings.Join(all, ", "), "content": failure}
+			responses[strconv.Itoa(s)] = object{"description": http.StatusText(s) + ": `" + strings.Join(all, "`, `") + "`", "x-codes": all, "content": failure}
 		}
 		op["responses"] = responses
 		if paths[path] == nil {

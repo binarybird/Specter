@@ -357,17 +357,21 @@
         ],
         "type": "object"
       },
-      "AuditEntryList": {
+      "AuditEntryPage": {
         "properties": {
           "items": {
             "items": {
               "$ref": "#/components/schemas/AuditEntry"
             },
             "type": "array"
+          },
+          "more": {
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "more"
         ],
         "type": "object"
       },
@@ -484,17 +488,21 @@
         ],
         "type": "object"
       },
-      "CommitList": {
+      "CommitPage": {
         "properties": {
           "items": {
             "items": {
               "$ref": "#/components/schemas/Commit"
             },
             "type": "array"
+          },
+          "more": {
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "more"
         ],
         "type": "object"
       },
@@ -664,17 +672,21 @@
         ],
         "type": "object"
       },
-      "DeadLetterList": {
+      "DeadLetterPage": {
         "properties": {
           "items": {
             "items": {
               "$ref": "#/components/schemas/DeadLetter"
             },
             "type": "array"
+          },
+          "more": {
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "more"
         ],
         "type": "object"
       },
@@ -711,35 +723,19 @@
             "$ref": "#/components/schemas/DefinitionMetadata"
           },
           "spec": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ModelEndpoint"
-              },
-              {
-                "$ref": "#/components/schemas/Role"
-              },
-              {
-                "$ref": "#/components/schemas/RuleSet"
-              },
-              {
-                "$ref": "#/components/schemas/SandboxProfile"
-              },
-              {
-                "$ref": "#/components/schemas/Secret"
-              },
-              {
-                "$ref": "#/components/schemas/Team"
-              },
-              {
-                "$ref": "#/components/schemas/TeamRun"
-              },
-              {
-                "$ref": "#/components/schemas/ToolServer"
-              },
-              {
-                "$ref": "#/components/schemas/Workspace"
-              }
-            ]
+            "description": "It depends on kind: x-by-kind names the schema for each.",
+            "type": "object",
+            "x-by-kind": {
+              "ModelEndpoint": "#/components/schemas/ModelEndpoint",
+              "Role": "#/components/schemas/Role",
+              "RuleSet": "#/components/schemas/RuleSet",
+              "SandboxProfile": "#/components/schemas/SandboxProfile",
+              "Secret": "#/components/schemas/Secret",
+              "Team": "#/components/schemas/Team",
+              "TeamRun": "#/components/schemas/TeamRun",
+              "ToolServer": "#/components/schemas/ToolServer",
+              "Workspace": "#/components/schemas/Workspace"
+            }
           }
         },
         "required": [
@@ -1323,45 +1319,27 @@
             "$ref": "#/components/schemas/Metadata"
           },
           "spec": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ModelEndpoint"
-              },
-              {
-                "$ref": "#/components/schemas/Role"
-              },
-              {
-                "$ref": "#/components/schemas/RuleSet"
-              },
-              {
-                "$ref": "#/components/schemas/SandboxProfile"
-              },
-              {
-                "$ref": "#/components/schemas/Secret"
-              },
-              {
-                "$ref": "#/components/schemas/Team"
-              },
-              {
-                "$ref": "#/components/schemas/TeamRun"
-              },
-              {
-                "$ref": "#/components/schemas/ToolServer"
-              },
-              {
-                "$ref": "#/components/schemas/Workspace"
-              }
-            ]
+            "description": "It depends on kind: x-by-kind names the schema for each.",
+            "type": "object",
+            "x-by-kind": {
+              "ModelEndpoint": "#/components/schemas/ModelEndpoint",
+              "Role": "#/components/schemas/Role",
+              "RuleSet": "#/components/schemas/RuleSet",
+              "SandboxProfile": "#/components/schemas/SandboxProfile",
+              "Secret": "#/components/schemas/Secret",
+              "Team": "#/components/schemas/Team",
+              "TeamRun": "#/components/schemas/TeamRun",
+              "ToolServer": "#/components/schemas/ToolServer",
+              "Workspace": "#/components/schemas/Workspace"
+            }
           },
           "status": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RunStatus"
-              },
-              {
-                "$ref": "#/components/schemas/SecretStatus"
-              }
-            ]
+            "description": "It depends on kind: x-by-kind names the schema for each.",
+            "type": "object",
+            "x-by-kind": {
+              "Secret": "#/components/schemas/SecretStatus",
+              "TeamRun": "#/components/schemas/RunStatus"
+            }
           }
         },
         "required": [
@@ -2660,10 +2638,6 @@
           },
           "task": {
             "type": "string"
-          },
-          "yours": {
-            "description": "claimed by the task that asks",
-            "type": "boolean"
           }
         },
         "required": [
@@ -2739,7 +2713,7 @@
     }
   },
   "info": {
-    "description": "Everything that Specter does for people and programs. Within v1, routes, parameters, fields, values and error codes may be added, and none removed or given another meaning: ignore what you do not know. Send the same Idempotency-Key again when a change got no answer, or an error whose retry is sameKey; nothing happens twice. Requests from web pages are refused.",
+    "description": "Everything that Specter does for people and programs. Within v1, routes, parameters, fields, values and error codes may be added, and none removed or given another meaning: ignore what you do not know. Send the same Idempotency-Key again when a change got no answer, or an error whose retry is sameKey; nothing happens twice, except that TestToolServer tests again. Requests from web pages are refused.",
     "license": {
       "identifier": "MIT",
       "name": "MIT"
@@ -2792,7 +2766,11 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`, `SecretDetected`"
+            "description": "Bad Request: `InvalidRequest`, `SecretDetected`",
+            "x-codes": [
+              "InvalidRequest",
+              "SecretDetected"
+            ]
           },
           "401": {
             "content": {
@@ -2802,7 +2780,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -2812,7 +2793,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "409": {
             "content": {
@@ -2822,7 +2806,11 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`, `StillReferenced`"
+            "description": "Conflict: `IdempotencyConflict`, `StillReferenced`",
+            "x-codes": [
+              "IdempotencyConflict",
+              "StillReferenced"
+            ]
           },
           "412": {
             "content": {
@@ -2832,7 +2820,10 @@
                 }
               }
             },
-            "description": "Precondition Failed: `RevisionConflict`"
+            "description": "Precondition Failed: `RevisionConflict`",
+            "x-codes": [
+              "RevisionConflict"
+            ]
           },
           "422": {
             "content": {
@@ -2842,7 +2833,10 @@
                 }
               }
             },
-            "description": "Unprocessable Entity: `ValidationFailed`"
+            "description": "Unprocessable Entity: `ValidationFailed`",
+            "x-codes": [
+              "ValidationFailed"
+            ]
           },
           "503": {
             "content": {
@@ -2852,7 +2846,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -2891,7 +2889,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -2901,7 +2902,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "503": {
             "content": {
@@ -2911,7 +2915,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -2938,6 +2945,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Only entries after this sequence number.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "integer"
             }
           },
           {
@@ -3009,7 +3025,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuditEntryList"
+                  "$ref": "#/components/schemas/AuditEntryPage"
                 }
               }
             },
@@ -3023,7 +3039,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -3033,7 +3052,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -3043,7 +3065,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -3053,7 +3078,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -3063,7 +3091,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -3076,7 +3108,7 @@
             "description": "Another error"
           }
         },
-        "summary": "List audit entries, oldest first"
+        "summary": "List audit entries, oldest first and 500 at most. For later ones, ask again with after"
       }
     },
     "/v1/projects/{project}/audit/{id}": {
@@ -3121,7 +3153,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -3131,7 +3166,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -3141,7 +3179,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -3151,7 +3192,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -3195,7 +3240,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeadLetterList"
+                  "$ref": "#/components/schemas/DeadLetterPage"
                 }
               }
             },
@@ -3209,7 +3254,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -3219,7 +3267,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -3229,7 +3280,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -3239,7 +3293,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -3252,7 +3309,7 @@
             "description": "Another error"
           }
         },
-        "summary": "List messages that were accepted and then failed, without their content"
+        "summary": "List the newest 500 messages that were accepted and then failed, oldest first and without their content"
       }
     },
     "/v1/projects/{project}/secrets/{name}/check": {
@@ -3297,7 +3354,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -3307,7 +3367,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -3317,7 +3380,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -3327,7 +3393,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -3423,7 +3492,12 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`, `SecretTooLarge`, `SecretTooShort`"
+            "description": "Bad Request: `InvalidRequest`, `SecretTooLarge`, `SecretTooShort`",
+            "x-codes": [
+              "InvalidRequest",
+              "SecretTooLarge",
+              "SecretTooShort"
+            ]
           },
           "401": {
             "content": {
@@ -3433,7 +3507,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -3443,7 +3520,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -3453,7 +3533,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -3463,7 +3546,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -3473,7 +3559,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -3549,7 +3639,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -3559,7 +3652,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -3569,7 +3665,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -3579,7 +3678,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -3655,7 +3757,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -3665,7 +3770,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -3675,7 +3783,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -3685,7 +3796,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -3695,7 +3809,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -3705,7 +3822,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -3781,7 +3902,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -3791,7 +3915,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -3801,7 +3928,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -3811,7 +3941,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -3821,7 +3954,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -3831,7 +3967,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -3898,7 +4038,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -3908,7 +4051,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -3918,7 +4064,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -3928,7 +4077,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -4005,7 +4158,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -4015,7 +4171,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -4025,7 +4184,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -4035,7 +4197,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -4045,7 +4210,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "422": {
             "content": {
@@ -4055,7 +4223,10 @@
                 }
               }
             },
-            "description": "Unprocessable Entity: `ValidationFailed`"
+            "description": "Unprocessable Entity: `ValidationFailed`",
+            "x-codes": [
+              "ValidationFailed"
+            ]
           },
           "503": {
             "content": {
@@ -4065,7 +4236,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -4159,7 +4334,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -4169,7 +4347,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -4179,7 +4360,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -4189,7 +4373,11 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`, `UnknownRecipient`"
+            "description": "Not Found: `NotFound`, `UnknownRecipient`",
+            "x-codes": [
+              "NotFound",
+              "UnknownRecipient"
+            ]
           },
           "503": {
             "content": {
@@ -4199,7 +4387,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -4266,7 +4457,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -4276,7 +4470,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -4286,7 +4483,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -4296,7 +4496,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -4306,7 +4509,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -4316,7 +4522,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -4383,7 +4593,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -4393,7 +4606,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -4403,7 +4619,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -4413,7 +4632,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -4423,7 +4645,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -4499,7 +4725,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -4509,7 +4738,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -4519,7 +4751,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -4529,7 +4764,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -4539,7 +4777,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -4549,7 +4790,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -4635,7 +4880,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -4645,7 +4893,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -4655,7 +4906,11 @@
                 }
               }
             },
-            "description": "Forbidden: `Denied`, `Forbidden`"
+            "description": "Forbidden: `Denied`, `Forbidden`",
+            "x-codes": [
+              "Denied",
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -4665,7 +4920,11 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`, `UnknownRecipient`"
+            "description": "Not Found: `NotFound`, `UnknownRecipient`",
+            "x-codes": [
+              "NotFound",
+              "UnknownRecipient"
+            ]
           },
           "409": {
             "content": {
@@ -4675,7 +4934,13 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`, `InboxFull`, `LoopLimit`, `RecipientFailed`"
+            "description": "Conflict: `IdempotencyConflict`, `InboxFull`, `LoopLimit`, `RecipientFailed`",
+            "x-codes": [
+              "IdempotencyConflict",
+              "InboxFull",
+              "LoopLimit",
+              "RecipientFailed"
+            ]
           },
           "503": {
             "content": {
@@ -4685,7 +4950,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -4752,7 +5021,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -4762,7 +5034,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -4772,7 +5047,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -4782,7 +5060,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -4792,7 +5073,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -4802,7 +5086,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -4869,7 +5157,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -4879,7 +5170,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -4889,7 +5183,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -4899,7 +5196,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -4909,7 +5209,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -4919,7 +5222,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -4995,7 +5302,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -5005,7 +5315,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -5015,7 +5328,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -5025,7 +5341,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -5035,7 +5354,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -5045,7 +5367,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -5131,7 +5457,11 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`, `SecretDetected`"
+            "description": "Bad Request: `InvalidRequest`, `SecretDetected`",
+            "x-codes": [
+              "InvalidRequest",
+              "SecretDetected"
+            ]
           },
           "401": {
             "content": {
@@ -5141,7 +5471,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -5151,7 +5484,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -5161,7 +5497,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -5171,7 +5510,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -5181,7 +5523,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -5220,7 +5566,7 @@
             }
           },
           {
-            "description": "A new random value for each change. Repeating the request with it gives the first answer again.",
+            "description": "A new random value. Repeating the request with it does the work again.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
@@ -5248,7 +5594,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -5258,7 +5607,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -5268,7 +5620,11 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`, `SecretNotAllowed`"
+            "description": "Forbidden: `Forbidden`, `SecretNotAllowed`",
+            "x-codes": [
+              "Forbidden",
+              "SecretNotAllowed"
+            ]
           },
           "404": {
             "content": {
@@ -5278,7 +5634,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -5288,7 +5647,12 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`, `SecretInvalid`, `SecretNotSet`"
+            "description": "Conflict: `IdempotencyConflict`, `SecretInvalid`, `SecretNotSet`",
+            "x-codes": [
+              "IdempotencyConflict",
+              "SecretInvalid",
+              "SecretNotSet"
+            ]
           },
           "503": {
             "content": {
@@ -5298,7 +5662,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -5356,7 +5724,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -5366,7 +5737,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -5376,7 +5750,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -5386,7 +5763,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -5461,7 +5841,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -5471,7 +5854,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -5481,7 +5867,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -5491,7 +5880,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -5501,7 +5893,10 @@
                 }
               }
             },
-            "description": "Conflict: `IdempotencyConflict`"
+            "description": "Conflict: `IdempotencyConflict`",
+            "x-codes": [
+              "IdempotencyConflict"
+            ]
           },
           "503": {
             "content": {
@@ -5511,7 +5906,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -5578,7 +5977,11 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`",
+            "x-codes": [
+              "InvalidPath",
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -5588,7 +5991,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -5598,7 +6004,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -5608,7 +6017,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -5618,7 +6030,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -5686,7 +6102,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -5696,7 +6115,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -5706,7 +6128,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -5716,7 +6141,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -5810,7 +6239,11 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`",
+            "x-codes": [
+              "InvalidPath",
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -5820,7 +6253,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -5830,7 +6266,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -5840,7 +6279,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -5850,7 +6292,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -5936,7 +6382,11 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`",
+            "x-codes": [
+              "InvalidPath",
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -5946,7 +6396,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -5956,7 +6409,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -5966,7 +6422,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -5976,7 +6435,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -6061,7 +6524,11 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`",
+            "x-codes": [
+              "InvalidPath",
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -6071,7 +6538,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -6081,7 +6551,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -6091,7 +6564,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -6101,7 +6577,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -6195,7 +6674,12 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidPath`, `InvalidRequest`, `SecretDetected`"
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`, `SecretDetected`",
+            "x-codes": [
+              "InvalidPath",
+              "InvalidRequest",
+              "SecretDetected"
+            ]
           },
           "401": {
             "content": {
@@ -6205,7 +6689,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -6215,7 +6702,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -6225,7 +6715,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -6235,7 +6728,12 @@
                 }
               }
             },
-            "description": "Conflict: `Conflict`, `IdempotencyConflict`, `MergeConflict`"
+            "description": "Conflict: `Conflict`, `IdempotencyConflict`, `MergeConflict`",
+            "x-codes": [
+              "Conflict",
+              "IdempotencyConflict",
+              "MergeConflict"
+            ]
           },
           "413": {
             "content": {
@@ -6245,7 +6743,11 @@
                 }
               }
             },
-            "description": "Request Entity Too Large: `FileTooLarge`, `WorkspaceFull`"
+            "description": "Request Entity Too Large: `FileTooLarge`, `WorkspaceFull`",
+            "x-codes": [
+              "FileTooLarge",
+              "WorkspaceFull"
+            ]
           },
           "503": {
             "content": {
@@ -6255,7 +6757,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -6326,7 +6832,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CommitList"
+                  "$ref": "#/components/schemas/CommitPage"
                 }
               }
             },
@@ -6340,7 +6846,11 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`",
+            "x-codes": [
+              "InvalidPath",
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -6350,7 +6860,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -6360,7 +6873,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -6370,7 +6886,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -6380,7 +6899,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -6393,7 +6916,7 @@
             "description": "Another error"
           }
         },
-        "summary": "List the newest changes to the files"
+        "summary": "List the newest 200 changes to the files, newest first. For older ones, ask again with the last as commit"
       }
     },
     "/v1/projects/{project}/workspaces/{name}/records": {
@@ -6465,7 +6988,11 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`",
+            "x-codes": [
+              "InvalidPath",
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -6475,7 +7002,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -6485,7 +7015,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -6495,7 +7028,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -6505,7 +7041,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -6563,7 +7103,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -6573,7 +7116,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -6583,7 +7129,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -6593,7 +7142,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -6669,7 +7221,11 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidPath`, `InvalidRequest`"
+            "description": "Bad Request: `InvalidPath`, `InvalidRequest`",
+            "x-codes": [
+              "InvalidPath",
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -6679,7 +7235,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -6689,7 +7248,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -6699,7 +7261,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -6709,7 +7274,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -6767,7 +7336,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -6777,7 +7349,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -6787,7 +7362,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -6797,7 +7375,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -6882,7 +7463,10 @@
                 }
               }
             },
-            "description": "Bad Request: `InvalidRequest`"
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
           },
           "401": {
             "content": {
@@ -6892,7 +7476,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -6902,7 +7489,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -6912,7 +7502,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "409": {
             "content": {
@@ -6922,7 +7515,12 @@
                 }
               }
             },
-            "description": "Conflict: `HasData`, `IdempotencyConflict`, `StillReferenced`"
+            "description": "Conflict: `HasData`, `IdempotencyConflict`, `StillReferenced`",
+            "x-codes": [
+              "HasData",
+              "IdempotencyConflict",
+              "StillReferenced"
+            ]
           },
           "503": {
             "content": {
@@ -6932,7 +7530,11 @@
                 }
               }
             },
-            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`"
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -6997,7 +7599,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -7007,7 +7612,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "404": {
             "content": {
@@ -7017,7 +7625,10 @@
                 }
               }
             },
-            "description": "Not Found: `NotFound`"
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
           },
           "503": {
             "content": {
@@ -7027,7 +7638,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {
@@ -7065,7 +7679,10 @@
                 }
               }
             },
-            "description": "Unauthorized: `Unauthenticated`"
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
           },
           "403": {
             "content": {
@@ -7075,7 +7692,10 @@
                 }
               }
             },
-            "description": "Forbidden: `Forbidden`"
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
           },
           "503": {
             "content": {
@@ -7085,7 +7705,10 @@
                 }
               }
             },
-            "description": "Service Unavailable: `Unavailable`"
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
           },
           "default": {
             "content": {

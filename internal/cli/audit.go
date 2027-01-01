@@ -8,8 +8,6 @@ import (
 	"specter/client"
 )
 
-const auditPage = 500 // the most entries that the server returns
-
 func (c *cli) audit(args []string) error {
 	if len(args) == 0 {
 		return usageError("the audit commands are list and show")
@@ -53,13 +51,13 @@ func (c *cli) auditList(args []string) error {
 		return err
 	}
 	rows := [][]string{{"TIME", "ACTOR", "ACTION", "OUTCOME", "TARGET", "ID"}}
-	for _, e := range all {
+	for _, e := range all.Items {
 		rows = append(rows, []string{e.Time.Local().Format(time.DateTime), e.Actor.Name, e.Action, e.Outcome,
 			e.Target.Kind + " " + e.Target.Name, e.ID})
 	}
 	c.table(rows)
-	if len(all) == auditPage {
-		fmt.Fprintf(c.err, "Only the first %d entries are shown. See later ones with --since.\n", auditPage)
+	if all.More {
+		fmt.Fprintf(c.err, "Only the first %d entries are shown. See later ones with --since.\n", len(all.Items))
 	}
 	return nil
 }

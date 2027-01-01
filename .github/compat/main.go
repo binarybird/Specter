@@ -54,12 +54,19 @@ type operation struct {
 		Required bool
 		Content  content
 	}
-	Responses map[string]struct{ Content content }
+	Responses map[string]struct {
+		Content content
+		Codes   []string `json:"x-codes"`
+	}
 }
 
 type document struct {
+	Security   []any
 	Paths      map[string]map[string]operation
-	Components struct{ Schemas map[string]object }
+	Components struct {
+		Schemas         map[string]object
+		SecuritySchemes map[string]struct{ Type, Scheme, In, Name string }
+	}
 }
 
 type checker struct {
@@ -75,6 +82,9 @@ func compare(was, now []byte) ([]string, error) {
 	}
 	if len(c.was.Paths) == 0 {
 		return nil, errors.New("the old file describes no operations")
+	}
+	if !reflect.DeepEqual(c.was.Security, c.now.Security) || !reflect.DeepEqual(c.was.Components.SecuritySchemes, c.now.Components.SecuritySchemes) {
+		c.add("programs have to sign in in another way")
 	}
 	for _, path := range slices.Sorted(maps.Keys(c.was.Paths)) {
 		for _, method := range slices.Sorted(maps.Keys(c.was.Paths[path])) {
@@ -124,6 +134,11 @@ func (c *checker) operation(name string, was, now operation) {
 	c.content(name+": request", true, was.RequestBody.Content, now.RequestBody.Content)
 	for _, status := range slices.Sorted(maps.Keys(was.Responses)) {
 		r, ok := now.Responses[status]
+		for _, code := range was.Responses[status].Codes {
+			if !slices.Contains(r.Codes, code) {
+				c.add("%s: the error %s %s is gone", name, status, code) // it may have another name now
+			}
+		}
 		if ok {
 			c.content(name+": answer", false, was.Responses[status].Content, r.Content)
 		} else if strings.HasPrefix(status, "2") { // an error that does not happen any more harms nobody
@@ -168,7 +183,7 @@ func (c *checker) schema(name string, sent bool, was, now object) {
 		}
 		c.seen[pair] = true
 	}
-	parts := []string{"description", "title", "examples", "deprecated", "properties", "required", "items", "additionalProperties", "anyOf"}
+	parts := []string{"description", "title", "examples", "deprecated", "properties", "required", "items", "additionalProperties", "anyOf", "x-by-kind"}
 	rest := func(s object) object {
 		out := maps.Clone(s)
 		maps.DeleteFunc(out, func(k string, _ any) bool { return slices.Contains(parts, k) })
@@ -201,6 +216,15 @@ func (c *checker) schema(name string, sent bool, was, now object) {
 			c.add("%s: %v is no choice any more", name, o)
 		} else if _, ok := x["$ref"]; ok {
 			c.schema(name, sent, x, left[i].(object))
+		}
+	}
+	kinds, _ := was["x-by-kind"].(object)
+	known, _ := now["x-by-kind"].(object)
+	for _, k := range slices.Sorted(maps.Keys(kinds)) {
+		if known[k] == nil {
+			c.add("%s of a %s is gone", name, k)
+		} else if !strings.HasSuffix(name, ".spec") { // definitions have a version of their own
+			c.schema(name, sent, object{"$ref": kinds[k]}, object{"$ref": known[k]})
 		}
 	}
 	old, _ := was["properties"].(object)

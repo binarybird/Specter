@@ -60,7 +60,6 @@ type WorkItem struct {
 	Result    string     `json:"result,omitempty"`
 	ClaimedAt time.Time  `json:"claimedAt"`
 	DoneAt    *time.Time `json:"doneAt,omitempty"`
-	Yours     bool       `json:"yours,omitempty"` // claimed by the task that asks
 }
 
 // Usage is the size of each part of a workspace, for all runs together.

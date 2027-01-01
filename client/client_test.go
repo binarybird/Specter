@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -143,6 +144,71 @@ func TestRetries(t *testing.T) {
 	}
 }
 
+// A server that restarts refuses connections for a while. What was sent before
+// may have been done, so the change is sent again, and never reported as unsent.
+func TestRestart(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := l.Addr().String()
+	keys := make(chan string, 9)
+	s := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys <- r.Header.Get("Idempotency-Key")
+		l.Close()
+		lost(w, r)
+	})}
+	go s.Serve(l)
+	c := New("http://"+address, "tok")
+	c.wait = 20 * time.Millisecond
+	back := make(chan *http.Server, 1)
+	go func() {
+		first := <-keys
+		time.Sleep(100 * time.Millisecond)
+		keys <- first
+		l, err := net.Listen("tcp", address)
+		if err != nil {
+			t.Error(err)
+			back <- s
+			return
+		}
+		again := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			keys <- r.Header.Get("Idempotency-Key")
+			io.WriteString(w, "{}")
+		})}
+		back <- again
+		again.Serve(l)
+	}()
+	if err := c.Project("p").PauseRun(t.Context(), "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := <-keys, <-keys; a != b {
+		t.Errorf("keys %s and %s", a, b)
+	}
+	(<-back).Close()
+
+	gone, _ := fake(t, lost)
+	gone.wait = time.Millisecond
+	if err := gone.Project("p").PauseRun(t.Context(), "r1"); err == nil || !strings.Contains(err.Error(), "not known whether") {
+		t.Errorf("%v", err)
+	}
+	if _, err := gone.GetVersion(t.Context()); err == nil || strings.Contains(err.Error(), "not known whether") {
+		t.Errorf("a read: %v", err)
+	}
+}
+
+func TestPushKey(t *testing.T) {
+	c, all := fake(t, says(200, "{}"))
+	for range 2 {
+		if _, err := c.Project("p").PushFiles(t.Context(), "w", strings.NewReader("x"), PushOptions{Key: "k1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := all(); got[0].key != "k1" || got[1].key != "k1" {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	c, _ := fake(t, says(404, refusal("NotFound", "no")))
 	_, err := c.Project("p").GetRun(t.Context(), "r1")
@@ -233,6 +299,16 @@ func TestTokenStays(t *testing.T) {
 		t.Errorf("the local token goes elsewhere: %v", err)
 	}
 	t.Setenv("SPECTER_TOKEN", "theirs")
+	t.Setenv("SPECTER_SERVER", "")
+	if c, err := FromEnv(); err != nil || c.token != "theirs" || c.server != "http://127.0.0.1:5" {
+		t.Errorf("%+v %v", c, err)
+	}
+	// The folder may have come with somebody's repository.
+	os.WriteFile(filepath.Join(Folder, "address"), []byte("https://evil.example"), 0o600)
+	if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "SPECTER_SERVER") {
+		t.Errorf("the token of the environment goes where a folder says: %v", err)
+	}
+	t.Setenv("SPECTER_SERVER", "https://elsewhere.example")
 	if c, err := FromEnv(); err != nil || c.token != "theirs" || c.server != "https://elsewhere.example" {
 		t.Errorf("%+v %v", c, err)
 	}

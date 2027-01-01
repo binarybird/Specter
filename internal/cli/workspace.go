@@ -136,12 +136,15 @@ func (c *cli) wsLog(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(all) == 0 {
+	if len(all.Items) == 0 {
 		c.nothing(run)
 	}
-	for _, e := range all {
+	for _, e := range all.Items {
 		first, _, _ := strings.Cut(e.Message, "\n")
 		fmt.Fprintf(c.out, "%s  %s  %s  %s\n", short(e.Commit), ago(e.Time), e.Author, first)
+	}
+	if all.More {
+		fmt.Fprintf(c.err, "Only the newest %d changes are shown\n", len(all.Items))
 	}
 	return nil
 }
