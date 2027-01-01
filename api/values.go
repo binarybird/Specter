@@ -141,8 +141,9 @@ type List[T any] struct {
 
 // Page is a list that may go on.
 type Page[T any] struct {
-	Items []T  `json:"items"`
-	More  bool `json:"more"`
+	Items []T    `json:"items"`
+	More  bool   `json:"more"`
+	Next  string `json:"next,omitempty"` // in some lists, what to ask for as after to go on
 }
 
 // Version says what a server is and can do.

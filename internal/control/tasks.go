@@ -163,8 +163,7 @@ const waiting = busy + ` AND NOT EXISTS (SELECT FROM conversations v LEFT JOIN t
 	AND CASE v.kind WHEN 'general' THEN NOT v.resting WHEN 'task' THEN t.phase = 'Running' AND (NOT v.resting OR` + wakes + `) ELSE true END)`
 
 func getAgents(ctx context.Context, q queryer, where, uid string) ([]AgentStatus, error) {
-	rows, err := q.Query(ctx, `SELECT a.uid, o.name, a.member, a.idx, CASE WHEN a.state = 'Active' AND NOT `+busy+` THEN 'Idle' ELSE a.state END, a.reason, a.epoch, a.restarts,
-			CASE WHEN a.state = 'Active' OR a.state IN ('Paused', 'Failed') AND a.reason NOT IN ('RunPaused', 'PausedByOperator') THEN a.message ELSE '' END,
+	rows, err := q.Query(ctx, `SELECT a.uid, o.name, a.member, a.idx, `+agentState+`, a.reason, a.epoch, a.restarts, `+agentMessage+`,
 			CASE WHEN a.reason = 'BudgetExceeded' THEN a.limit_reached END, a.state = 'Active' AND `+waiting+`
 		FROM agents a JOIN objects o ON o.uid = a.run_uid WHERE `+where, uid)
 	if err != nil {

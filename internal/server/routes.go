@@ -78,9 +78,23 @@ var (
 	looking  = []string{api.InvalidRequest, api.InvalidPath}
 )
 
+// What lists across projects share.
+var (
+	inProject = param{"project", "", "Only of this project.", false}
+	ofOneRun  = param{"run", "", "Only of this run.", false}
+	afterPage = param{"after", "", "The next of the page before.", false}
+	pageLimit = param{"limit", "integer", "How many at most: 500, or 100 if left out.", false}
+)
+
 var routes = []route{
 	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, apply,
 		doc{"Apply", "Create or update objects", api.ApplyRequest{}, api.ApplyAnswer{}, nil, []string{api.ValidationFailed, api.RevisionConflict, api.StillReferenced, api.SecretDetected}, false}},
+	{"GET /v1/projects", nil, listProjects,
+		doc{id: "ListProjects", summary: "List all projects, with what goes on in them", out: api.List[api.ProjectSummary]{}}},
+	{"GET /v1/runs", nil, listRuns,
+		doc{"ListAllRuns", "List the runs of all projects, newest first", nil, api.Page[api.RunSummary]{}, []param{inProject, {"phase", "", "Only in this phase, such as Running.", false}, {"word", "", "Only if the name or the team's name contains this.", false}, afterPage, pageLimit}, []string{api.InvalidRequest}, false}},
+	{"GET /v1/agents", nil, listAgents,
+		doc{"ListAllAgents", "List the agents of all runs, by project, run and name", nil, api.Page[api.AgentSummary]{}, []param{inProject, ofOneRun, {"state", "", "Only in this state, such as Active.", false}, afterPage, pageLimit}, []string{api.InvalidRequest}, false}},
 	{"GET " + project + "/{kind}", nil, list,
 		doc{"ListObjects", "List the objects of a kind", nil, api.List[api.Object]{}, nil, nil, false}},
 	{"GET " + project + "/{kind}/{name}", nil, get,

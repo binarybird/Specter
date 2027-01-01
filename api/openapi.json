@@ -117,6 +117,30 @@
         ],
         "type": "object"
       },
+      "AgentCounts": {
+        "properties": {
+          "active": {
+            "description": "working, waiting for others, or about to start",
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "paused": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "active",
+          "paused",
+          "failed"
+        ],
+        "type": "object"
+      },
       "AgentStatus": {
         "properties": {
           "address": {
@@ -157,6 +181,65 @@
           "state",
           "epoch",
           "restarts"
+        ],
+        "type": "object"
+      },
+      "AgentSummary": {
+        "description": "AgentSummary is an agent in a list of all agents.",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "state": {
+            "description": "as in AgentStatus",
+            "type": "string"
+          },
+          "task": {
+            "description": "what it works on, or reviews",
+            "type": "string"
+          },
+          "waiting": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project",
+          "run",
+          "address",
+          "state"
+        ],
+        "type": "object"
+      },
+      "AgentSummaryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSummary"
+            },
+            "type": "array"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "more"
         ],
         "type": "object"
       },
@@ -367,6 +450,9 @@
           },
           "more": {
             "type": "boolean"
+          },
+          "next": {
+            "type": "string"
           }
         },
         "required": [
@@ -498,6 +584,9 @@
           },
           "more": {
             "type": "boolean"
+          },
+          "next": {
+            "type": "string"
           }
         },
         "required": [
@@ -682,6 +771,9 @@
           },
           "more": {
             "type": "boolean"
+          },
+          "next": {
+            "type": "string"
           }
         },
         "required": [
@@ -1483,6 +1575,49 @@
         },
         "type": "object"
       },
+      "ProjectSummary": {
+        "description": "ProjectSummary is what goes on in a project.",
+        "properties": {
+          "activeAgents": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "runs": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "by phase",
+            "type": "object"
+          },
+          "used": {
+            "$ref": "#/components/schemas/Budget",
+            "description": "by all runs, also deleted ones"
+          }
+        },
+        "required": [
+          "name",
+          "runs",
+          "activeAgents",
+          "used"
+        ],
+        "type": "object"
+      },
+      "ProjectSummaryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Prompt": {
         "properties": {
           "text": {
@@ -1589,6 +1724,9 @@
           },
           "more": {
             "type": "boolean"
+          },
+          "next": {
+            "type": "string"
           }
         },
         "required": [
@@ -1913,6 +2051,90 @@
         ],
         "type": "object"
       },
+      "RunSummary": {
+        "description": "RunSummary is a run in a list, with its parts counted.",
+        "properties": {
+          "agents": {
+            "$ref": "#/components/schemas/AgentCounts"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "endedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "interactive": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "phase": {
+            "description": "as in RunState",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "tasks": {
+            "$ref": "#/components/schemas/TaskCounts"
+          },
+          "team": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "used": {
+            "$ref": "#/components/schemas/Budget"
+          }
+        },
+        "required": [
+          "uid",
+          "project",
+          "name",
+          "team",
+          "phase",
+          "createdAt",
+          "budget",
+          "used",
+          "tasks",
+          "agents"
+        ],
+        "type": "object"
+      },
+      "RunSummaryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            },
+            "type": "array"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "type": "object"
+      },
       "RunTask": {
         "properties": {
           "deadline": {
@@ -2181,6 +2403,31 @@
           "phase",
           "input",
           "deadline"
+        ],
+        "type": "object"
+      },
+      "TaskCounts": {
+        "properties": {
+          "blocked": {
+            "type": "integer"
+          },
+          "ended": {
+            "description": "in any way",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "also part of Ended",
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "ended",
+          "failed",
+          "blocked"
         ],
         "type": "object"
       },
@@ -2658,6 +2905,9 @@
           },
           "more": {
             "type": "boolean"
+          },
+          "next": {
+            "type": "string"
           }
         },
         "required": [
@@ -2723,6 +2973,133 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/agents": {
+      "get": {
+        "operationId": "ListAllAgents",
+        "parameters": [
+          {
+            "description": "Only of this project.",
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only of this run.",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only in this state, such as Active.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most: 500, or 100 if left out.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSummaryPage"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List the agents of all runs, by project, run and name"
+      }
+    },
     "/v1/apply": {
       "post": {
         "operationId": "Apply",
@@ -2932,6 +3309,73 @@
           }
         },
         "summary": "Get this description"
+      }
+    },
+    "/v1/projects": {
+      "get": {
+        "operationId": "ListProjects",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSummaryList"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List all projects, with what goes on in them"
       }
     },
     "/v1/projects/{project}/audit": {
@@ -7655,6 +8099,133 @@
           }
         },
         "summary": "Get an object with its status"
+      }
+    },
+    "/v1/runs": {
+      "get": {
+        "operationId": "ListAllRuns",
+        "parameters": [
+          {
+            "description": "Only of this project.",
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only in this phase, such as Running.",
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only if the name or the team's name contains this.",
+            "in": "query",
+            "name": "word",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most: 500, or 100 if left out.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSummaryPage"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "List the runs of all projects, newest first"
       }
     },
     "/v1/version": {

@@ -82,3 +82,5 @@ CREATE TRIGGER edited AFTER UPDATE ON records FOR EACH ROW WHEN (NEW.editor <> O
 
 -- Which transaction wrote a turn, for those who follow a transcript.
 ALTER TABLE turns ADD COLUMN xid xid8 NOT NULL DEFAULT pg_current_xact_id();
+
+CREATE INDEX runs_newest ON runs (created_at DESC, uid DESC);
