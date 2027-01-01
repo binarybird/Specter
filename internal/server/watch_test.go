@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -340,11 +342,25 @@ func TestWatchEnds(t *testing.T) {
 	closed(0)
 }
 
-// A reader that takes nothing does not hold the server up.
+// A reader that takes nothing does not hold the server up, also when it stops.
 func TestWatchUnread(t *testing.T) {
 	r := full(t)
 	w := &r.server.watches
 	w.unread = 200 * time.Millisecond
+	gone := stalled(r)
+	gone()
+	w.unread = time.Hour
+	gone = stalled(r)
+	time.Sleep(50 * time.Millisecond) // so that it is writing
+	w.end()
+	gone()
+}
+
+// stalled starts a watch that is never read. gone waits for its end.
+func stalled(r *rig) (gone func()) {
+	t := r.T
+	t.Helper()
+	w := &r.server.watches
 	res, err := r.control.Reserve(t.Context(), r.ref, r.conv, spec.Budget{Tokens: 100, Turns: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -357,16 +373,41 @@ func TestWatchUnread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	t.Cleanup(func() { conn.Close() })
 	conn.Write([]byte("GET " + r1 + "/agents/lead-0/transcript/watch HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer secret-token\r\n\r\n"))
-	began := time.Now()
 	for w.count() == 0 {
 		time.Sleep(time.Millisecond)
 	}
-	for w.count() != 0 {
-		if time.Sleep(time.Millisecond); time.Since(began) > 10*time.Second {
-			t.Fatal("the watch stays open")
+	return func() {
+		t.Helper()
+		for began := time.Now(); w.count() != 0; time.Sleep(time.Millisecond) {
+			if time.Since(began) > 10*time.Second {
+				t.Fatal("the watch stays open")
+			}
 		}
+	}
+}
+
+// Agents use the same connections to the database, and come first.
+func TestWatchesLookInTurn(t *testing.T) {
+	r := applied(t)
+	w := &r.server.watches
+	var now, most atomic.Int32
+	w.looking = func(d int32) {
+		if n := now.Add(d); n > most.Load() {
+			most.Store(n)
+		}
+	}
+	for range 30 {
+		next, _ := open[api.RunEvent](r, r1+"/watch")
+		runBatch(r, next)
+	}
+	for i := range 20 {
+		r.want(r.do("POST", r1+[]string{"/pause", "/resume"}[i%2], fmt.Sprint("k", i), ""), 200)
+		time.Sleep(30 * time.Millisecond)
+	}
+	if most.Load() != 2 {
+		t.Errorf("%d looks at a time", most.Load())
 	}
 }
 

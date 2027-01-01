@@ -2,6 +2,7 @@ package control
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -158,8 +159,11 @@ func TestChangesExpire(t *testing.T) {
 	if got, _ := since(t, c, old); len(got) == 0 {
 		t.Error("changes were forgotten too early")
 	}
-	if err := c.DeleteOldOperations(ctx, time.Now().Add(61*time.Minute)); err != nil {
-		t.Fatal(err)
+	// What transactions of other tests may still need is kept until they end.
+	for end := time.Now().Add(10 * time.Second); rows(t, pool, "changes") > 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if err := c.DeleteOldOperations(ctx, time.Now().Add(61*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, p := range []string{old, strings.Split(old, "-")[0] + "-999999999", other(t), "x", "-", old + "0000000000000000000000000"} {
 		_, _, err := c.ChangesSince(ctx, p, "")
@@ -172,6 +176,93 @@ func TestChangesExpire(t *testing.T) {
 	apply(t, c, "more", decode(t, "apiVersion: specter/v1alpha1\nkind: RuleSet\nmetadata: {name: more}\nspec: {text: x}\n"))
 	if got, _ := since(t, c, now); !slices.Equal(got, []string{"more"}) {
 		t.Errorf("after the old ones were forgotten: %q", got)
+	}
+}
+
+// A position that was just given out is always good, however long some
+// transaction stays open.
+func TestChangesDuringLongTransaction(t *testing.T) {
+	c, pool := setup(t)
+	long, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer long.Rollback(ctx)
+	if _, err := long.Exec(ctx, `SELECT pg_current_xact_id()`); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c, "defs", example(t))
+	if err := c.DeleteOldOperations(ctx, time.Now().Add(61*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.ChangesSince(ctx, position(t, c), ""); err != nil {
+		t.Error(err)
+	}
+}
+
+// A dump that is restored on another server brings transaction numbers that
+// mean nothing there.
+func TestChangesAfterRestore(t *testing.T) {
+	c, pool, _, ref := started(t, "")
+	if err := c.Open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old := position(t, c)
+	if err := c.Open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.ChangesSince(ctx, old, ""); err != nil {
+		t.Errorf("a restart loses the position: %v", err)
+	}
+	for _, sql := range []string{`UPDATE changes_forgotten SET xid = '4000000000'`, `DELETE FROM changes`, `INSERT INTO changes (uid, xid, name) VALUES (gen_random_uuid(), '4000000001', 'theirs')`, `UPDATE turns SET xid = '4000000001'`} {
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := c.ChangesSince(ctx, old, "")
+	wantCode(t, err, "RevisionExpired")
+	_, _, _, err = c.TurnsSince(ctx, ref.UID, old)
+	wantCode(t, err, "RevisionExpired")
+	now := position(t, c)
+	if got, _ := since(t, c, now); len(got) > 0 {
+		t.Errorf("changes of the other server: %q", got)
+	}
+	if n := rows(t, pool, "turns WHERE xid > pg_current_xact_id()"); n != 0 {
+		t.Errorf("%d turns of the future", n)
+	}
+	// Set back to an earlier time, a server has another timeline.
+	if _, err := pool.Exec(ctx, `UPDATE changes_forgotten SET server = split_part(server, '/', 1) || '/0' WHERE server LIKE '%/%'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = c.ChangesSince(ctx, now, "")
+	wantCode(t, err, "RevisionExpired")
+}
+
+// A reader that goes by names must be left with the run that exists.
+func TestDeletedComesBeforeItsSuccessor(t *testing.T) {
+	for i := range 5 { // the order of UIDs is chance
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			c, _, _, _ := started(t, "")
+			at := position(t, c)
+			if err := c.CancelRun(ctx, by("cancel"), runKey("r1")); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Delete(ctx, by("delete"), runKey("r1"), false); err != nil {
+				t.Fatal(err)
+			}
+			apply(t, c, "again", decode(t, runYAML("r1", "")))
+			all, _, err := c.ChangesSince(ctx, at, "")
+			all = slices.DeleteFunc(all, func(o ChangedObject) bool { return o.Key != runKey("r1") })
+			if err != nil || len(all) != 2 || !all[0].Deleted || all[1].Deleted {
+				t.Errorf("%+v, %v", all, err)
+			}
+		})
 	}
 }
 

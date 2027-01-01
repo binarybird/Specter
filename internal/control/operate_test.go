@@ -300,6 +300,31 @@ func TestOperatorMessage(t *testing.T) {
 			t.Error(got)
 		}
 	})
+	t.Run("a task that ends first", func(t *testing.T) {
+		c, pool := planned(t, abc, "")
+		at(t, c, "a")
+		if sent, err := tell(c, "1", "writer-0", "Use v2."); err != nil || sent.Task != "a" {
+			t.Fatalf("%+v, %v", sent, err)
+		}
+		finish(t, c, "a", Result{Text: "Written without it."})
+		if got := unreadBy(t, c, pool, "r1/writer-0"); got != "general: "+says+"Use v2." {
+			t.Errorf("unread: %q", got)
+		}
+	})
+	t.Run("a message that no model can read", func(t *testing.T) {
+		c, pool := planned(t, alone+abc, "")
+		if _, err := tell(c, "1", "checker-0", "Something refused."); err != nil {
+			t.Fatal(err)
+		}
+		ref := refOf(t, c, "r1/checker-0")
+		v := work(t, c, ref).Conversations[0]
+		if err := c.StopTask(ctx, ref, v.UID, ModelRefused, unreadIDs(unreadIn(t, c, ref, v.UID))); err != nil {
+			t.Fatal(err)
+		}
+		if got := unreadBy(t, c, pool, "r1/checker-0"); got != "" {
+			t.Errorf("it comes again and again: %q", got)
+		}
+	})
 	t.Run("a paused agent", func(t *testing.T) {
 		c, pool := planned(t, abc, "")
 		at(t, c, "a")
@@ -332,4 +357,11 @@ func TestOperatorMessage(t *testing.T) {
 		_, err = tell(c, "2", "checker-0", "x")
 		wantCode(t, err, "RecipientFailed")
 	})
+}
+
+func unreadIDs(all []Unread) (ids []string) {
+	for _, u := range all {
+		ids = append(ids, u.ID)
+	}
+	return ids
 }

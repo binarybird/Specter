@@ -22,14 +22,19 @@ type watches struct {
 	poll   time.Duration // for changes that nothing signals
 	quiet  time.Duration // after which a bookmark shows that the connection works
 	unread time.Duration // how long a reader may take nothing
+	looks  chan struct{} // has room for the looks at a time: agents use the same connections to the database
 
 	mu     sync.Mutex
 	open   int
+	lines  map[*http.ResponseController]bool // that are being written
 	ending chan struct{}
+
+	looking func(int32) // for tests: one look more or less, if set
 }
 
 func newWatches() watches {
-	return watches{most: 100, apart: 250 * time.Millisecond, poll: 500 * time.Millisecond, quiet: 15 * time.Second, unread: 30 * time.Second, ending: make(chan struct{})}
+	return watches{most: 100, apart: 250 * time.Millisecond, poll: 500 * time.Millisecond, quiet: 15 * time.Second, unread: 30 * time.Second,
+		looks: make(chan struct{}, 2), lines: map[*http.ResponseController]bool{}, ending: make(chan struct{})}
 }
 
 func (w *watches) begin() error {
@@ -62,6 +67,49 @@ func (w *watches) end() {
 	default:
 		close(w.ending)
 	}
+	for l := range w.lines { // a reader that takes nothing does not hold up the end
+		l.SetWriteDeadline(time.Now())
+	}
+}
+
+// writing gives the next line its time, and reports whether there may be one.
+func (w *watches) writing(l *http.ResponseController) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	select {
+	case <-w.ending:
+		return false
+	default:
+	}
+	w.lines[l] = true
+	l.SetWriteDeadline(time.Now().Add(w.unread))
+	return true
+}
+
+func (w *watches) written(l *http.ResponseController) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.lines, l)
+	l.SetWriteDeadline(time.Time{}) // the connection may serve other requests
+}
+
+// inTurn lets only some looks happen at a time.
+func (w *watches) inTurn(l look) look {
+	return func(ctx context.Context, position string) ([]any, string, bool, error) {
+		select {
+		case w.looks <- struct{}{}:
+			defer func() { <-w.looks }()
+		case <-ctx.Done():
+			return nil, "", false, ctx.Err()
+		case <-w.ending:
+			return nil, "", false, &control.Error{Code: api.Unavailable, Message: "the server is stopping", Retry: api.RetrySameKey}
+		}
+		if w.looking != nil {
+			w.looking(1)
+			defer w.looking(-1)
+		}
+		return l(ctx, position)
+	}
 }
 
 // look finds what to tell since a position, and the next position. Without a
@@ -87,6 +135,7 @@ func (c *call) watch(ctx context.Context, reset any, bookmark func(string) any, 
 		return nil, err
 	}
 	after := c.URL.Query().Get("after")
+	l = w.inTurn(l)
 	events, next, last, err := l(ctx, after)
 	if err != nil {
 		w.done()
@@ -105,11 +154,10 @@ func (a *watchAnswer) send(out http.ResponseWriter) {
 	h.Set("Content-Type", "application/x-ndjson")
 	h.Set("Cache-Control", "no-store")
 	lines, flush := json.NewEncoder(out), http.NewResponseController(out)
-	defer flush.SetWriteDeadline(time.Time{}) // the connection may serve other requests
+	defer w.written(flush)
 	tell := func(events []any, position string) bool {
 		for _, e := range append(events, a.bookmark(position)) {
-			flush.SetWriteDeadline(time.Now().Add(w.unread))
-			if lines.Encode(e) != nil {
+			if !w.writing(flush) || lines.Encode(e) != nil {
 				return false
 			}
 		}

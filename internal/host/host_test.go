@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"slices"
 	"specter/api"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -361,7 +363,13 @@ func TestPauseFinishesStep(t *testing.T) {
 }
 
 func TestPauseAndResumeAtOnce(t *testing.T) {
-	r := start(t, "  - {text: a, delay: 100ms}\n"+done, nil)
+	var over atomic.Bool
+	r := startWith(t, "  - {text: a, delay: 100ms}\n"+done, "", func(o *Options) {
+		// The last reply waits, or the run may end before the last pause.
+		o.Providers = heldBack(o, func(q model.Request) bool {
+			return !over.Load() && slices.ContainsFunc(q.Messages, func(m model.Message) bool { return m.Role == "assistant" })
+		})
+	})
 	r.calls(1)
 	for i := range 3 {
 		key := string(rune('a' + i))
@@ -372,6 +380,7 @@ func TestPauseAndResumeAtOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	over.Store(true)
 	r.succeeds()
 }
 

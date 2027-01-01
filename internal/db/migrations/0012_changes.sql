@@ -12,8 +12,10 @@ CREATE TABLE changes (
 CREATE INDEX changes_at ON changes (at);
 
 -- The newest transaction whose changes were forgotten.
-CREATE TABLE changes_forgotten (xid xid8 NOT NULL);
-INSERT INTO changes_forgotten VALUES ('0');
+-- Transactions are numbered by the server, so positions are only good on the one
+-- where they were made, and within one history of it.
+CREATE TABLE changes_forgotten (xid xid8 NOT NULL, history uuid NOT NULL, server text NOT NULL);
+INSERT INTO changes_forgotten VALUES ('0', gen_random_uuid(), '');
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON changes TO specter_app;
 GRANT SELECT, UPDATE ON changes_forgotten TO specter_app;
@@ -82,5 +84,8 @@ CREATE TRIGGER edited AFTER UPDATE ON records FOR EACH ROW WHEN (NEW.editor <> O
 
 -- Which transaction wrote a turn, for those who follow a transcript.
 ALTER TABLE turns ADD COLUMN xid xid8 NOT NULL DEFAULT pg_current_xact_id();
+
+-- What a person said. It is not lost when the task that it was about ends.
+ALTER TABLE inbox ADD COLUMN by_operator boolean NOT NULL DEFAULT false;
 
 CREATE INDEX runs_newest ON runs (created_at DESC, uid DESC);

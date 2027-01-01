@@ -196,7 +196,7 @@ func (c *Control) MessageAgent(ctx context.Context, by Caller, k spec.Key, agent
 			return sent, err
 		}
 		id := uuid.NewString()
-		number, err := w.deliver(ctx, run, letter{id: id, to: a.UID, kind: "notice", typ: spec.TextType, body: body{Text: operatorSays + text}, thread: id, depth: 1, conversation: conversation})
+		number, err := w.deliver(ctx, run, letter{id: id, to: a.UID, kind: "notice", typ: spec.TextType, body: body{Text: operatorSays + text}, thread: id, depth: 1, conversation: conversation, byOperator: true})
 		if err != nil {
 			return sent, err
 		}

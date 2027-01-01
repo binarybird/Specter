@@ -205,7 +205,7 @@ const undoM4 = undoC1b + `DROP TABLE tool_calls, tool_definitions, image_digests
 
 // Without the functions, their triggers are gone too.
 const undoC1b = `DROP FUNCTION object_changed, uid_changed, run_uid_changed, run_changed, timer_changed, review_changed, record_edited CASCADE; DROP FUNCTION note_change;
-	DROP TABLE changes, changes_forgotten; ALTER TABLE turns DROP COLUMN xid; DROP INDEX runs_newest; `
+	DROP TABLE changes, changes_forgotten; ALTER TABLE turns DROP COLUMN xid; ALTER TABLE inbox DROP COLUMN by_operator; DROP INDEX runs_newest; `
 
 // inDatabase runs SQL in the database of a specterd that has stopped.
 func inDatabase(t *testing.T, data, sql string) {

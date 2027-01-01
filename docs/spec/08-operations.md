@@ -40,17 +40,18 @@ A watch is an answer that goes on, with one JSON value a line. There are three: 
 
 - **It tells how things are, not what happened.** If a run changes ten times in a moment, the reader gets its last state once. What happened in between is in the audit log.
 - **Repeats are possible,** and readers MUST accept them. Nothing is left out. In a transcript, a turn with a number that its conversation had before takes the earlier one's place.
-- **After a break,** `after` gives only what has changed since. Changes are kept for 1 hour. An older position, or one from another database, fails with `RevisionExpired`; ask again without one.
+- **The `uid` identifies an object,** not its name: a run may be deleted and another created with the same name. The deletion then comes first.
+- **After a break,** `after` gives only what has changed since. Changes are kept for 1 hour. An older position, or one from another database or from before a restore, fails with `RevisionExpired`; ask again without one.
 - **A bookmark comes at least every 15 seconds.** A reader that gets nothing for 45 seconds SHOULD take the connection as lost.
 - **The watch of everything sends summaries:** a run with its counts, and other objects by kind, name and revision. The watch of a run sends the whole run.
-- **Runs do not notice them.** A watch takes no locks, and holds no connection to the database while it waits. A reader that takes nothing for 30 seconds is cut off. At most 100 watches are open at a time; another gets `RateLimited`.
+- **Runs do not notice them.** A watch takes no locks, and holds no connection to the database while it waits. Only two look at a time; with many watches of large runs, news comes later, but agents are not held up. A reader that takes nothing for 30 seconds is cut off. At most 100 watches are open at a time; another gets `RateLimited`. `run --follow` uses one, and `agent transcript --follow` two.
 - **Each opening of a transcript,** also after a break, writes one `transcript.read` entry. What arrives while it is open writes none.
 
 ### Messages from the operator
 
 `POST .../agents/{agent}/messages` tells an agent something. It goes to the conversation of the agent's current task, and otherwise to its general one, and begins with "The operator says:".
 
-- A blocked task goes on with it, and an idle agent wakes. Both use the run's budget. A task that is in review, or has reached a limit that is fixed, is left alone.
+- A blocked task goes on with it, and an idle agent wakes. Both use the run's budget. A task that is in review, or has reached a limit that is fixed, is left alone. If the task ends before the agent has read the message, it goes to the general conversation; if the run ends first, nobody reads it.
 - A paused agent reads it once it is resumed. If the agent has failed or stopped, or the run has ended, the answer is `RecipientFailed`.
 - It works in every team. Nothing waits for it, and the agent does not answer.
 - The audit log records `operator.messaged` with the message's ID, without its text.

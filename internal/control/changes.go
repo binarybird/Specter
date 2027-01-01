@@ -28,7 +28,7 @@ type ChangedObject struct {
 func (c *Control) view(ctx context.Context, fn func(tx pgx.Tx, database string) error) (position string, err error) {
 	err = pgx.BeginTxFunc(ctx, c.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var database, xid string
-		if err := tx.QueryRow(ctx, `SELECT left(id::text, 8), pg_snapshot_xmin(pg_current_snapshot())::text FROM installation`).Scan(&database, &xid); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT left(history::text, 8), pg_snapshot_xmin(pg_current_snapshot())::text FROM changes_forgotten`).Scan(&database, &xid); err != nil {
 			return err
 		}
 		position = database + "-" + xid
@@ -72,9 +72,9 @@ func (c *Control) ChangesSince(ctx context.Context, position, project string) (a
 			}
 			// Only the object's own deletion leaves a change with a name and no object.
 			sql = `SELECT * FROM (SELECT c.uid, coalesce(o.project, c.project) AS project, coalesce(o.kind, c.kind) AS kind, coalesce(o.name, c.name) AS name,
-					coalesce(o.revision, 0), o.uid IS NULL, c.change
+					coalesce(o.revision, 0), o.uid IS NULL AS deleted, c.change
 				FROM (SELECT uid, max(project) AS project, max(kind) AS kind, max(name) AS name, max(xid)::text AS change FROM changes WHERE xid >= $2::text::xid8 GROUP BY uid) c
-				LEFT JOIN objects o ON o.uid = c.uid) s WHERE name IS NOT NULL AND $1 IN ('', project) ORDER BY project, kind, name`
+				LEFT JOIN objects o ON o.uid = c.uid) s WHERE name IS NOT NULL AND $1 IN ('', project) ORDER BY project, kind, name, deleted DESC`
 			args = append(args, xid)
 		}
 		rows, err := tx.Query(ctx, sql, args...)
@@ -90,8 +90,47 @@ func (c *Control) ChangesSince(ctx context.Context, position, project string) (a
 	return all, next, err
 }
 
+// forgetChanges deletes old changes, except those that a position given out now
+// may still need: an open transaction can hold that back.
 func (c *Control) forgetChanges(ctx context.Context, before time.Time) error {
-	_, err := c.db.Exec(ctx, `WITH old AS (DELETE FROM changes WHERE at < $1 RETURNING xid)
-		UPDATE changes_forgotten f SET xid = greatest(f.xid, o.xid) FROM (SELECT max(xid) AS xid FROM old) o WHERE o.xid IS NOT NULL`, before)
+	if _, err := c.db.Exec(ctx, `WITH old AS (DELETE FROM changes WHERE at < $1 AND xid < pg_snapshot_xmin(pg_current_snapshot()) RETURNING xid)
+		UPDATE changes_forgotten f SET xid = greatest(f.xid, o.xid) FROM (SELECT max(xid) AS xid FROM old) o WHERE o.xid IS NOT NULL`, before); err != nil {
+		return err
+	}
+	var held bool
+	err := c.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM changes WHERE at < $1)`, before.Add(-changesKept)).Scan(&held)
+	if held {
+		c.Log.Warn("old changes cannot be forgotten: a transaction on the PostgreSQL server has been open for hours. Watches get slower until it ends")
+	}
 	return err
+}
+
+// settleChanges starts a new history of changes if the database is now on
+// another server, or was set back to an earlier time. The numbers of its
+// transactions mean nothing there, and no position from before may be used.
+func (c *Control) settleChanges(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
+		// A provider may not let everyone ask which server this is.
+		var may bool
+		if err := tx.QueryRow(ctx, `SELECT has_function_privilege('pg_control_system()', 'execute') AND has_function_privilege('pg_control_checkpoint()', 'execute')`).Scan(&may); err != nil {
+			return err
+		}
+		server := "unknown"
+		if may {
+			if err := tx.QueryRow(ctx, `SELECT s.system_identifier || '/' || p.timeline_id FROM pg_control_system() s, pg_control_checkpoint() p`).Scan(&server); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE changes_forgotten SET xid = '0', history = gen_random_uuid(), server = $1
+			WHERE server <> $1 OR greatest(xid, (SELECT max(xid) FROM changes)) >= pg_snapshot_xmax(pg_current_snapshot())`, server)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		for _, sql := range []string{`DELETE FROM changes`, `UPDATE turns SET xid = '0' WHERE xid >= pg_snapshot_xmax(pg_current_snapshot())`} {
+			if _, err := tx.Exec(ctx, sql); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
