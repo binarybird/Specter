@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // NewTask is a task as an agent asks for it.

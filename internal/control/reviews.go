@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 // ReviewWork is what a reviewer decides about.

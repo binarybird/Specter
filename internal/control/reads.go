@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/audit"
+	"specter/internal/audit"
 )
 
 // record writes one entry that belongs to no other change.

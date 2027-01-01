@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/policy"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/policy"
+	"specter/internal/spec"
 )
 
 // target is what an address stands for: an agent, a member or a group.

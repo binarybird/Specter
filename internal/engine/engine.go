@@ -6,7 +6,7 @@ package engine
 import (
 	"context"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 const Protocol = 1

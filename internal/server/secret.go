@@ -5,7 +5,7 @@ import (
 	"io"
 	"net/http"
 
-	"specter.dev/specter/internal/secret"
+	"specter/internal/secret"
 )
 
 func setSecret(ctx context.Context, c *call) (any, error) {

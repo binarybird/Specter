@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/host"
-	"specter.dev/specter/internal/server"
-	testserver "specter.dev/specter/internal/testmcp/server"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/host"
+	"specter/internal/server"
+	testserver "specter/internal/testmcp/server"
 )
 
 func TestToolsCommands(t *testing.T) {

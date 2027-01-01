@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/spec"
 )
 
 type ApplyOptions struct {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/spec"
 )
 
 func (c *cli) runs(args []string) error {

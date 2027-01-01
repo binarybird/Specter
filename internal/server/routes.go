@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/host"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/host"
+	"specter/internal/spec"
 )
 
 type call struct {

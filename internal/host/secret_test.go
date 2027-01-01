@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 const (

@@ -14,9 +14,9 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
-	"specter.dev/specter/internal/client"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/client"
+	"specter/internal/control"
+	"specter/internal/spec"
 )
 
 const help = `specter apply -f PATH [--dry-run] [--if-revision N]   show or make changes; PATH is a file, a folder, or - for standard input

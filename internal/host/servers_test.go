@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/mcp"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/sandbox"
-	"specter.dev/specter/internal/spec"
-	"specter.dev/specter/internal/testmcp/server"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/mcp"
+	"specter/internal/model"
+	"specter/internal/sandbox"
+	"specter/internal/spec"
+	"specter/internal/testmcp/server"
 )
 
 // stand is a Starter without sandboxes. Tests say what its servers do.

@@ -4,8 +4,8 @@ import (
 	"context"
 	"strconv"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/spec"
 )
 
 func (c *call) workspace() (spec.Key, error) {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // delegating is a team whose lead may assign to and cancel the others.

@@ -8,11 +8,11 @@ import (
 	"sync"
 	"testing"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/policy"
-	"specter.dev/specter/internal/testmcp/server"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/model"
+	"specter/internal/policy"
+	"specter/internal/testmcp/server"
 )
 
 // reaction is a tool call that a model makes once in a conversation, when what

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"specter.dev/specter/internal/secret"
+	"specter/internal/secret"
 )
 
 // Secret names sensitive values, which are stored apart from it, and builds

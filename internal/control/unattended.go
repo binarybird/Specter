@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // In a run that is not interactive, nothing waits for a person. What cannot go

@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 // Conversation is one line of an agent's work: a task, a review, or whatever

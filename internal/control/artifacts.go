@@ -12,10 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/blob"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/policy"
-	"specter.dev/specter/internal/secret"
+	"specter/internal/blob"
+	"specter/internal/model"
+	"specter/internal/policy"
+	"specter/internal/secret"
 )
 
 // Artifact is a file that never changes.

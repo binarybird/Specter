@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/gitrepo"
+	"specter/internal/control"
+	"specter/internal/gitrepo"
 )
 
 const notes = "/v1/projects/default/workspaces/notes"

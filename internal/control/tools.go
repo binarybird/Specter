@@ -17,11 +17,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/blob"
-	"specter.dev/specter/internal/mcp"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/blob"
+	"specter/internal/mcp"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // Definition is a tool as a conversation sees it. Hash tells whether the server

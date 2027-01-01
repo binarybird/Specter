@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"time"
 
-	"specter.dev/specter/internal/audit"
+	"specter/internal/audit"
 )
 
 const auditPage = 500 // the most entries that the server returns

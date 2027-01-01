@@ -14,9 +14,9 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/db/dbtest"
+	"specter/internal/spec"
 )
 
 const ordersDB = `apiVersion: specter/v1alpha1

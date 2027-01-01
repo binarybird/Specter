@@ -18,10 +18,10 @@ import (
 	"sync"
 	"time"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/host"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/host"
+	"specter/internal/spec"
 )
 
 var admin = audit.Actor{Kind: "user", ID: "admin", Name: "admin"}

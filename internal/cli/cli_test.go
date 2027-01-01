@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/server"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/server"
 )
 
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }

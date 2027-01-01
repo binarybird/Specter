@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/policy"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/policy"
+	"specter/internal/spec"
 )
 
 const r1 = "/v1/projects/default/teamruns/r1"

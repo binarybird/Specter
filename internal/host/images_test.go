@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
+	"specter/internal/control"
+	"specter/internal/model"
 )
 
 type pictures struct {

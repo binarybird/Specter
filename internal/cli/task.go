@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/policy"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/policy"
+	"specter/internal/spec"
 )
 
 // part reads RUN/NAME, where NAME is a task or agent of the run.

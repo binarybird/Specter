@@ -9,8 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"specter.dev/specter/internal/sandbox"
-	"specter.dev/specter/internal/server"
+	"specter/internal/sandbox"
+	"specter/internal/server"
 )
 
 func main() {

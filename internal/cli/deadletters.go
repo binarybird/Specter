@@ -6,9 +6,9 @@ import (
 	"net/url"
 	"regexp"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/server"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/server"
+	"specter/internal/spec"
 )
 
 const letterForm = "give the message as RUN/mN, such as my-run/m12"

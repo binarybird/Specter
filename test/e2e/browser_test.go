@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
+	"specter/internal/control"
+	"specter/internal/model"
 )
 
 const browserImage = "mcr.microsoft.com/playwright/mcp@sha256:e2b408bd18452f9fcdbdda0d00c8377c430aaa6525cdc647e06557e4ec240fd3"

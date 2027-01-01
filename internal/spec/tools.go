@@ -8,7 +8,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"specter.dev/specter/internal/toolrule"
+	"specter/internal/toolrule"
 	"strconv"
 	"strings"
 	"time"

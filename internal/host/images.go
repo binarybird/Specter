@@ -4,8 +4,8 @@ import (
 	"context"
 	"slices"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
+	"specter/internal/control"
+	"specter/internal/model"
 )
 
 // Providers limit the images in one request. What is left out changes only with

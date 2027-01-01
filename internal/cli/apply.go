@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/spec"
 )
 
 // load reads objects from a file, the YAML and JSON files of a folder, or

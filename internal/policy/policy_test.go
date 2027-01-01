@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 func small(t *testing.T) *spec.Team {

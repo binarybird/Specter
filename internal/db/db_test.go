@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"specter.dev/specter/internal/db"
-	"specter.dev/specter/internal/db/dbtest"
+	"specter/internal/db"
+	"specter/internal/db/dbtest"
 )
 
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }

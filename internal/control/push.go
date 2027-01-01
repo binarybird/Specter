@@ -15,10 +15,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/secret"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/gitrepo"
+	"specter/internal/secret"
+	"specter/internal/spec"
 )
 
 const (

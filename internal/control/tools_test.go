@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/mcp"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/db/dbtest"
+	"specter/internal/mcp"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 const toolTeam = `apiVersion: specter/v1alpha1

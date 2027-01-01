@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/spec"
 )
 
 // peek is a step that goes on: a reply without a tool call soon rests.

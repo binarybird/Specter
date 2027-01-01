@@ -1,4 +1,4 @@
-module specter.dev/specter
+module specter
 
 go 1.25.5
 

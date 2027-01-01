@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 const testKey = "sk-the-very-secret-key"

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 func sharedYAML(t *testing.T, replace ...string) string {

@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // Proxy decides about each connection by the name that was asked for. It looks

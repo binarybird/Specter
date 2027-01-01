@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // Decision is an answer, and the rule that gave it.

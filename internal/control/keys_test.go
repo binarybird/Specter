@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/db/dbtest"
+	"specter/internal/spec"
 )
 
 var keyK = spec.Key{Project: "default", Kind: "Secret", Name: "k"}

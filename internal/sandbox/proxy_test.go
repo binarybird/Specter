@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 func viaProxy(t *testing.T, p *Proxy) *http.Client {

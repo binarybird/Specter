@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/secret"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/secret"
+	"specter/internal/spec"
 )
 
 func TestCheck(t *testing.T) {

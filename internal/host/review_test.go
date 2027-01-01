@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/control"
+	"specter/internal/control"
 )
 
 const reviewed = `  members:

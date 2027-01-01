@@ -17,10 +17,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"specter.dev/specter/internal/client"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/client"
+	"specter/internal/control"
+	"specter/internal/gitrepo"
+	"specter/internal/spec"
 )
 
 func (c *cli) workspace(args []string) error {

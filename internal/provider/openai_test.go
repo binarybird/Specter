@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 func data(chunks ...string) string {

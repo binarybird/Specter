@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/db/dbtest"
+	"specter/internal/spec"
 )
 
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }

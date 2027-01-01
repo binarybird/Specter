@@ -21,8 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"specter.dev/specter/internal/secret"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/secret"
+	"specter/internal/spec"
 )
 
 type Options struct {

@@ -17,10 +17,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/blob"
-	"specter.dev/specter/internal/secret"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/blob"
+	"specter/internal/secret"
+	"specter/internal/spec"
 )
 
 type Control struct {

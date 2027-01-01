@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 // Resolver finds an object that is already stored.

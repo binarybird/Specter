@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 const summaryHeading = "Earlier messages were replaced by this summary, which you wrote:\n\n"

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
+	"specter/internal/control"
 )
 
 func TestDeadLetterCommands(t *testing.T) {

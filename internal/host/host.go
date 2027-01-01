@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"specter.dev/specter/internal/actor"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/engine"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/mcp"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/actor"
+	"specter/internal/control"
+	"specter/internal/engine"
+	"specter/internal/gitrepo"
+	"specter/internal/mcp"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // Control is all that a host may ask of the control plane.

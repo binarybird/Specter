@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // small decodes the small team, with text replaced. If teamSpec is not empty,

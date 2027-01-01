@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"specter.dev/specter/internal/testmcp/server"
+	"specter/internal/testmcp/server"
 )
 
 func main() {

@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/gitrepo"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // allHands gives each agent of the shared team a task of its own.

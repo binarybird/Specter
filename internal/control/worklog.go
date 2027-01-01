@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/policy"
+	"specter/internal/model"
+	"specter/internal/policy"
 )
 
 const (

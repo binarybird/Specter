@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/policy"
+	"specter/internal/control"
+	"specter/internal/gitrepo"
+	"specter/internal/model"
+	"specter/internal/policy"
 )
 
 // canUse offers a tool to agents that have a level of access to a part of some

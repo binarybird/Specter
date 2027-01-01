@@ -13,10 +13,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/secret"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/model"
+	"specter/internal/secret"
+	"specter/internal/spec"
 )
 
 // openMaster reads the master key at start. A new one is made only if nothing

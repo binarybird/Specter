@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/host"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/host"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 func (c *call) server() (spec.Key, error) {

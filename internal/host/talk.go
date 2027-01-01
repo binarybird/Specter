@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/engine"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/engine"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // talk is one conversation of a running agent. The actor changes it, and the

@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // ActiveRuns lists the runs that have not ended.

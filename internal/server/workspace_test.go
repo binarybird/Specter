@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/db/dbtest"
+	"specter/internal/spec"
 )
 
 const notes = "/v1/projects/default/workspaces/notes"

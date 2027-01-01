@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 var bin string
@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	bin = dir
-	build := exec.Command("go", "build", "-o", dir, "specter.dev/specter/cmd/...")
+	build := exec.Command("go", "build", "-o", dir, "specter/cmd/...")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	out, err := build.CombinedOutput()
 	if err != nil {

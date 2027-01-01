@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/spec"
 )
 
 // A14: every message is read once and in order, though answers to its sender

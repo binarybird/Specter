@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"specter.dev/specter/internal/control"
+	"specter/internal/control"
 )
 
 const (

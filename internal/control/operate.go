@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 const byOperator = "PausedByOperator"

@@ -11,10 +11,10 @@ import (
 	"strings"
 
 	"golang.org/x/term"
-	"specter.dev/specter/internal/client"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/secret"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/client"
+	"specter/internal/control"
+	"specter/internal/secret"
+	"specter/internal/spec"
 )
 
 func (c *cli) secret(args []string) error {

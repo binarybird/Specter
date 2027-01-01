@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 const ownerLabel, instanceLabel = "dev.specter.owner", "dev.specter.instance"

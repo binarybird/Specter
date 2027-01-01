@@ -13,10 +13,10 @@ import (
 	"sync"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/secret"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/model"
+	"specter/internal/secret"
+	"specter/internal/spec"
 )
 
 // scrubbers remembers each project's known values, as of a version of its secrets.

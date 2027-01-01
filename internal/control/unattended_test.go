@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/db/dbtest"
+	"specter/internal/spec"
 )
 
 // alone is a team that never waits for a person.

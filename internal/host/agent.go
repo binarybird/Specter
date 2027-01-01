@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"specter.dev/specter/internal/actor"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/engine"
-	"specter.dev/specter/internal/model"
+	"specter/internal/actor"
+	"specter/internal/control"
+	"specter/internal/engine"
+	"specter/internal/model"
 )
 
 // errStopped ends an actor on purpose, so it is not a crash.

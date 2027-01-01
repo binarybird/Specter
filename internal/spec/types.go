@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 const (

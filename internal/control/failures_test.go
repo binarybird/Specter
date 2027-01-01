@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // age makes everything in a table happen earlier, which is as if time had passed.
