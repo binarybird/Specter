@@ -421,7 +421,7 @@ func (p *Project) TestToolServer(ctx context.Context, server string, progress fu
 	if err != nil {
 		return err
 	}
-	return p.client.stream(ctx, path, func(line json.RawMessage) error {
+	return p.client.stream(ctx, http.MethodPost, path, func(line json.RawMessage) error {
 		var v api.Progress
 		if err := json.Unmarshal(line, &v); err != nil || progress == nil {
 			return err

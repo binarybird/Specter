@@ -270,7 +270,7 @@ func TestVersionRoute(t *testing.T) {
 	r := start(t)
 	var v api.Version
 	got := r.do("GET", "/v1/version", "", "")
-	r.want(got, 200, `"features":[]`)
+	r.want(got, 200, `"features":["watch"]`)
 	if err := json.Unmarshal([]byte(got.body), &v); err != nil || v.API != "v1" || v.Version == "" {
 		t.Errorf("%+v %v", v, err)
 	}
