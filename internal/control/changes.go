@@ -18,6 +18,7 @@ type ChangedObject struct {
 	Key      spec.Key
 	Revision int64
 	Deleted  bool
+	Change   string // tells one change from the next; empty in a list of everything
 }
 
 // view runs fn with one view of the database, and returns the position that
@@ -56,7 +57,7 @@ func transaction(ctx context.Context, tx pgx.Tx, database, position string) (str
 // everything there is. It may list something again that the caller knows.
 func (c *Control) ChangesSince(ctx context.Context, position, project string) (all []ChangedObject, next string, err error) {
 	next, err = c.view(ctx, func(tx pgx.Tx, database string) error {
-		sql, args := `SELECT uid, project, kind, name, revision, false FROM objects WHERE $1 IN ('', project) ORDER BY project, kind, name`, []any{project}
+		sql, args := `SELECT uid, project, kind, name, revision, false, '' FROM objects WHERE $1 IN ('', project) ORDER BY project, kind, name`, []any{project}
 		if position != "" {
 			xid, err := transaction(ctx, tx, database, position)
 			if err != nil {
@@ -71,8 +72,8 @@ func (c *Control) ChangesSince(ctx context.Context, position, project string) (a
 			}
 			// Only the object's own deletion leaves a change with a name and no object.
 			sql = `SELECT * FROM (SELECT c.uid, coalesce(o.project, c.project) AS project, coalesce(o.kind, c.kind) AS kind, coalesce(o.name, c.name) AS name,
-					coalesce(o.revision, 0), o.uid IS NULL
-				FROM (SELECT uid, max(project) AS project, max(kind) AS kind, max(name) AS name FROM changes WHERE xid >= $2::text::xid8 GROUP BY uid) c
+					coalesce(o.revision, 0), o.uid IS NULL, c.change
+				FROM (SELECT uid, max(project) AS project, max(kind) AS kind, max(name) AS name, max(xid)::text AS change FROM changes WHERE xid >= $2::text::xid8 GROUP BY uid) c
 				LEFT JOIN objects o ON o.uid = c.uid) s WHERE name IS NOT NULL AND $1 IN ('', project) ORDER BY project, kind, name`
 			args = append(args, xid)
 		}
@@ -81,7 +82,7 @@ func (c *Control) ChangesSince(ctx context.Context, position, project string) (a
 			return err
 		}
 		all, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (o ChangedObject, err error) {
-			err = row.Scan(&o.UID, &o.Key.Project, &o.Key.Kind, &o.Key.Name, &o.Revision, &o.Deleted)
+			err = row.Scan(&o.UID, &o.Key.Project, &o.Key.Kind, &o.Key.Name, &o.Revision, &o.Deleted, &o.Change)
 			return o, err
 		})
 		return err

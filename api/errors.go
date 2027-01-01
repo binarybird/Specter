@@ -21,7 +21,9 @@ const (
 	WorkspaceFull    = "WorkspaceFull"
 	ValidationFailed = "ValidationFailed"
 	AuditUnavailable = "AuditUnavailable"
-	Unavailable      = "Unavailable" // the outcome is unknown
+	Unavailable      = "Unavailable"     // the outcome is unknown
+	RevisionExpired  = "RevisionExpired" // what changed since is no longer known, so start again
+	RateLimited      = "RateLimited"     // too many at a time
 
 	// Of messages and tool servers.
 	Denied           = "Denied" // by the team's rules

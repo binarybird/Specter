@@ -27,6 +27,7 @@ type call struct {
 	control *control.Control
 	by      control.Caller
 	starter host.Starter
+	srv     *server
 }
 
 type route struct {
@@ -83,6 +84,8 @@ var (
 	inProject = param{"project", "", "Only of this project.", false}
 	ofOneRun  = param{"run", "", "Only of this run.", false}
 	afterPage = param{"after", "", "The next of the page before.", false}
+	goOn      = param{"after", "", "The position of the last bookmark, to get only what changed since. Positions are good for an hour.", false}
+	watching  = []string{api.InvalidRequest, api.RevisionExpired, api.RateLimited}
 	pageLimit = param{"limit", "integer", "How many at most: 500, or 100 if left out.", false}
 )
 
@@ -95,6 +98,12 @@ var routes = []route{
 		doc{"ListAllRuns", "List the runs of all projects, newest first", nil, api.Page[api.RunSummary]{}, []param{inProject, {"phase", "", "Only in this phase, such as Running.", false}, {"word", "", "Only if the name or the team's name contains this.", false}, afterPage, pageLimit}, []string{api.InvalidRequest}, false}},
 	{"GET /v1/agents", nil, listAgents,
 		doc{"ListAllAgents", "List the agents of all runs, by project, run and name", nil, api.Page[api.AgentSummary]{}, []param{inProject, ofOneRun, {"state", "", "Only in this state, such as Active.", false}, afterPage, pageLimit}, []string{api.InvalidRequest}, false}},
+	{"GET /v1/watch", nil, watchAll,
+		doc{"WatchAll", "Follow all changes. An answer in lines that does not end: first everything there is, then what changes. Runs come with a summary, other objects only by name", nil, lines{api.Event{}}, []param{inProject, goOn}, watching, false}},
+	{"GET " + project + "/teamruns/{name}/watch", nil, watchRun,
+		doc{"WatchRun", "Follow a run. An answer in lines that does not end, each with the whole run", nil, lines{api.RunEvent{}}, []param{goOn}, watching, false}},
+	{"GET " + project + "/teamruns/{name}/agents/{agent}/transcript/watch", []string{"transcript.read"}, watchTranscript,
+		doc{"WatchTranscript", "Follow the conversations of an agent. An answer in lines that does not end, each with one turn", nil, lines{api.TurnEvent{}}, []param{goOn}, watching, false}},
 	{"GET " + project + "/{kind}", nil, list,
 		doc{"ListObjects", "List the objects of a kind", nil, api.List[api.Object]{}, nil, nil, false}},
 	{"GET " + project + "/{kind}/{name}", nil, get,
@@ -521,7 +530,7 @@ func auditGet(ctx context.Context, c *call) (any, error) {
 
 // version comes from the build. Go records the commit when it builds a package.
 func version(context.Context, *call) (any, error) {
-	v := api.Version{Version: "unknown", API: "v1", Features: []string{}}
+	v := api.Version{Version: "unknown", API: "v1", Features: []string{"watch"}}
 	if b, ok := debug.ReadBuildInfo(); ok && b.Main.Version != "" {
 		v.Version = b.Main.Version
 	}

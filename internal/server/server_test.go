@@ -43,6 +43,7 @@ type rig struct {
 	data    string
 	log     bytes.Buffer
 	woken   atomic.Int32
+	server  *server
 
 	ref  control.AgentRef // the lead and its conversation, after full
 	conv string
@@ -53,7 +54,9 @@ func start(t *testing.T) *rig {
 	pool := dbtest.New(t)
 	data := t.TempDir()
 	r := &rig{T: t, control: control.New(pool, data), pool: pool, data: data}
-	s := apitest.Server(t, New(r.control, "secret-token", func() { r.woken.Add(1) }, slog.New(slog.NewTextHandler(&r.log, nil)), nil))
+	h := New(r.control, "secret-token", func() { r.woken.Add(1) }, slog.New(slog.NewTextHandler(&r.log, nil)), nil)
+	s := apitest.Server(t, h)
+	r.server = h.server
 	r.url = s.URL
 	return r
 }

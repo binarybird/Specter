@@ -36,13 +36,24 @@ type server struct {
 
 	mu         sync.Mutex
 	lastFailed time.Time
+
+	watches watches
 }
+
+// API is the HTTP API.
+type API struct {
+	http.Handler
+	server *server
+}
+
+// EndWatches ends the answers that would go on for ever, when the server stops.
+func (a *API) EndWatches() { a.server.watches.end() }
 
 // New returns the API. Calls need the token. wake is called after each change,
 // so that new work starts at once.
 // starter runs the tool servers that people try; nil if there is none.
-func New(c *control.Control, token string, wake func(), log *slog.Logger, starter host.Starter) http.Handler {
-	s := &server{control: c, token: sha256.Sum256([]byte(token)), wake: wake, log: log, starter: starter}
+func New(c *control.Control, token string, wake func(), log *slog.Logger, starter host.Starter) *API {
+	s := &server{control: c, token: sha256.Sum256([]byte(token)), wake: wake, log: log, starter: starter, watches: newWatches()}
 	mux := http.NewServeMux()
 	for _, r := range routes {
 		mux.HandleFunc(r.pattern, func(w http.ResponseWriter, req *http.Request) { s.serve(w, req, r) })
@@ -50,7 +61,7 @@ func New(c *control.Control, token string, wake func(), log *slog.Logger, starte
 	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
 		fail(w, requestID(req), noSuchOperation())
 	})
-	return s.guard(mux)
+	return &API{s.guard(mux), s}
 }
 
 type idKey struct{}
@@ -95,7 +106,7 @@ func (s *server) failedLogin(ctx context.Context, id string) {
 
 func (s *server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	id := requestID(r)
-	c := &call{r, s.control, control.Caller{Actor: admin, OperationKey: r.Header.Get("Idempotency-Key"), RequestID: id}, s.starter}
+	c := &call{r, s.control, control.Caller{Actor: admin, OperationKey: r.Header.Get("Idempotency-Key"), RequestID: id}, s.starter, s}
 	var out any
 	var err error
 	if r.Method != http.MethodGet && c.by.OperationKey == "" {
@@ -127,6 +138,7 @@ var statuses = map[string]int{
 	"StillReferenced": 409, "SecretTooShort": 400, "SecretDetected": 400, "SecretTooLarge": 400, "IdempotencyConflict": 409, "RevisionConflict": 412,
 	"UnknownRecipient": 404, "RecipientFailed": 409, "InboxFull": 409, "LoopLimit": 409, "Denied": 403,
 	"SecretNotSet": 409, "SecretNotAllowed": 403, "SecretInvalid": 409, "ValidationFailed": 422, "AuditUnavailable": 503, "Unavailable": 503,
+	"RevisionExpired": 410, "RateLimited": 429,
 }
 
 func fail(w http.ResponseWriter, id string, err error) {

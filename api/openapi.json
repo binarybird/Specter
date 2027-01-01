@@ -971,6 +971,30 @@
         ],
         "type": "object"
       },
+      "Event": {
+        "description": "Event is a line of WatchAll.",
+        "properties": {
+          "object": {
+            "$ref": "#/components/schemas/ObjectRef",
+            "description": "what changed or is gone"
+          },
+          "position": {
+            "description": "of a bookmark",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunSummary",
+            "description": "if a run changed"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
       "ExposeAs": {
         "description": "ExposeAs has exactly one of its fields.",
         "properties": {
@@ -1453,6 +1477,33 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "ObjectRef": {
+        "description": "ObjectRef names one revision of an object.",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid",
+          "project",
+          "kind",
+          "name"
         ],
         "type": "object"
       },
@@ -1971,6 +2022,52 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "Run": {
+        "description": "Run is a TeamRun with its status.",
+        "properties": {
+          "apiVersion": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          },
+          "spec": {},
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec",
+          "status"
+        ],
+        "type": "object"
+      },
+      "RunEvent": {
+        "description": "RunEvent is a line of WatchRun.",
+        "properties": {
+          "position": {
+            "description": "of a bookmark",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/Run",
+            "description": "as it is now, if it changed"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "RunStatus": {
@@ -2752,6 +2849,40 @@
         },
         "required": [
           "role"
+        ],
+        "type": "object"
+      },
+      "TurnEvent": {
+        "description": "TurnEvent is a line of WatchTranscript. A turn with the number of an earlier one of its conversation takes that one's place.",
+        "properties": {
+          "conversation": {
+            "description": "its UID",
+            "type": "string"
+          },
+          "kind": {
+            "description": "task, review or general",
+            "type": "string"
+          },
+          "number": {
+            "description": "in the conversation",
+            "type": "integer"
+          },
+          "position": {
+            "description": "of a bookmark",
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "turn": {
+            "$ref": "#/components/schemas/Turn"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
         ],
         "type": "object"
       },
@@ -4541,6 +4672,164 @@
         "summary": "Read the conversations of an agent"
       }
     },
+    "/v1/projects/{project}/teamruns/{name}/agents/{agent}/transcript/watch": {
+      "get": {
+        "operationId": "WatchTranscript",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent's name within its run, such as writer-0.",
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The position of the last bookmark, to get only what changed since. Positions are good for an hour.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnEvent"
+                }
+              }
+            },
+            "description": "One JSON value a line, each sent as soon as it is known"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Gone: `RevisionExpired`",
+            "x-codes": [
+              "RevisionExpired"
+            ]
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests: `RateLimited`",
+            "x-codes": [
+              "RateLimited"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `AuditUnavailable`, `Unavailable`",
+            "x-codes": [
+              "AuditUnavailable",
+              "Unavailable"
+            ]
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Follow the conversations of an agent. An answer in lines that does not end, each with one turn"
+      }
+    },
     "/v1/projects/{project}/teamruns/{name}/budget": {
       "post": {
         "operationId": "SetRunBudget",
@@ -5985,6 +6274,154 @@
           }
         },
         "summary": "Give a blocked task what it was missing"
+      }
+    },
+    "/v1/projects/{project}/teamruns/{name}/watch": {
+      "get": {
+        "operationId": "WatchRun",
+        "parameters": [
+          {
+            "description": "The project, such as default.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The object's name.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The position of the last bookmark, to get only what changed since. Positions are good for an hour.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunEvent"
+                }
+              }
+            },
+            "description": "One JSON value a line, each sent as soon as it is known"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found: `NotFound`",
+            "x-codes": [
+              "NotFound"
+            ]
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Gone: `RevisionExpired`",
+            "x-codes": [
+              "RevisionExpired"
+            ]
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests: `RateLimited`",
+            "x-codes": [
+              "RateLimited"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Follow a run. An answer in lines that does not end, each with the whole run"
       }
     },
     "/v1/projects/{project}/toolservers/{name}/test": {
@@ -8293,6 +8730,132 @@
           }
         },
         "summary": "Say what this server is and can do"
+      }
+    },
+    "/v1/watch": {
+      "get": {
+        "operationId": "WatchAll",
+        "parameters": [
+          {
+            "description": "Only of this project.",
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The position of the last bookmark, to get only what changed since. Positions are good for an hour.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            },
+            "description": "One JSON value a line, each sent as soon as it is known"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request: `InvalidRequest`",
+            "x-codes": [
+              "InvalidRequest"
+            ]
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized: `Unauthenticated`",
+            "x-codes": [
+              "Unauthenticated"
+            ]
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden: `Forbidden`",
+            "x-codes": [
+              "Forbidden"
+            ]
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Gone: `RevisionExpired`",
+            "x-codes": [
+              "RevisionExpired"
+            ]
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests: `RateLimited`",
+            "x-codes": [
+              "RateLimited"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable: `Unavailable`",
+            "x-codes": [
+              "Unavailable"
+            ]
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another error"
+          }
+        },
+        "summary": "Follow all changes. An answer in lines that does not end: first everything there is, then what changes. Runs come with a summary, other objects only by name"
       }
     }
   },

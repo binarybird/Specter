@@ -184,6 +184,49 @@ func (c *Control) Transcripts(ctx context.Context, by Caller, k spec.Key, agent 
 	return all, nil
 }
 
+// NumberedTurn is one turn with its place.
+type NumberedTurn struct {
+	Conversation, Kind, Task string
+	Number                   int64
+	Turn                     model.Message
+}
+
+// OpenTranscript finds an agent whose transcript is to be followed, after
+// recording who reads it.
+func (c *Control) OpenTranscript(ctx context.Context, by Caller, k spec.Key, agent string) (uid string, err error) {
+	run, a, err := c.agentOf(ctx, k, agent)
+	if err != nil {
+		return "", err
+	}
+	_, err = c.record(ctx, by, agentEntry(run, "transcript.read", a))
+	return a.UID, err
+}
+
+// TurnsSince lists an agent's turns that were written since a position, or all
+// of them without one, and the position to go on from. Turns are never
+// forgotten, so a position stays good. exists is false once the agent is gone.
+func (c *Control) TurnsSince(ctx context.Context, agent, position string) (all []NumberedTurn, next string, exists bool, err error) {
+	next, err = c.view(ctx, func(tx pgx.Tx, database string) error {
+		since := "0"
+		if position != "" {
+			if since, err = transaction(ctx, tx, database, position); err != nil {
+				return err
+			}
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM agents WHERE uid = $1)`, agent).Scan(&exists); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT v.uid, v.kind, coalesce(t.name, ''), u.seq, u.body FROM turns u JOIN conversations v ON v.uid = u.conversation_uid
+			LEFT JOIN tasks t ON t.uid = v.task_uid WHERE v.agent_uid = $1 AND u.xid >= $2::text::xid8 ORDER BY v.created_at, v.uid, u.seq`, agent, since)
+		if err != nil {
+			return err
+		}
+		all, err = pgx.CollectRows(rows, pgx.RowToStructByPos[NumberedTurn])
+		return err
+	})
+	return all, next, exists, err
+}
+
 func (c *Control) agentOf(ctx context.Context, k spec.Key, agent string) (Run, AgentStatus, error) {
 	s, err := c.Get(ctx, k)
 	if err != nil {
