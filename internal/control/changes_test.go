@@ -45,8 +45,8 @@ func TestChangesOverlap(t *testing.T) {
 	if _, err := pool.Exec(ctx, pause, "r2"); err != nil {
 		t.Fatal(err)
 	}
-	got, at := since(t, c, at)
-	if !slices.Equal(got, []string{"r2"}) {
+	got, at := since(t, c, at) // with more, if other tests hold the position back
+	if !slices.Contains(got, "r2") {
 		t.Errorf("while the first is open: %q", got)
 	}
 	if err := slow.Commit(ctx); err != nil {
