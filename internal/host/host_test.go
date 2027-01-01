@@ -292,10 +292,11 @@ func TestCrashLimit(t *testing.T) {
 
 func TestBudgetPauses(t *testing.T) {
 	big := "  - {text: a, usage: {tokens: 2900}}\n"
-	r := start(t, big+done, nil)
-	if err := r.SetRunBudget(ctx, by("low"), run1, spec.Budget{Tokens: 3000}); err != nil {
+	b, err := os.ReadFile("../spec/testdata/one-agent.yaml")
+	if err != nil {
 		t.Fatal(err)
 	}
+	r := startDefs(t, big+done, string(b)+"---\napiVersion: specter/v1alpha1\nkind: TeamRun\nmetadata: {name: r1}\nspec: {teamRef: solo, task: {input: {text: Say hello}}, budget: {tokens: 3000}}\n", func(*Options) {})
 	s := r.agentIs("Paused", "BudgetExceeded")
 	if s.Phase != "Running" || s.Used.Tokens > 3000 {
 		t.Errorf("status %+v", s)

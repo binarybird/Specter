@@ -1,23 +1,60 @@
 package host
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"specter/internal/control"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 const delegating = "  entrypoint: lead\n" + crew + "  hierarchy:\n    - {supervisor: lead, over: [writer], powers: [assign, cancel]}\n    - {supervisor: checker, over: [writer], powers: [review]}\n"
+
+// inStep holds back a writer's replies until the lead has begun some calls, so
+// that the order of events does not depend on how fast the machine is.
+type inStep struct {
+	*recorder
+	after map[string]int // the lead's calls, by a text in the writer's task
+}
+
+func (s inStep) Call(ctx context.Context, q model.Request) (model.Message, *model.Usage, error) {
+	for text, calls := range s.after {
+		for strings.Contains(q.System, "You are r1/writer") && strings.Contains(textOf(q), text) && len((&rig{model: s.recorder}).asked("r1/lead-0")) < calls {
+			select {
+			case <-time.After(time.Millisecond):
+			case <-ctx.Done():
+				return model.Message{}, nil, ctx.Err()
+			}
+		}
+	}
+	return s.recorder.Call(ctx, q)
+}
+
+func writerAfter(calls map[string]int) func(*Options) {
+	return func(o *Options) {
+		made := o.Providers
+		o.Providers = func(e spec.ModelEndpoint) (model.Provider, error) {
+			p, err := made(e)
+			if err != nil {
+				return nil, err
+			}
+			return inStep{p.(*recorder), calls}, nil
+		}
+	}
+}
 
 func TestLeadDelegates(t *testing.T) {
 	r := startSmall(t, `  - {match: You are r1/lead-0, toolCalls: [{name: task_create, args: {name: a, assignee: writer, text: Write one}}, {name: task_create, args: {name: b, assignee: writer, text: Write two}}]}
   - {match: You are r1/lead-0, toolCalls: [{name: task_complete, args: {text: Too early.}}]}
   - {match: You are r1/lead-0, text: I wait.}
-  - {match: [You are r1/writer, Write one], delay: 200ms, toolCalls: [{name: task_complete, args: {text: Text one.}}]}
-  - {match: [You are r1/writer, Write two], delay: 800ms, toolCalls: [{name: task_complete, args: {text: Text two.}}]}
+  - {match: [You are r1/writer, Write one], toolCalls: [{name: task_complete, args: {text: Text one.}}]}
+  - {match: [You are r1/writer, Write two], toolCalls: [{name: task_complete, args: {text: Text two.}}]}
   - {match: [You are r1/lead-0, Text one.], text: I wait for b.}
   - {match: [You are r1/lead-0, Text two.], toolCalls: [{name: task_complete, args: {text: Both done.}}]}
-`, delegating, nil)
+`, delegating, writerAfter(map[string]int{"Write one": 3, "Write two": 4}))
 	r.endsWith("Both done.")
 	lead := r.asked("r1/lead-0")
 	last := textOf(lead[len(lead)-1])
@@ -44,10 +81,10 @@ func TestAssignDenied(t *testing.T) {
 func TestBlockedSubtaskSurfaces(t *testing.T) {
 	r := startSmall(t, `  - {match: You are r1/lead-0, toolCalls: [{name: task_create, args: {name: a, assignee: writer, text: Write one}}]}
   - {match: You are r1/lead-0, text: I wait.}
-  - {match: You are r1/writer, delay: 200ms, toolCalls: [{name: task_block, args: {reason: No pen}}]}
+  - {match: You are r1/writer, toolCalls: [{name: task_block, args: {reason: No pen}}]}
   - {match: You are r1/lead-0, text: Oh.}
   - {match: You are r1/lead-0, text: Well.}
-`, delegating, nil)
+`, delegating, writerAfter(map[string]int{"Write one": 2}))
 	s := r.until("both are blocked", func(s *control.RunStatus) bool {
 		return root(s).Phase == "Blocked" && len(s.Tasks) == 2 && s.Tasks[1].Phase == "Blocked"
 	})

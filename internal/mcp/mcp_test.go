@@ -144,9 +144,10 @@ func TestRemoteSession(t *testing.T) {
 	server.CloseClientConnections()
 	server.Close()
 	var e *Error
-	_, err = s.Call(t.Context(), "echo", json.RawMessage(`{}`))
-	if errors.As(err, &e) && e.Sent { // on a connection whose end was not noticed yet; the next one is new
-		_, err = s.Call(t.Context(), "echo", json.RawMessage(`{}`))
+	for range http.DefaultMaxIdleConnsPerHost + 1 { // the end of each kept connection may not be noticed yet; then comes a new one
+		if _, err = s.Call(t.Context(), "echo", json.RawMessage(`{}`)); !errors.As(err, &e) || !e.Sent {
+			break
+		}
 	}
 	if !errors.As(err, &e) || e.Sent || strings.Contains(err.Error(), "top-secret") {
 		t.Errorf("a refused connection: %+v", err)
