@@ -5,7 +5,7 @@ set -eu
 own=$(mktemp)
 trap 'rm -f "$own"' EXIT
 # Packages that only help tests do not count.
-grep -v -e /internal/testmcp -e /internal/db/dbtest "$1" > "$own"
+grep -v -e /internal/testmcp -e /internal/apitest -e /internal/db/dbtest "$1" > "$own"
 total=$(go tool cover -func="$own" | awk '$1 == "total:" { sub("%", "", $3); print $3 }')
 echo "The tests cover $total% of the statements. At least $2% is needed."
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

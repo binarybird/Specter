@@ -4,6 +4,14 @@
 
 JSON over HTTPS at `/v1/projects/{project}/{kind}/{name}`. It supports get, list, apply, delete and watch (server-sent events, resumable by revision). Actions such as pause and approve are sub-paths. The CLI uses only this public API.
 
+**The description.** [`api/openapi.json`](../../api/openapi.json) describes every operation, type and error in OpenAPI 3.1. The server also serves it, at `/v1/openapi.json`. Tests make every operation succeed and fail, and compare each answer with the file. [Writing an API client](../api-clients.md) shows how to use it.
+
+**The version.** `GET /v1/version` gives the version of the server, that of the API (`v1`), and the optional features that this server has. Like everything else, both need a token.
+
+**Changes within `v1`.** Operations, optional parameters, fields, values and error codes may be added. None is removed, renamed or given another type or meaning, and nothing optional becomes required in a request. Clients MUST ignore fields, and accept values, that they do not know. The pipeline compares the file of each pull request with that of `main`. The definitions inside `spec` follow their own version, `v1alpha1`; see [Upgrades](#upgrades).
+
+Requests from web pages, which carry an `Origin`, are refused.
+
 ### Requests and retries
 
 - **Operation ID.** Every request that changes something carries an `Idempotency-Key`, chosen by the caller. The CLI creates one and reuses it on retries. Without one, the request is refused.
@@ -27,13 +35,16 @@ Each request is checked in this order: TLS, authentication, rate limit, permissi
 
 | HTTP | Codes |
 |---|---|
-| 400, 422 | `InvalidRequest`, `InvalidPath`, `ValidationFailed` with `fields` |
-| 401, 403 | `Unauthenticated`, `Forbidden` |
-| 404 | `NotFound` |
-| 409, 412 | `StillReferenced`, `HasData`, `IdempotencyConflict`, `MergeConflict`, `Conflict`, `RevisionConflict` |
-| 410 | `RevisionExpired` |
+| 400 | `InvalidRequest`, `InvalidPath`, `SecretTooShort`, `SecretTooLarge`, `SecretDetected` |
+| 401 | `Unauthenticated` |
+| 403 | `Forbidden`, `Denied` (by the team's rules), `SecretNotAllowed` |
+| 404 | `NotFound`, `UnknownRecipient` |
+| 409 | `StillReferenced`, `HasData`, `IdempotencyConflict`, `MergeConflict`, `Conflict`, `RecipientFailed`, `InboxFull`, `LoopLimit`, `SecretNotSet`, `SecretInvalid` |
+| 410 | `RevisionExpired` (with watches) |
+| 412 | `RevisionConflict` |
 | 413 | `FileTooLarge`, `WorkspaceFull` |
-| 429 | `RateLimited`, `QuotaExceeded` |
+| 422 | `ValidationFailed` with `fields` |
+| 429 | `RateLimited`, `QuotaExceeded` (with rate limits and quotas) |
 | 503 | `Unavailable`, `AuditUnavailable` |
 
 ## CLI

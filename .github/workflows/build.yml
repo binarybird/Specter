@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # of a pull request, also the branch that it goes to
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -39,8 +40,16 @@ jobs:
         run: CGO_ENABLED=0 go build -o bin/ ./cmd/...
       - name: Vet
         run: go vet ./...
+      - name: Check that the API only has additions
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          go vet ./.github/compat && go test ./.github/compat
+          if git cat-file -e HEAD^1:api/openapi.json; then
+            git show HEAD^1:api/openapi.json > "$RUNNER_TEMP/openapi.json"
+            go run ./.github/compat "$RUNNER_TEMP/openapi.json" api/openapi.json
+          fi
       - name: Test
-        run: go test -count=1 -coverpkg=./internal/...,./cmd/... -coverprofile=coverage.out ./...
+        run: go test -count=1 -coverpkg=./api/...,./client/...,./internal/...,./cmd/... -coverprofile=coverage.out ./...
       - name: Check coverage
         run: .github/coverage.sh coverage.out 80
       - name: Show coverage by line
@@ -68,7 +77,7 @@ jobs:
         with:
           path: ~/.cache/specter
           key: postgres-${{ runner.os }}-${{ hashFiles('internal/db/embedded.go', 'go.sum') }}
-      - run: go test -race -count=1 ./internal/...
+      - run: go test -race -count=1 ./api/... ./client/... ./internal/...
 
   sandboxes:
     name: Test sandboxes and the browser

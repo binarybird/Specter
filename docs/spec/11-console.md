@@ -1,6 +1,6 @@
 # Console
 
-Status: design for review. Nothing here is built yet.
+Status: [the interface](#the-interface) is built (step C1a). The console itself is not.
 
 `specter-console` is a terminal program with two jobs: a live view of everything Specter runs, and a prompt where a person can ask for things in plain words.
 
@@ -44,7 +44,7 @@ specterd -- HTTP API v1, described by an OpenAPI file
 - **Compatibility:** within `v1`, fields, routes and values may be added, but not removed or given another meaning. Clients MUST ignore fields and values that they do not know. The server reports its version and its optional features, so that a console can say what is missing instead of failing.
 - **`specter console`** starts the program `specter-console` from the `PATH`, with the same arguments, and says how to get it if there is none. Another console is started by its own name.
 
-The Go module is named `specter`, which is not an address that `go get` can fetch. A Go console outside this repository therefore needs a copy of it and a `replace` line in its `go.mod`. Other languages need only the OpenAPI file.
+The Go module is named `specter`, which is not an address that `go get` can fetch. A Go console outside this repository therefore needs a copy of it and a `replace` line in its `go.mod`. Other languages need only the OpenAPI file. [Writing an API client](../api-clients.md) has an example of each.
 
 ## Views
 
@@ -76,7 +76,7 @@ The assistant answers questions about what is running, explains failures, writes
 
 ## What the API needs
 
-- **A description,** the OpenAPI file, and a route that reports the server's version and features.
+- **A description,** the OpenAPI file, and a route that reports the server's version and features. Built.
 - **Watch,** as described in [Operations](08-operations.md#api): changes as server-sent events that can be resumed by revision, for a run, a project, or everything the user may see. Today `--follow` asks again every 0.3 seconds.
 - **Lists across projects,** with pages, filters and totals.
 - **A transcript that can be followed.** Opening it writes one `transcript.read` entry; what arrives while it stays open adds none.
@@ -86,7 +86,7 @@ The assistant answers questions about what is running, explains failures, writes
 
 | Step | Content | When |
 |---|---|---|
-| C1a | The interface: OpenAPI file, public `api` and `client`, `specter` moved over to them | After M7 |
+| C1a | The interface: OpenAPI file, public `api` and `client`, `specter` moved over to them | Built |
 | C1b | Watch, lists across projects, messages to agents | After C1a |
 | C1c | The console: views and commands | After C1b |
 | C2 | The assistant | After phase 3's branches and merges |
