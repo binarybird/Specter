@@ -2,9 +2,9 @@ package control
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"specter/api"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,19 +23,7 @@ const (
 
 // DeadLetter is a message that was accepted and then failed.
 type DeadLetter struct {
-	Run      string    `json:"run"`
-	ID       string    `json:"id"` // as agents see it, such as m12
-	From     string    `json:"from"`
-	To       string    `json:"to"`
-	Kind     string    `json:"kind"`
-	Type     string    `json:"type"`
-	Reason   string    `json:"reason"`
-	At       time.Time `json:"at"`
-	Until    time.Time `json:"until"`              // when it leaves the list
-	ClosedBy string    `json:"closedBy,omitempty"` // resent or discarded
-
-	Text string          `json:"text,omitempty"` // left out of lists
-	Data json.RawMessage `json:"data,omitempty"`
+	api.DeadLetter
 
 	uid, fromUID, toUID, source, thread string
 	fromMember, toMember                string
@@ -86,7 +74,7 @@ func deadLetter(ctx context.Context, q queryer, run Run, number int64) (DeadLett
 }
 
 func (d DeadLetter) entry(run Run, action, id string) audit.Entry {
-	e := run.entry(action, "succeeded")
+	e := runEntry(run, action, "succeeded")
 	e.Target = audit.Target{Kind: "Message", ID: id, Name: d.Run + "/" + d.ID}
 	return e
 }
@@ -101,11 +89,11 @@ func (c *Control) DeadLetter(ctx context.Context, by Caller, k spec.Key, number 
 	if !ok {
 		return DeadLetter{}, errors.New("the run has no status")
 	}
-	d, err := deadLetter(ctx, c.db, r.Run, number)
+	d, err := deadLetter(ctx, c.db, r.RunState, number)
 	if err != nil {
 		return DeadLetter{}, err
 	}
-	if _, err := c.record(ctx, by, d.entry(r.Run, "message.read", d.uid)); err != nil {
+	if _, err := c.record(ctx, by, d.entry(r.RunState, "message.read", d.uid)); err != nil {
 		return DeadLetter{}, err
 	}
 	return d, nil

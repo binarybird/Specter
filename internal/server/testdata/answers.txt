@@ -1,0 +1,602 @@
+GET /v1/projects/default/roles
+200 {
+  "items": [
+    {
+      "apiVersion": "specter/v1alpha1",
+      "kind": "Role",
+      "metadata": {
+        "name": "worker",
+        "project": "default",
+        "labels": {
+          "size": "small"
+        },
+        "uid": "UID",
+        "revision": 1,
+        "createdAt": "TIME",
+        "updatedAt": "TIME"
+      },
+      "spec": {
+        "description": "Writes.",
+        "prompt": {
+          "text": "Write."
+        },
+        "model": {
+          "endpointRef": "scripted",
+          "name": "test-model"
+        },
+        "maxConcurrentTasks": 1,
+        "context": {
+          "compactAt": 0.8
+        },
+        "restart": {
+          "maxRestarts": 5,
+          "window": "10m"
+        },
+        "runtime": "builtin"
+      }
+    }
+  ]
+}
+
+
+GET /v1/projects/default/secrets/keys
+200 {
+  "apiVersion": "specter/v1alpha1",
+  "kind": "Secret",
+  "metadata": {
+    "name": "keys",
+    "project": "default",
+    "uid": "UID",
+    "revision": 1,
+    "createdAt": "TIME",
+    "updatedAt": "TIME"
+  },
+  "spec": {
+    "keys": [
+      "model",
+      "user"
+    ],
+    "derived": {
+      "both": "{{user}}-{{model}}"
+    },
+    "usableBy": [
+      {
+        "kind": "ModelEndpoint",
+        "name": "scripted"
+      }
+    ]
+  },
+  "status": {
+    "keys": {
+      "model": true,
+      "user": false
+    },
+    "usedBy": [
+      "ModelEndpoint scripted"
+    ],
+    "conditions": [
+      {
+        "type": "ValuesSet",
+        "status": false,
+        "reason": "SecretNotSet: user"
+      }
+    ]
+  }
+}
+
+
+GET /v1/projects/default/toolservers/remote
+200 {
+  "apiVersion": "specter/v1alpha1",
+  "kind": "ToolServer",
+  "metadata": {
+    "name": "remote",
+    "project": "default",
+    "uid": "UID",
+    "revision": 1,
+    "createdAt": "TIME",
+    "updatedAt": "TIME"
+  },
+  "spec": {
+    "remote": {
+      "url": "http://127.0.0.1:1"
+    },
+    "tools": [
+      {
+        "name": "look",
+        "effect": "read"
+      }
+    ],
+    "startTimeout": "1m"
+  }
+}
+
+
+GET /v1/projects/default/teamruns/r1
+200 {
+  "apiVersion": "specter/v1alpha1",
+  "kind": "TeamRun",
+  "metadata": {
+    "name": "r1",
+    "project": "default",
+    "uid": "UID",
+    "revision": 1,
+    "createdAt": "TIME",
+    "updatedAt": "TIME"
+  },
+  "spec": {
+    "teamRef": "crew",
+    "mode": "task",
+    "task": {
+      "input": {
+        "text": "Go"
+      },
+      "deadline": "1d"
+    },
+    "budget": {
+      "tokens": 9000,
+      "activeTime": "1h"
+    },
+    "onSuccess": "keep"
+  },
+  "status": {
+    "uid": "UID",
+    "project": "default",
+    "name": "r1",
+    "snapshot": "sha256:HASH",
+    "phase": "Running",
+    "budget": {
+      "tokens": 9000,
+      "activeTime": "1h"
+    },
+    "used": {
+      "tokens": 100,
+      "turns": 1,
+      "activeTime": "1.5s"
+    },
+    "agents": [
+      {
+        "uid": "UID",
+        "address": "r1/lead-0",
+        "state": "Active",
+        "epoch": 1,
+        "restarts": 0
+      },
+      {
+        "uid": "UID",
+        "address": "r1/writer-0",
+        "state": "Pending",
+        "epoch": 0,
+        "restarts": 0
+      },
+      {
+        "uid": "UID",
+        "address": "r1/writer-1",
+        "state": "Idle",
+        "epoch": 0,
+        "restarts": 0
+      }
+    ],
+    "tasks": [
+      {
+        "uid": "UID",
+        "name": "root",
+        "member": "lead",
+        "phase": "Pending",
+        "input": {
+          "text": "Go"
+        },
+        "dependsOn": [
+          "a",
+          "b"
+        ],
+        "deadline": "TIME"
+      },
+      {
+        "uid": "UID",
+        "name": "a",
+        "member": "lead",
+        "agent": "r1/lead-0",
+        "parent": "root",
+        "phase": "Running",
+        "input": {
+          "text": "First"
+        },
+        "deadline": "TIME"
+      },
+      {
+        "uid": "UID",
+        "name": "b",
+        "member": "writer",
+        "parent": "root",
+        "phase": "Pending",
+        "input": {
+          "text": "Second"
+        },
+        "dependsOn": [
+          "a"
+        ],
+        "deadline": "TIME"
+      }
+    ],
+    "activity": [
+      {
+        "agent": "r1/lead-0",
+        "workspace": "notes",
+        "commits": 0,
+        "records": 1,
+        "confirmations": 0,
+        "artifacts": 1,
+        "claimed": 1,
+        "done": 0
+      }
+    ]
+  }
+}
+
+
+GET /v1/projects/default/teamruns/r1/agents/lead-0/transcript
+200 {
+  "items": [
+    {
+      "uid": "UID",
+      "kind": "task",
+      "task": "a",
+      "open": true,
+      "turns": [
+        {
+          "role": "user",
+          "text": "First"
+        },
+        {
+          "role": "assistant",
+          "text": "On it.",
+          "toolCalls": [
+            {
+              "id": "c1",
+              "name": "files_list",
+              "args": "{}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolResults": [
+            {
+              "callId": "c1",
+              "text": "r1"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolResults": [
+            {
+              "callId": "c1",
+              "text": "a1"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolResults": [
+            {
+              "callId": "c1",
+              "text": "claimed"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+
+
+GET /v1/projects/default/teamruns/r1/agents/lead-0/contacts
+200 {
+  "contacts": [
+    {
+      "address": "writer",
+      "description": "Writes.",
+      "allowed": [
+        {
+          "kind": "ask",
+          "types": [
+            "text"
+          ]
+        },
+        {
+          "kind": "tell",
+          "types": [
+            "text"
+          ]
+        }
+      ],
+      "agents": [
+        {
+          "address": "writer-0",
+          "state": "idle",
+          "waiting": 0
+        },
+        {
+          "address": "writer-1",
+          "state": "idle",
+          "waiting": 0
+        }
+      ]
+    }
+  ]
+}
+
+
+GET /v1/projects/default/teamruns/r1/can-send?from=lead-0&to=writer-0&kind=ask
+200 {
+  "allowed": true,
+  "rule": "communication.allow[0]",
+  "rate": "30/m"
+}
+
+
+GET /v1/projects/default/teamruns/r1/can-send?from=writer-0&to=lead-0&kind=ask
+200 {
+  "allowed": false,
+  "rule": "no rule allows it"
+}
+
+
+GET /v1/projects/default/deadletters
+200 {
+  "items": [
+    {
+      "run": "r1",
+      "id": "m1",
+      "from": "r1/lead-0",
+      "to": "r1/writer-0",
+      "kind": "ask",
+      "type": "text",
+      "reason": "Timeout",
+      "at": "TIME",
+      "until": "TIME"
+    }
+  ]
+}
+
+
+GET /v1/projects/default/teamruns/r1/deadletters/m1
+200 {
+  "run": "r1",
+  "id": "m1",
+  "from": "r1/lead-0",
+  "to": "r1/writer-0",
+  "kind": "ask",
+  "type": "text",
+  "reason": "Timeout",
+  "at": "TIME",
+  "until": "TIME",
+  "text": "Which color?"
+}
+
+
+POST /v1/projects/default/teamruns/r1/deadletters/m1/resend {}
+200 {
+  "id": "m3",
+  "agent": "r1/writer-0"
+}
+
+
+GET /v1/projects/default/workspaces/notes/files
+200 {
+  "items": [
+    {
+      "path": "a.md",
+      "revision": "HASH",
+      "size": 3
+    }
+  ]
+}
+
+
+GET /v1/projects/default/workspaces/notes/file?path=a.md
+200 "one"
+
+GET /v1/projects/default/workspaces/notes/history
+200 {
+  "items": [
+    {
+      "commit": "HASH",
+      "author": "admin",
+      "time": "TIME",
+      "message": "First"
+    }
+  ]
+}
+
+
+GET /v1/projects/default/workspaces/notes/diff
+400 {
+  "code": "InvalidRequest",
+  "message": "name the commit to compare from, because these files belong to no single run",
+  "retry": "no",
+  "fields": [],
+  "request": "REQUEST"
+}
+
+
+GET /v1/projects/default/workspaces/notes/records?collection=findings&run=r1
+200 {
+  "items": [
+    {
+      "id": "r1",
+      "revision": 1,
+      "author": "r1/lead-0",
+      "editor": "r1/lead-0",
+      "task": "UID",
+      "createdAt": "TIME",
+      "updatedAt": "TIME",
+      "data": {
+        "claim": "It is slow."
+      }
+    }
+  ],
+  "more": false
+}
+
+
+GET /v1/projects/default/workspaces/notes/artifacts?run=r1
+200 {
+  "items": [
+    {
+      "id": "a1",
+      "workspace": "notes",
+      "name": "a.txt",
+      "type": "text/plain",
+      "size": 12,
+      "hash": "HASH",
+      "author": "r1/lead-0",
+      "task": "UID",
+      "createdAt": "TIME"
+    }
+  ]
+}
+
+
+GET /v1/projects/default/workspaces/notes/artifacts/a1
+200 "An artifact."
+
+GET /v1/projects/default/workspaces/notes/work?run=r1
+200 {
+  "items": [
+    {
+      "name": "page one",
+      "state": "claimed",
+      "holder": "r1/lead-0",
+      "task": "UID",
+      "claimedAt": "TIME"
+    }
+  ],
+  "more": false
+}
+
+
+GET /v1/projects/default/workspaces/notes/usage
+200 {
+  "files": BYTES,
+  "maxFiles": "5Gi",
+  "commits": 1,
+  "branches": 2,
+  "records": 1,
+  "recordBytes": 24,
+  "artifacts": 1,
+  "artifactBytes": 12,
+  "claimed": 1,
+  "done": 0
+}
+
+
+GET /v1/projects/default/secrets/keys/check
+200 {
+  "items": [
+    {
+      "key": "both",
+      "problem": "SecretNotSet: user"
+    }
+  ]
+}
+
+
+GET /v1/projects/default/toolservers/remote/tools
+200 {
+  "items": [
+    {
+      "name": "look",
+      "effect": "read",
+      "state": "NotSeen"
+    }
+  ]
+}
+
+
+GET /v1/projects/default/audit?action=run.created
+200 {
+  "items": [
+    {
+      "schema": "specter.audit/v1alpha1",
+      "id": "UID",
+      "stream": "default",
+      "sequence": 9,
+      "time": "TIME",
+      "actor": {
+        "kind": "user",
+        "id": "admin",
+        "name": "admin"
+      },
+      "action": "run.created",
+      "outcome": "succeeded",
+      "target": {
+        "kind": "TeamRun",
+        "id": "UID",
+        "name": "r1"
+      },
+      "context": {
+        "request": "REQUEST",
+        "run": "r1"
+      },
+      "operation": "UID",
+      "configuration": "sha256:HASH",
+      "details": {
+        "interactive": false,
+        "team": "crew"
+      },
+      "hash": "HASH"
+    }
+  ]
+}
+
+
+GET /v1/projects/default/roles/nobody
+404 {
+  "code": "NotFound",
+  "message": "there is no Role nobody in project default",
+  "retry": "no",
+  "fields": [],
+  "request": "REQUEST"
+}
+
+
+POST /v1/apply {"objects": [{"apiVersion": "specter/v1alpha1", "kind": "RuleSet", "metadata": {"name": "x"}, "spec": {"text": "Be kind."}}]}
+200 {
+  "changes": [
+    {
+      "key": {
+        "project": "default",
+        "kind": "RuleSet",
+        "name": "x"
+      },
+      "action": "created",
+      "revision": 1
+    }
+  ]
+}
+
+
+POST /v1/apply {"objects": [{"apiVersion": "specter/v1alpha1", "kind": "RuleSet", "metadata": {"name": "x"}, "spec": {"txt": "Be kind."}}]}
+422 {
+  "code": "ValidationFailed",
+  "message": "spec.txt: unknown field",
+  "retry": "no",
+  "fields": [
+    {
+      "object": {
+        "project": "default",
+        "kind": "RuleSet",
+        "name": "x"
+      },
+      "field": "spec.txt",
+      "code": "UnknownField",
+      "message": "unknown field"
+    }
+  ],
+  "request": "REQUEST"
+}
+
+

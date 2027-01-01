@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"specter/api"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -61,28 +62,16 @@ func hasOthers(team *spec.Team, member string, idx int, to target) bool {
 // mayReach is the one check behind sending, contacts and can-send.
 func mayReach(team *spec.Team, member string, idx int, to target, kind, typ string) policy.Decision {
 	if !hasOthers(team, member, idx, to) {
-		return policy.Decision{Rule: "there is nobody else at that address", Index: -1}
+		return policy.Refused("there is nobody else at that address")
 	}
 	return policy.All(team, member, to.members, kind, typ)
 }
 
-type ContactList struct {
-	Contacts []Contact `json:"contacts"`
-	More     bool      `json:"more,omitempty"` // some were left out
-}
-
-type Contact struct {
-	Address     string           `json:"address"`
-	Description string           `json:"description"`
-	Allowed     []policy.Allowed `json:"allowed"`
-	Agents      []ContactAgent   `json:"agents,omitempty"`
-}
-
-type ContactAgent struct {
-	Address string `json:"address"`
-	State   string `json:"state"`   // idle, working, paused or failed
-	Waiting int    `json:"waiting"` // unread messages
-}
+type (
+	ContactList  = api.ContactList
+	Contact      = api.Contact
+	ContactAgent = api.ContactAgent
+)
 
 // agentLine is what contacts show about an agent.
 type agentLine struct {
@@ -128,7 +117,7 @@ func contactList(team *spec.Team, member string, idx int, agents []agentLine, de
 		c := Contact{Address: m.Name, Description: describe(m.Name), Allowed: allowed}
 		for _, a := range agents {
 			if a.member == m.Name && (a.member != member || a.idx != idx) {
-				c.Agents = append(c.Agents, ContactAgent{agentName(a.member, a.idx), a.state, a.waiting})
+				c.Agents = append(c.Agents, ContactAgent{Address: agentName(a.member, a.idx), State: a.state, Waiting: a.waiting})
 			}
 		}
 		add(c)

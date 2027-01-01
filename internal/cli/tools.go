@@ -6,10 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"slices"
+	"specter/api"
 	"strings"
-
-	"specter/internal/control"
-	"specter/internal/server"
 )
 
 func (c *cli) tools(args []string) error {
@@ -20,8 +18,8 @@ func (c *cli) tools(args []string) error {
 	return verbs[args[0]](args[1:])
 }
 
-func (c *cli) toolStates(server string) (all []control.ToolState, err error) {
-	var o struct{ Items []control.ToolState }
+func (c *cli) toolStates(server string) (all []api.ToolState, err error) {
+	var o struct{ Items []api.ToolState }
 	err = c.call("GET", "toolservers/"+server+"/tools", nil, &o)
 	return o.Items, err
 }
@@ -80,9 +78,9 @@ func (c *cli) toolsTest(args []string) error {
 	if err := c.connect(); err != nil {
 		return err
 	}
-	var last server.Progress
+	var last api.Progress
 	if err := c.client.Stream(context.Background(), c.address("toolservers/"+n+"/test"), func(line json.RawMessage) error {
-		last = server.Progress{}
+		last = api.Progress{}
 		if err := json.Unmarshal(line, &last); err != nil {
 			return err
 		}
@@ -124,7 +122,7 @@ func (c *cli) toolsAccept(args []string) error {
 	}
 	wanted := rest[1:]
 	for _, w := range wanted {
-		if !slices.ContainsFunc(all, func(t control.ToolState) bool { return t.Name == w && t.State == "Changed" }) {
+		if !slices.ContainsFunc(all, func(t api.ToolState) bool { return t.Name == w && t.State == "Changed" }) {
 			return fmt.Errorf("the tool %s of %s has not changed", w, n)
 		}
 	}

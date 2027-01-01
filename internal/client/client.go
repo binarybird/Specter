@@ -12,11 +12,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"specter/api"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"specter/internal/control"
 )
 
 const (
@@ -164,7 +164,7 @@ func (c *Client) answer(by *http.Client, req *http.Request) (*http.Response, err
 		return res, nil
 	}
 	defer res.Body.Close()
-	var e control.Error
+	var e api.Error
 	if json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&e) != nil || e.Code == "" {
 		return nil, fmt.Errorf("%s answered with status %d. Is it Specter?", c.Server, res.StatusCode)
 	}
@@ -194,7 +194,7 @@ func (c *Client) once(ctx context.Context, method, path, key string, body []byte
 		return ctx.Err() == nil, fmt.Errorf("the answer from %s was cut off: %w", c.Server, err)
 	}
 	if res.StatusCode != http.StatusOK {
-		var e control.Error
+		var e api.Error
 		if json.Unmarshal(b, &e) != nil || e.Code == "" {
 			return false, fmt.Errorf("%s answered with status %d. Is it Specter?", c.Server, res.StatusCode)
 		}

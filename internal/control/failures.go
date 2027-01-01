@@ -147,17 +147,6 @@ func trouble(class string, n int) string {
 	return fmt.Sprintf(many, n)
 }
 
-// Escalation is trouble that an agent's supervisor was told about.
-type Escalation struct {
-	Agent    string    `json:"agent"`
-	Told     string    `json:"told,omitempty"` // empty if there was nobody
-	Class    string    `json:"class"`          // of the failed messages, or AgentClass
-	Code     string    `json:"code"`           // of the last failure
-	Failures int       `json:"failures"`
-	Paused   bool      `json:"paused,omitempty"`
-	At       time.Time `json:"at"`
-}
-
 // AgentClass is the class of an escalation about an agent that broke.
 const AgentClass = "agent"
 
@@ -212,7 +201,7 @@ func (w *write) escalate(ctx context.Context, run Run, team *spec.Team, e Escala
 		run.UID, agent, null(supervisor), e.Class, e.Code, e.Failures, e.Paused, null(notice)); err != nil {
 		return err
 	}
-	entry := run.entry("failure.escalated", "succeeded")
+	entry := runEntry(run, "failure.escalated", "succeeded")
 	entry.Target = audit.Target{Kind: "Agent", ID: agent, Name: e.Agent}
 	entry.Details = map[string]any{"class": e.Class, "failures": e.Failures, "action": action, "told": e.Told}
 	entry.Reason = &audit.Reason{Code: e.Code}
@@ -345,7 +334,7 @@ func (w *write) pauseForPolicy(ctx context.Context, run Run, team *spec.Team, e 
 		return err
 	}
 	w.changed = true
-	entry := run.agentEntry("agent.paused", AgentStatus{UID: agent, Address: e.Agent})
+	entry := agentEntry(run, "agent.paused", AgentStatus{UID: agent, Address: e.Agent})
 	entry.Reason = &audit.Reason{Code: failurePolicy}
 	if err := w.audit(ctx, entry); err != nil {
 		return err
@@ -377,7 +366,7 @@ func (w *write) failAgent(ctx context.Context, run Run, agent, name, message str
 		return err
 	}
 	w.changed = true
-	entry := run.entry("agent.failed", "failed")
+	entry := runEntry(run, "agent.failed", "failed")
 	entry.Target = audit.Target{Kind: "Agent", ID: agent, Name: name}
 	entry.Details = map[string]any{"restarts": restarts}
 	entry.Reason = &audit.Reason{Code: failurePolicy}

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"specter/api"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -18,18 +18,7 @@ import (
 	"specter/internal/secret"
 )
 
-// Artifact is a file that never changes.
-type Artifact struct {
-	ID        string    `json:"id"` // such as a7, within its workspace
-	Workspace string    `json:"workspace"`
-	Name      string    `json:"name"`
-	Type      string    `json:"type"`
-	Size      int64     `json:"size"`
-	Hash      string    `json:"hash"`
-	Author    string    `json:"author"`
-	Task      string    `json:"task,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-}
+type Artifact = api.Artifact
 
 // ArtifactText is an artifact as an agent reads it.
 type ArtifactText struct {

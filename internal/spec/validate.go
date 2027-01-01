@@ -128,7 +128,7 @@ func (v *validator) ref(field, kind, name string) any {
 	if !v.required(field, name) {
 		return nil
 	}
-	o, ok := v.find(Key{v.o.Metadata.Project, kind, name})
+	o, ok := v.find(Key{Project: v.o.Metadata.Project, Kind: kind, Name: name})
 	if !ok {
 		v.add(field, "NotFound", "there is no %s named %s in project %s", kind, name, v.o.Metadata.Project)
 		return nil
@@ -238,7 +238,7 @@ func ResolveSchema(b json.RawMessage) (*jsonschema.Resolved, error) {
 // Refs lists the objects this one names.
 func (o *Object) Refs() []Key {
 	var refs []Key
-	add := func(kind, name string) { refs = append(refs, Key{o.Metadata.Project, kind, name}) }
+	add := func(kind, name string) { refs = append(refs, Key{Project: o.Metadata.Project, Kind: kind, Name: name}) }
 	switch s := o.Spec.(type) {
 	case *Role:
 		add("ModelEndpoint", s.Model.EndpointRef)

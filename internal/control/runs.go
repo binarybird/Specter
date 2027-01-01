@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"specter/api"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,40 +18,18 @@ import (
 // Locking rule: anything that changes a run, its agents, tasks, messages or
 // ledger first locks the row in runs. Changes to one run happen in turn.
 
-type Run struct {
-	UID         string      `json:"uid"`
-	Project     string      `json:"project"`
-	Name        string      `json:"name"`
-	Snapshot    string      `json:"snapshot"`
-	Phase       string      `json:"phase"` // Running, Succeeded, Failed or Cancelled
-	Reason      string      `json:"reason,omitempty"`
-	Paused      bool        `json:"paused,omitempty"`
-	Interactive bool        `json:"interactive,omitempty"` // it may wait for a person
-	Budget      spec.Budget `json:"budget"`
-	Used        spec.Budget `json:"used"`
-}
-
-type RunStatus struct {
-	Run
-	Agents []AgentStatus `json:"agents"`
-	Tasks  []Task        `json:"tasks"` // in order of creation
-	Result *Result       `json:"result,omitempty"`
-
-	Activity    []Activity   `json:"activity,omitempty"`    // in workspaces
-	Escalations []Escalation `json:"escalations,omitempty"` // the newest, latest last
-}
-
-type AgentStatus struct {
-	UID      string `json:"uid"`
-	Address  string `json:"address"`
-	State    string `json:"state"` // Idle, Pending, Active, Paused, Stopped or Failed
-	Reason   string `json:"reason,omitempty"`
-	Message  string `json:"message,omitempty"` // explains the reason
-	Limit    *Limit `json:"limit,omitempty"`   // set when the reason is BudgetExceeded
-	Epoch    int64  `json:"epoch"`
-	Restarts int    `json:"restarts"`
-	Waiting  bool   `json:"waiting,omitempty"` // it is active only because it waits for subtasks
-}
+// What the API shows is defined in package api.
+type (
+	Run         = api.RunState
+	RunStatus   = api.RunStatus
+	AgentStatus = api.AgentStatus
+	Input       = api.Input
+	Outcome     = api.Outcome
+	Result      = api.Result
+	Limit       = api.Limit
+	Activity    = api.Activity
+	Escalation  = api.Escalation
+)
 
 var systemActor = audit.Actor{Kind: "system", ID: "controller", Name: "controller"}
 
@@ -97,7 +76,7 @@ func used(ctx context.Context, q queryer, column, uid string) (spec.Budget, erro
 	return b, err
 }
 
-func (r Run) entry(action, outcome string) audit.Entry {
+func runEntry(r Run, action, outcome string) audit.Entry {
 	return audit.Entry{Stream: r.Project, Action: action, Outcome: outcome, Configuration: r.Snapshot,
 		Target: audit.Target{Kind: "TeamRun", ID: r.UID, Name: r.Name}, Context: audit.Context{Run: r.Name}}
 }
@@ -136,7 +115,7 @@ func (w *write) createRun(ctx context.Context, k spec.Key, uid string, r *spec.T
 		return err
 	}
 	run := Run{UID: uid, Project: k.Project, Name: k.Name, Snapshot: snap.Hash, Interactive: team.Interactive}
-	e := run.entry("run.created", "succeeded")
+	e := runEntry(run, "run.created", "succeeded")
 	e.Details = map[string]any{"team": r.TeamRef, "interactive": team.Interactive}
 	if err := w.audit(ctx, e); err != nil {
 		return err
@@ -190,7 +169,7 @@ func (w *write) updateRun(ctx context.Context, k spec.Key, uid string, next *spe
 		if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Pending', reason = '' WHERE run_uid = $1 AND state = 'Paused' AND reason = 'BudgetExceeded'`, uid); err != nil {
 			return err
 		}
-		e := run.entry("run.budgetChanged", "succeeded")
+		e := runEntry(run, "run.budgetChanged", "succeeded")
 		e.Details = map[string]any{"before": run.Budget, "after": b}
 		if err := w.audit(ctx, e); err != nil {
 			return err
@@ -215,7 +194,7 @@ func (w *write) updateRun(ctx context.Context, k spec.Key, uid string, next *spe
 			return err
 		}
 	}
-	if err := w.audit(ctx, run.entry(action, "succeeded")); err != nil {
+	if err := w.audit(ctx, runEntry(run, action, "succeeded")); err != nil {
 		return err
 	}
 	return w.advance(ctx, uid, time.Now())
@@ -290,7 +269,7 @@ func (c *Control) ResumeRun(ctx context.Context, by Caller, k spec.Key) error {
 			}
 			return err
 		}
-		return w.audit(ctx, run.entry("run.resumed", "succeeded"))
+		return w.audit(ctx, runEntry(run, "run.resumed", "succeeded"))
 	})
 }
 
@@ -314,7 +293,7 @@ func (c *Control) SetRunBudget(ctx context.Context, by Caller, k spec.Key, b spe
 
 func (c *Control) CancelRun(ctx context.Context, by Caller, k spec.Key) error {
 	return c.onRun(ctx, by, k, "cancel", nil, func(w *write, _ Stored, run Run) error {
-		if err := w.audit(ctx, run.entry("run.cancelled", "succeeded")); err != nil {
+		if err := w.audit(ctx, runEntry(run, "run.cancelled", "succeeded")); err != nil {
 			return err
 		}
 		return w.endAll(ctx, run, "Cancelled", "", "")
@@ -358,16 +337,21 @@ func (c *Control) runStatus(ctx context.Context, uid string) (*RunStatus, error)
 	var s RunStatus
 	// One view of the database, so that the parts agree with each other.
 	err := pgx.BeginTxFunc(ctx, c.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) (err error) {
-		if s.Run, err = getRun(ctx, tx, uid, ""); err != nil {
+		if s.RunState, err = getRun(ctx, tx, uid, ""); err != nil {
 			return err
 		}
 		if s.Agents, err = getAgents(ctx, tx, `a.run_uid = $1 ORDER BY a.member, a.idx`, uid); err != nil {
 			return err
 		}
-		if s.Tasks, err = getTasks(ctx, tx, `t.run_uid = $1 ORDER BY t.position`, uid); err != nil {
+		tasks, err := getTasks(ctx, tx, `t.run_uid = $1 ORDER BY t.position`, uid)
+		if err != nil {
 			return err
 		}
-		if s.Activity, err = getActivity(ctx, tx, s.Run); err != nil {
+		s.Tasks = make([]api.Task, len(tasks))
+		for i, t := range tasks {
+			s.Tasks[i] = t.Task
+		}
+		if s.Activity, err = getActivity(ctx, tx, s.RunState); err != nil {
 			return err
 		}
 		if s.Escalations, err = getEscalations(ctx, tx, uid); err != nil {

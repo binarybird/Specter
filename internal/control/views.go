@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"specter/api"
 
 	"github.com/jackc/pgx/v5"
 	"specter/internal/audit"
@@ -235,19 +236,7 @@ func (c *Control) ViewWork(ctx context.Context, by Caller, l Looking) ([]WorkIte
 	return listWork(ctx, c.db, sp, "", "", "", l.After)
 }
 
-// Usage is the size of each part of a workspace, for all runs together.
-type Usage struct {
-	Files         int64     `json:"files"` // bytes on disk, with all history
-	MaxFiles      spec.Size `json:"maxFiles"`
-	Commits       int64     `json:"commits"`
-	Branches      int64     `json:"branches"`
-	Records       int64     `json:"records"`
-	RecordBytes   int64     `json:"recordBytes"`
-	Artifacts     int64     `json:"artifacts"`
-	ArtifactBytes int64     `json:"artifactBytes"`
-	Claimed       int64     `json:"claimed"`
-	Done          int64     `json:"done"`
-}
+type Usage = api.Usage
 
 func (c *Control) WorkspaceUsage(ctx context.Context, k spec.Key) (u Usage, err error) {
 	sp, _, err := c.lookAt(ctx, Looking{Workspace: k})
@@ -275,16 +264,6 @@ func (c *Control) WorkspaceUsage(ctx context.Context, k spec.Key) (u Usage, err 
 }
 
 // Activity counts what an agent did in a workspace during a run.
-type Activity struct {
-	Agent         string `json:"agent"`
-	Workspace     string `json:"workspace"`
-	Commits       int    `json:"commits"`
-	Records       int    `json:"records"`
-	Confirmations int    `json:"confirmations"` // records of others that it changed last
-	Artifacts     int    `json:"artifacts"`
-	Claimed       int    `json:"claimed"` // and not finished
-	Done          int    `json:"done"`
-}
 
 func getActivity(ctx context.Context, q queryer, run Run) ([]Activity, error) {
 	rows, err := q.Query(ctx, `SELECT agent, o.name, sum(commits)::int, sum(records)::int, sum(confirmations)::int, sum(artifacts)::int, sum(claimed)::int, sum(done)::int FROM (

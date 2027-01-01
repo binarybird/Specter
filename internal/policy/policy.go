@@ -5,19 +5,21 @@ package policy
 import (
 	"fmt"
 	"slices"
+	"specter/api"
 
 	"specter/internal/spec"
 )
 
 // Decision is an answer, and the rule that gave it.
 type Decision struct {
-	Allowed bool   `json:"allowed"`
-	Rule    string `json:"rule"`
-	Rate    string `json:"rate,omitempty"` // how often the rule lets an agent send, such as 30/m
-	Index   int    `json:"-"`              // of the allow entry, or -1
+	api.Decision
+	Index int `json:"-"` // of the allow entry, or -1
 }
 
 const NoRule = "no rule allows it"
+
+// Refused is a refusal that no allow entry decided.
+func Refused(rule string) Decision { return Decision{api.Decision{Rule: rule}, -1} }
 
 // Message decides whether an agent of one member may message an agent of another.
 func Message(t *spec.Team, from, to, kind, typ string) Decision {
@@ -27,20 +29,20 @@ func Message(t *spec.Team, from, to, kind, typ string) Decision {
 	for i, r := range t.Communication.Deny { // an omitted field matches everything
 		if (r.From == nil || names(r.From, from)) && (r.To == nil || names(r.To, to)) &&
 			(r.Kinds == nil || slices.Contains(r.Kinds, kind)) && (r.Types == nil || slices.Contains(r.Types, typ)) {
-			return Decision{Rule: fmt.Sprintf("communication.deny[%d]", i), Index: -1}
+			return Refused(fmt.Sprintf("communication.deny[%d]", i))
 		}
 	}
 	for i, r := range t.Communication.Allow {
 		if names(r.From, from) && names(r.To, to) && slices.Contains(r.Kinds, kind) && slices.Contains(r.Types, typ) {
-			return Decision{true, fmt.Sprintf("communication.allow[%d]", i), r.Rate, i}
+			return Decision{api.Decision{Allowed: true, Rule: fmt.Sprintf("communication.allow[%d]", i), Rate: r.Rate}, i}
 		}
 	}
-	return Decision{Rule: NoRule, Index: -1}
+	return Refused(NoRule)
 }
 
 // All decides about several members at once: each must be permitted.
 func All(t *spec.Team, from string, to []string, kind, typ string) Decision {
-	first := Decision{Rule: NoRule, Index: -1}
+	first := Refused(NoRule)
 	for i, m := range to {
 		d := Message(t, from, m, kind, typ)
 		if !d.Allowed {
@@ -54,10 +56,7 @@ func All(t *spec.Team, from string, to []string, kind, typ string) Decision {
 }
 
 // Allowed is a kind of message and the types it may have.
-type Allowed struct {
-	Kind  string   `json:"kind"`
-	Types []string `json:"types"`
-}
+type Allowed = api.Allowed
 
 // Permitted lists what a member's agents may send to all of the members in to.
 func Permitted(t *spec.Team, from string, to []string) []Allowed {

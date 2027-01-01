@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"specter/api"
 	"strconv"
 	"strings"
 	"time"
@@ -51,10 +52,7 @@ type Author struct{ Name, Task string }
 
 // File is a file in a commit. Its revision changes only with its content.
 type File struct {
-	Path     string `json:"path"`
-	Revision string `json:"revision"`
-	Size     int64  `json:"size"`
-
+	api.File
 	hash string
 }
 
@@ -67,13 +65,7 @@ type Match struct {
 	Text string `json:"text"`
 }
 
-type Entry struct {
-	Commit  string    `json:"commit"`
-	Author  string    `json:"author"`
-	Task    string    `json:"task,omitempty"`
-	Time    time.Time `json:"time"`
-	Message string    `json:"message"`
-}
+type Entry = api.Commit
 
 // running limits how many git programs run at once.
 var running = make(chan struct{}, 2*runtime.NumCPU()+2)
@@ -401,7 +393,7 @@ func parseFile(line string) (File, bool) {
 		return File{}, false
 	}
 	size, _ := strconv.ParseInt(parts[3], 10, 64)
-	return File{Path: path, Revision: parts[2][:12], Size: size, hash: parts[2]}, true
+	return File{File: api.File{Path: path, Revision: parts[2][:12], Size: size}, hash: parts[2]}, true
 }
 
 func under(path string, prefixes []string) bool {

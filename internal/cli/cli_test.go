@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"specter/api"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -200,11 +201,11 @@ func TestApplyDuplicate(t *testing.T) {
 }
 
 func TestStuckSaysWhatToDo(t *testing.T) {
-	agent := control.AgentStatus{Address: "r1/writer-0", State: "Paused", Reason: "BudgetExceeded", Limit: &control.Limit{Level: "run", Field: "tokens", Max: 500}}
+	agent := api.AgentStatus{Address: "r1/writer-0", State: "Paused", Reason: "BudgetExceeded", Limit: &api.Limit{Level: "run", Field: "tokens", Max: 500}}
 	if got := stuckAgent("r1", agent); !strings.Contains(got, "run's limit of 500 tokens") || !strings.Contains(got, "run budget r1") {
 		t.Error(got)
 	}
-	agent = control.AgentStatus{Address: "r1/writer-0", State: "Failed", Reason: "CrashLimit"}
+	agent = api.AgentStatus{Address: "r1/writer-0", State: "Failed", Reason: "CrashLimit"}
 	if got := stuckAgent("r1", agent); !strings.Contains(got, "CrashLimit") || !strings.Contains(got, "run resume r1") {
 		t.Error(got)
 	}

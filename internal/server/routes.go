@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"specter/api"
+	"specter/internal/model"
 	"strconv"
 	"strings"
 	"time"
@@ -106,36 +108,22 @@ func invalid(message string) error {
 	return &control.Error{Code: "InvalidRequest", Message: message, Retry: "no"}
 }
 
-// Object is the public form of a stored object.
-type Object struct {
-	APIVersion string   `json:"apiVersion"`
-	Kind       string   `json:"kind"`
-	Metadata   Metadata `json:"metadata"`
-	Spec       any      `json:"spec"`
-	Status     any      `json:"status,omitempty"`
+func public(s control.Stored) (api.Object, error) {
+	m := s.Object.Metadata
+	o := api.Object{APIVersion: s.Object.APIVersion, Kind: s.Object.Kind, Metadata: api.Metadata{Name: m.Name, Project: m.Project, Labels: m.Labels,
+		UID: s.UID, Revision: s.Revision, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}}
+	var err error
+	if o.Spec, err = json.Marshal(s.Object.Spec); err == nil && s.Status != nil {
+		o.Status, err = json.Marshal(s.Status)
+	}
+	return o, err
 }
 
-type Metadata struct {
-	spec.Meta
-	UID       string    `json:"uid"`
-	Revision  int64     `json:"revision"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
-}
-
-func public(s control.Stored) Object {
-	return Object{s.Object.APIVersion, s.Object.Kind, Metadata{s.Object.Metadata, s.UID, s.Revision, s.CreatedAt, s.UpdatedAt}, s.Object.Spec, s.Status}
-}
-
-type items[T any] struct {
-	Items []T `json:"items"`
-}
-
-func listOf[T any](all []T) items[T] {
+func listOf[T any](all []T) api.List[T] {
 	if all == nil {
 		all = []T{}
 	}
-	return items[T]{all}
+	return api.List[T]{Items: all}
 }
 
 const maxBody = 10 << 20
@@ -187,11 +175,18 @@ func list(ctx context.Context, c *call) (any, error) {
 		return nil, err
 	}
 	stored, err := c.control.List(ctx, k.Project, k.Kind)
-	var all []Object
-	for _, s := range stored {
-		all = append(all, public(s))
+	if err != nil {
+		return nil, err
 	}
-	return listOf(all), err
+	var all []api.Object
+	for _, s := range stored {
+		o, err := public(s)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, o)
+	}
+	return listOf(all), nil
 }
 
 func get(ctx context.Context, c *call) (any, error) {
@@ -200,7 +195,10 @@ func get(ctx context.Context, c *call) (any, error) {
 		return nil, err
 	}
 	s, err := c.control.Get(ctx, k)
-	return public(s), err
+	if err != nil {
+		return nil, err
+	}
+	return public(s)
 }
 
 func remove(ctx context.Context, c *call) (any, error) {
@@ -270,8 +268,32 @@ func transcript(ctx context.Context, c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	all, err := c.control.Transcripts(ctx, c.by, k, c.PathValue("agent"))
+	stored, err := c.control.Transcripts(ctx, c.by, k, c.PathValue("agent"))
+	var all []api.Transcript
+	for _, s := range stored {
+		t := api.Transcript{UID: s.UID, Kind: s.Kind, Task: s.Task, Open: s.Open, Turns: []api.Turn{}}
+		for _, m := range s.Turns {
+			t.Turns = append(t.Turns, turn(m))
+		}
+		all = append(all, t)
+	}
 	return listOf(all), err
+}
+
+// turn leaves out what only the provider of the model understands.
+func turn(m model.Message) api.Turn {
+	t := api.Turn{Role: m.Role, Text: m.Text, Summary: m.Summary, Cut: m.Cut}
+	for _, c := range m.ToolCalls {
+		t.ToolCalls = append(t.ToolCalls, api.ToolCall{ID: c.ID, Name: c.Name, Args: c.Args, Redacted: c.Redacted})
+	}
+	for _, r := range m.ToolResults {
+		out := api.ToolResult{CallID: r.CallID, Text: r.Text, Error: r.Error}
+		for _, i := range r.Images {
+			out.Images = append(out.Images, api.Image{Type: i.Type, Hash: i.Hash})
+		}
+		t.ToolResults = append(t.ToolResults, out)
+	}
+	return t
 }
 
 func contacts(ctx context.Context, c *call) (any, error) {
@@ -313,12 +335,6 @@ func deadLetter(ctx context.Context, c *call) (any, error) {
 	return c.control.DeadLetter(ctx, c.by, k, n)
 }
 
-// Resent says what a dead letter was sent again as.
-type Resent struct {
-	ID    string `json:"id"`
-	Agent string `json:"agent"`
-}
-
 func resend(ctx context.Context, c *call) (any, error) {
 	k, n, err := c.letter()
 	if err != nil {
@@ -337,7 +353,7 @@ func resend(ctx context.Context, c *call) (any, error) {
 		}
 	}
 	a, err := c.control.ResendMessage(ctx, c.by, k, n, time.Duration(deadline))
-	return Resent{fmt.Sprintf("m%d", a.Number), a.Agent}, err
+	return api.Resent{ID: fmt.Sprintf("m%d", a.Number), Agent: a.Agent}, err
 }
 
 func discard(ctx context.Context, c *call) (any, error) {

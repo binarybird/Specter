@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"specter/api"
 	"strings"
 	"testing"
 	"time"
@@ -85,13 +86,13 @@ func status(t *testing.T, c *Control, name string) *RunStatus {
 	return s.Status.(*RunStatus)
 }
 
-func root(s *RunStatus) Task {
+func root(s *RunStatus) api.Task {
 	for _, t := range s.Tasks {
 		if t.Name == "root" {
 			return t
 		}
 	}
-	return Task{}
+	return api.Task{}
 }
 
 func TestCreateRun(t *testing.T) {

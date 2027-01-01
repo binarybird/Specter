@@ -43,8 +43,8 @@ func findAgent(ctx context.Context, q queryer, run Run, agent string) (AgentStat
 	return AgentStatus{}, refuse("NotFound", "%s has no agent %s", run.Name, agent)
 }
 
-func (r Run) agentEntry(action string, a AgentStatus) audit.Entry {
-	e := r.entry(action, "succeeded")
+func agentEntry(r Run, action string, a AgentStatus) audit.Entry {
+	e := runEntry(r, action, "succeeded")
 	e.Target = audit.Target{Kind: "Agent", ID: a.UID, Name: a.Address}
 	return e
 }
@@ -59,7 +59,7 @@ func (c *Control) PauseAgent(ctx context.Context, by Caller, k spec.Key, agent s
 		if _, err := w.Exec(ctx, `UPDATE agents SET state = 'Paused', reason = $2, limit_reached = NULL WHERE uid = $1`, a.UID, byOperator); err != nil {
 			return err
 		}
-		e := run.agentEntry("agent.paused", a)
+		e := agentEntry(run, "agent.paused", a)
 		e.Reason = &audit.Reason{Code: byOperator}
 		return w.audit(ctx, e)
 	})
@@ -85,7 +85,7 @@ func (w *write) letGo(ctx context.Context, run Run, a AgentStatus) error {
 		return err
 	}
 	w.changed = true
-	return w.audit(ctx, run.agentEntry("agent.resumed", a))
+	return w.audit(ctx, agentEntry(run, "agent.resumed", a))
 }
 
 // onTask changes one unfinished task on a user's behalf.
@@ -142,7 +142,7 @@ func (c *Control) ResumeTask(ctx context.Context, by Caller, k spec.Key, task, t
 		if err := w.notify(ctx, run, conversation, "The operator says:\n"+text); err != nil { // which resumes it
 			return err
 		}
-		return w.audit(ctx, run.taskEntry("task.resumed", "succeeded", t.UID, t.Name))
+		return w.audit(ctx, taskEntry(run, "task.resumed", "succeeded", t.UID, t.Name))
 	})
 }
 
@@ -161,7 +161,7 @@ func (c *Control) Transcripts(ctx context.Context, by Caller, k spec.Key, agent 
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.record(ctx, by, run.agentEntry("transcript.read", a)); err != nil {
+	if _, err := c.record(ctx, by, agentEntry(run, "transcript.read", a)); err != nil {
 		return nil, err
 	}
 	rows, err := c.db.Query(ctx, `SELECT v.uid, v.kind, coalesce(t.name, ''), v.open FROM conversations v LEFT JOIN tasks t ON t.uid = v.task_uid
@@ -193,8 +193,8 @@ func (c *Control) agentOf(ctx context.Context, k spec.Key, agent string) (Run, A
 	if !ok {
 		return Run{}, AgentStatus{}, errors.New("the run has no status")
 	}
-	a, err := findAgent(ctx, c.db, r.Run, agent)
-	return r.Run, a, err
+	a, err := findAgent(ctx, c.db, r.RunState, agent)
+	return r.RunState, a, err
 }
 
 // ContactsOf lists whom an agent, named without its run, may message now.

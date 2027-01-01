@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"specter/api"
 	"strconv"
 	"strings"
 	"time"
@@ -175,7 +176,7 @@ func (c *cli) runShow(args []string) error {
 	return nil
 }
 
-func escalationLines(all []control.Escalation) (lines []string) {
+func escalationLines(all []api.Escalation) (lines []string) {
 	for _, e := range all {
 		line := fmt.Sprintf("%s: %d %s", e.Agent, e.Failures, e.Class)
 		if e.Class == control.AgentClass {
@@ -196,7 +197,7 @@ func escalationLines(all []control.Escalation) (lines []string) {
 	return lines
 }
 
-func (c *cli) printResult(s *control.RunStatus) {
+func (c *cli) printResult(s *api.RunStatus) {
 	r := s.Result
 	if r == nil {
 		return
@@ -205,7 +206,7 @@ func (c *cli) printResult(s *control.RunStatus) {
 	c.printData(r.Data)
 }
 
-func whyHalted(a control.AgentStatus) string {
+func whyHalted(a api.AgentStatus) string {
 	if a.Message != "" && a.Reason != "" {
 		return a.Reason + ": " + a.Message
 	}
@@ -213,7 +214,7 @@ func whyHalted(a control.AgentStatus) string {
 }
 
 // stuckAgent says why an agent will not go on by itself, and what to do.
-func stuckAgent(run string, a control.AgentStatus) string {
+func stuckAgent(run string, a api.AgentStatus) string {
 	switch {
 	case a.Limit != nil:
 		return fmt.Sprintf("%s has reached the run's limit of %s. Raise it with `specter run budget %s`", a.Address, a.Limit, run)
@@ -224,7 +225,7 @@ func stuckAgent(run string, a control.AgentStatus) string {
 		a.Address, withReason(a.State, whyHalted(a)), run)
 }
 
-func limitText(l control.Limit) string {
+func limitText(l api.Limit) string {
 	switch {
 	case l.Level != "task":
 		return fmt.Sprintf("the %s's limit of %s", l.Level, l)
@@ -234,7 +235,7 @@ func limitText(l control.Limit) string {
 	return fmt.Sprintf("its own limit of %s", l)
 }
 
-func stuckTask(run string, t control.Task) string {
+func stuckTask(run string, t api.Task) string {
 	if t.Limit != nil {
 		cancel := "specter task cancel " + run + "/" + t.Name
 		if t.Name == spec.RootTask {
@@ -250,8 +251,8 @@ func stuckTask(run string, t control.Task) string {
 
 // cannotGoOn explains why nothing in a run will move without help. It returns
 // nil if something still may.
-func cannotGoOn(s *control.RunStatus) error {
-	halted := func(a control.AgentStatus) bool { return a.State == "Paused" || a.State == "Failed" }
+func cannotGoOn(s *api.RunStatus) error {
+	halted := func(a api.AgentStatus) bool { return a.State == "Paused" || a.State == "Failed" }
 	occupied := map[string]bool{} // agents with a blocked task
 	for _, t := range s.Tasks {
 		if t.Phase == "Blocked" {
@@ -309,7 +310,7 @@ type progress map[string]string
 
 // changes returns a line for each part that is not as it was. Agents are
 // mentioned only when they stop, and when they go on after that.
-func (p progress) changes(s *control.RunStatus) (lines []string) {
+func (p progress) changes(s *api.RunStatus) (lines []string) {
 	show := func(key, line string) {
 		if p[key] != line {
 			p[key] = line
@@ -354,7 +355,7 @@ func (p progress) changes(s *control.RunStatus) (lines []string) {
 }
 
 // failure says why a run ended without success, and what to do before another.
-func failure(s *control.RunStatus) error {
+func failure(s *api.RunStatus) error {
 	lines := []string{fmt.Sprintf("%s did not succeed: %s", s.Name, withReason(s.Phase, s.Reason))}
 	budget := strings.HasPrefix(s.Reason, "BudgetExceeded")
 	for _, t := range s.Tasks {

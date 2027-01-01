@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"specter/api"
 	"strings"
 	"sync"
 	"testing"
@@ -116,13 +117,13 @@ func startDefs(t *testing.T, script, defs string, edit func(*Options)) *rig {
 	return r
 }
 
-func root(s *control.RunStatus) control.Task {
+func root(s *control.RunStatus) api.Task {
 	for _, t := range s.Tasks {
 		if t.Name == "root" {
 			return t
 		}
 	}
-	return control.Task{}
+	return api.Task{}
 }
 
 // alone is a team that never waits for a person.

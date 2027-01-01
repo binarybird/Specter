@@ -3,6 +3,8 @@
 package server
 
 import (
+	"specter/api"
+
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -21,7 +23,6 @@ import (
 	"specter/internal/audit"
 	"specter/internal/control"
 	"specter/internal/host"
-	"specter/internal/spec"
 )
 
 var admin = audit.Actor{Kind: "user", ID: "admin", Name: "admin"}
@@ -125,17 +126,15 @@ func fail(w http.ResponseWriter, id string, err error) {
 		// The cause may name internal details, so it is not sent.
 		e = &control.Error{Code: "Unavailable", Message: "the request could not be completed; its outcome is unknown", Retry: "sameKey"}
 	}
-	if e.Fields == nil {
-		e.Fields = []spec.Problem{}
+	answer := *e
+	if answer.Request = id; answer.Fields == nil {
+		answer.Fields = []api.Problem{}
 	}
 	status := statuses[e.Code]
 	if status == 0 {
 		status = http.StatusInternalServerError
 	}
-	write(w, status, struct {
-		*control.Error
-		Request string `json:"request"`
-	}{e, id})
+	write(w, status, answer)
 }
 
 // raw is an answer that is not JSON: the bytes of a file.

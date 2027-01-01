@@ -3,8 +3,8 @@ package control
 import (
 	"context"
 	"slices"
+	"specter/api"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -20,14 +20,7 @@ const (
 
 // WorkItem is a piece of work that a task has claimed or finished.
 type WorkItem struct {
-	Name      string     `json:"name"`
-	State     string     `json:"state"` // claimed or done
-	Holder    string     `json:"holder"`
-	Task      string     `json:"task,omitempty"`
-	Result    string     `json:"result,omitempty"`
-	ClaimedAt time.Time  `json:"claimedAt"`
-	DoneAt    *time.Time `json:"doneAt,omitempty"`
-	Yours     bool       `json:"yours,omitempty"` // claimed by the task that asks
+	api.WorkItem
 
 	key string
 }

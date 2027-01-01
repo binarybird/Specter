@@ -1,6 +1,8 @@
 package server
 
 import (
+	"specter/api"
+
 	"context"
 	"strconv"
 
@@ -34,10 +36,8 @@ func (c *call) looking() (control.Looking, error) {
 	return l, nil
 }
 
-// page is a list that may go on.
-type page[T any] struct {
-	items[T]
-	More bool `json:"more"`
+func pageOf[T any](all []T, more bool) api.Page[T] {
+	return api.Page[T]{Items: listOf(all).Items, More: more}
 }
 
 func files(ctx context.Context, c *call) (any, error) {
@@ -82,7 +82,7 @@ func diff(ctx context.Context, c *call) (any, error) {
 		return nil, err
 	}
 	text, more, err := c.control.ViewDiff(ctx, c.by, l)
-	return map[string]any{"text": text, "more": more}, err
+	return api.Diff{Text: text, More: more}, err
 }
 
 func records(ctx context.Context, c *call) (any, error) {
@@ -91,7 +91,7 @@ func records(ctx context.Context, c *call) (any, error) {
 		return nil, err
 	}
 	all, more, err := c.control.ViewRecords(ctx, c.by, l)
-	return page[control.StoredRecord]{listOf(all), more}, err
+	return pageOf(all, more), err
 }
 
 func artifacts(ctx context.Context, c *call) (any, error) {
@@ -118,7 +118,7 @@ func work(ctx context.Context, c *call) (any, error) {
 		return nil, err
 	}
 	all, more, err := c.control.ViewWork(ctx, c.by, l)
-	return page[control.WorkItem]{listOf(all), more}, err
+	return pageOf(all, more), err
 }
 
 func usage(ctx context.Context, c *call) (any, error) {

@@ -151,7 +151,7 @@ func (d *decoder) object(value any) *Object {
 	if d.lines != nil {
 		o.Pos = position(d.file, d.lines, "")
 	}
-	d.key = Key{text(meta, "project"), o.Kind, text(meta, "name")}
+	d.key = Key{Project: text(meta, "project"), Kind: o.Kind, Name: text(meta, "name")}
 	if d.key.Project == "" {
 		d.key.Project = DefaultProject
 	}
@@ -250,7 +250,7 @@ func defaults(s any) {
 		}
 	case *TeamRun:
 		if s.Task != nil && s.Task.Deadline == 0 {
-			s.Task.Deadline = Duration(units['d'])
+			s.Task.Deadline = day
 		}
 	}
 }

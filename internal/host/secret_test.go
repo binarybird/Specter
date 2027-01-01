@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"specter/api"
 	"strings"
 	"sync"
 	"testing"
@@ -41,13 +42,13 @@ func startSecret(t *testing.T, script, plan string, edit func(*Options)) (*rig, 
 	return r, &log
 }
 
-func taskOf(s *control.RunStatus, name string) control.Task {
+func taskOf(s *control.RunStatus, name string) api.Task {
 	for _, k := range s.Tasks {
 		if k.Name == name {
 			return k
 		}
 	}
-	return control.Task{}
+	return api.Task{}
 }
 
 func TestNoSecretIsStored(t *testing.T) {

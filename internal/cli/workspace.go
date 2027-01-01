@@ -13,12 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"specter/api"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"specter/internal/client"
-	"specter/internal/control"
 	"specter/internal/gitrepo"
 	"specter/internal/spec"
 )
@@ -200,7 +200,7 @@ func (c *cli) wsRecords(args []string) error {
 	set(q, "collection", rest, 0)
 	for shown, more := 0, true; more; {
 		q.Set("offset", strconv.Itoa(shown))
-		var p page[control.StoredRecord]
+		var p page[api.Record]
 		if err := c.call("GET", base+"/records?"+q.Encode(), nil, &p); err != nil {
 			return err
 		}
@@ -234,7 +234,7 @@ func (c *cli) wsArtifacts(args []string) error {
 	if err != nil {
 		return err
 	}
-	var all items[control.Artifact]
+	var all items[api.Artifact]
 	if err := c.call("GET", base+"/artifacts?"+q.Encode(), nil, &all); err != nil {
 		return err
 	}
@@ -287,7 +287,7 @@ func (c *cli) wsWork(args []string) error {
 	}
 	rows := [][]string{{"ITEM", "STATE", "HOLDER", "RESULT"}}
 	for more := true; more; {
-		var p page[control.WorkItem]
+		var p page[api.WorkItem]
 		if err := c.call("GET", base+"/work?"+q.Encode(), nil, &p); err != nil {
 			return err
 		}
@@ -314,7 +314,7 @@ func (c *cli) wsShow(args []string) error {
 	if err != nil {
 		return err
 	}
-	var u control.Usage
+	var u api.Usage
 	if err := c.call("GET", "workspaces/"+ws+"/usage", nil, &u); err != nil {
 		return err
 	}
@@ -400,7 +400,7 @@ func (c *cli) wsPush(args []string) error {
 	if err := c.connect(); err != nil {
 		return err
 	}
-	var p control.Pushed
+	var p api.Pushed
 	if err := c.client.Send(context.Background(), c.address("workspaces/"+ws+"/files?"+q.Encode()), content, &p); err != nil {
 		return err
 	}

@@ -4,14 +4,13 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"slices"
+	"specter/api"
 	"strings"
 	"sync"
 	"testing"
 
 	"specter/internal/audit"
-	"specter/internal/control"
 	"specter/internal/model"
-	"specter/internal/policy"
 	"specter/internal/testmcp/server"
 )
 
@@ -69,7 +68,7 @@ spec:
 ` + team
 }
 
-func texts(all []control.Transcript) (s string) {
+func texts(all []api.Transcript) (s string) {
 	for _, v := range all {
 		for _, m := range v.Turns {
 			s += "\n" + m.Text
@@ -127,7 +126,7 @@ func TestA2(t *testing.T) {
 	if e := st.Escalations; len(e) != 1 || e[0].Told != "r1/lead-0" || e[0].Class != "denied" || e[0].Failures != 3 {
 		t.Errorf("%+v", e)
 	}
-	if got := fetch[policy.Decision](d, r1+"/can-send?from=researcher-0&to=coder-0&kind=tell&type=text"); got.Allowed {
+	if got := fetch[api.Decision](d, r1+"/can-send?from=researcher-0&to=coder-0&kind=tell&type=text"); got.Allowed {
 		t.Errorf("can-send says %+v", got)
 	}
 }
@@ -175,7 +174,7 @@ spec: {remote: {url: "`+h.URL+`"}, tools: [{name: write, effect: write}]}
 	defer d.stop()
 	d.ended()
 	st := fetch[run](d, r1).Status
-	coder := st.Agents[slices.IndexFunc(st.Agents, func(a control.AgentStatus) bool { return a.Address == "r1/coder-0" })]
+	coder := st.Agents[slices.IndexFunc(st.Agents, func(a api.AgentStatus) bool { return a.Address == "r1/coder-0" })]
 	if st.Phase != "Succeeded" || coder.Epoch != 2 {
 		t.Errorf("run %s, epoch %d", st.Phase, coder.Epoch)
 	}
@@ -203,7 +202,7 @@ func TestTroubledRunEnds(t *testing.T) {
 `), "feature")
 	d.wait("over", func() bool { r := fetch[run](d, r1); return over(&r.Status) })
 	st := fetch[run](d, r1).Status
-	i := slices.IndexFunc(st.Tasks, func(k control.Task) bool { return k.Name == "root" })
+	i := slices.IndexFunc(st.Tasks, func(k api.Task) bool { return k.Name == "root" })
 	if st.Phase != "Failed" || st.Tasks[i].Reason != "FailurePolicy" || !strings.Contains(st.Tasks[i].Note, "a message refused") {
 		t.Errorf("run %s (%s), root %+v", st.Phase, st.Reason, st.Tasks[i])
 	}

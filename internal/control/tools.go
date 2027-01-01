@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"specter/api"
 	"strings"
 	"time"
 	"unicode"
@@ -213,7 +214,7 @@ func hashOf(text string) string {
 }
 
 func (w *write) toolEntry(run Run, t talk, action, outcome, callID, server, tool, effect string) audit.Entry {
-	e := run.entry(action, outcome)
+	e := runEntry(run, action, outcome)
 	e.Target = audit.Target{Kind: "ToolCall", ID: t.uid + "/" + callID, Name: spec.ToolName(server, tool)}
 	e.Context.Task, e.Context.ToolCall = t.task.UID, callID
 	e.Details = map[string]any{"server": server, "effect": effect}
@@ -399,7 +400,7 @@ func (c *Control) SettleTools(ctx context.Context) error {
 				return err
 			}
 			w.project = run.Project
-			return w.finishCall(ctx, run, talk{uid: l.Conversation, task: Task{UID: l.Task}}, l.Call, Finish{Outcome: "unknown", Code: "ToolOutcomeUnknown"}, "")
+			return w.finishCall(ctx, run, talk{uid: l.Conversation, task: Task{Task: api.Task{UID: l.Task}}}, l.Call, Finish{Outcome: "unknown", Code: "ToolOutcomeUnknown"}, "")
 		}); err != nil {
 			return wrap(err)
 		}
@@ -423,7 +424,7 @@ func (c *Control) FetchServerSecrets(ctx context.Context, ref AgentRef, server s
 			return err
 		}
 		w.actor.Kind = "host"
-		keys, refused, err = c.serverKeys(ctx, w, run.Project, server, s, func() audit.Entry { return run.entry("secret.fetched", "succeeded") })
+		keys, refused, err = c.serverKeys(ctx, w, run.Project, server, s, func() audit.Entry { return runEntry(run, "secret.fetched", "succeeded") })
 		return err
 	})
 	if err == nil && refused != nil {
@@ -511,17 +512,7 @@ func (c *Control) PinTested(ctx context.Context, s Server, digest string) (strin
 	return pinImage(ctx, c.db, s, digest)
 }
 
-// ToolState describes a tool of a server for people.
-type ToolState struct {
-	Name        string `json:"name"`
-	Effect      string `json:"effect"`
-	State       string `json:"state"` // Accepted, Changed or NotSeen
-	Description string `json:"description,omitempty"`
-	Waiting     string `json:"waiting,omitempty"` // the description that waits to be accepted
-	Schema      any    `json:"schema,omitempty"`
-	NewSchema   any    `json:"newSchema,omitempty"` // that waits to be accepted
-	Hash        string `json:"hash,omitempty"`      // of what waits to be accepted
-}
+type ToolState = api.ToolState
 
 // Tools lists what is known about the tools of a server's current revision.
 func (c *Control) Tools(ctx context.Context, k spec.Key) ([]ToolState, error) {

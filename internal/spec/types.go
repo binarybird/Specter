@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"specter/api"
 	"strconv"
 	"strings"
 	"time"
@@ -37,34 +38,17 @@ type Object struct {
 	lines map[string]int
 }
 
-type Key struct{ Project, Kind, Name string }
+type (
+	Key      = api.Key
+	Problem  = api.Problem
+	Budget   = api.Budget
+	Review   = api.Review
+	Duration = api.Duration
+	Size     = api.Size
+)
 
-func (o *Object) Key() Key { return Key{o.Metadata.Project, o.Kind, o.Metadata.Name} }
-
-func (k Key) String() string { return k.Kind + " " + k.Name }
-
-type Problem struct {
-	Object  Key    `json:"object"`
-	Field   string `json:"field"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Pos     string `json:"pos,omitempty"`
-}
-
-func (p Problem) String() string {
-	s := p.Field + ": " + p.Message
-	if p.Pos != "" {
-		s = p.Pos + ": " + s
-	}
-	return s
-}
-
-// Budget limits work. Zero means no limit.
-type Budget struct {
-	Tokens       int64    `json:"tokens,omitempty"`
-	CachedTokens int64    `json:"cachedTokens,omitempty"`
-	Turns        int64    `json:"turns,omitempty"`
-	ActiveTime   Duration `json:"activeTime,omitempty"`
+func (o *Object) Key() Key {
+	return Key{Project: o.Metadata.Project, Kind: o.Kind, Name: o.Metadata.Name}
 }
 
 type Role struct {
@@ -174,11 +158,6 @@ type Planned struct {
 	ResultSchema        json.RawMessage `json:"resultSchema,omitempty"`
 	Deadline            Duration        `json:"deadline,omitempty"` // default: the run's
 	Budget              Budget          `json:"budget,omitzero"`
-}
-
-type Review struct {
-	By        string `json:"by"`
-	MaxRounds int    `json:"maxRounds"`
 }
 
 const DefaultMaxRounds = 3
@@ -399,7 +378,7 @@ var kinds = map[string]func() any{
 	"TeamRun":    func() any { return &TeamRun{Mode: "task", OnSuccess: "keep"} },
 	"Workspace": func() any {
 		return &Workspace{Files: Files{MaxSize: 5 << 30, MaxFileSize: 50 << 20, MergeOn: "commit"},
-			Retention: Retention{Runs: Duration(30 * units['d']), Artifacts: Duration(90 * units['d'])}}
+			Retention: Retention{Runs: 30 * day, Artifacts: 90 * day}}
 	},
 }
 

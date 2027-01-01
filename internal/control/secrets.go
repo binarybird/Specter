@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"specter/api"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -45,23 +46,11 @@ func (c *Control) openMaster(ctx context.Context) error {
 	return c.loadScrubbers(ctx)
 }
 
-type SecretStatus struct {
-	Keys       map[string]bool `json:"keys"` // whether each has a value
-	UsedBy     []string        `json:"usedBy"`
-	Conditions []Condition     `json:"conditions"`
-}
-
-type Condition struct {
-	Type   string `json:"type"`
-	Status bool   `json:"status"`
-	Reason string `json:"reason,omitempty"`
-}
-
-// KeyCheck says whether a derived key can be built.
-type KeyCheck struct {
-	Key     string `json:"key"`
-	Problem string `json:"problem,omitempty"`
-}
+type (
+	SecretStatus = api.SecretStatus
+	Condition    = api.Condition
+	KeyCheck     = api.KeyCheck
+)
 
 func bound(uid, key string) string { return uid + "/" + key }
 
@@ -183,7 +172,7 @@ func (c *Control) FetchKey(ctx context.Context, ref AgentRef) (key model.Key, ve
 		if err == nil && strings.ContainsFunc(key.Value(), unicode.IsControl) {
 			err = refuse("SecretInvalid", "%s.%s has a line break or another control character inside, so it cannot be sent as a key", from.Name, from.Key)
 		}
-		e := run.entry("secret.fetched", "succeeded")
+		e := runEntry(run, "secret.fetched", "succeeded")
 		if errors.As(err, &refused) {
 			key = model.Key{}
 			e.Outcome, e.Reason = "denied", &audit.Reason{Code: refused.Code}

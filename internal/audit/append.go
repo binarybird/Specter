@@ -22,7 +22,7 @@ var ErrUnavailable = errors.New("AuditUnavailable: the audit log cannot be writt
 // The shared lock comes before the sequence number, so that a checkpoint can
 // close a range by taking the lock exclusively.
 func Append(ctx context.Context, tx pgx.Tx, e Entry) (Entry, error) {
-	if err := e.check(); err != nil {
+	if err := check(e); err != nil {
 		return Entry{}, err
 	}
 	failed := func(err error) (Entry, error) { return Entry{}, fmt.Errorf("%w: %w", ErrUnavailable, err) }

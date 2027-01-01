@@ -1,6 +1,8 @@
 package server
 
 import (
+	"specter/api"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,20 +47,6 @@ func acceptTools(ctx context.Context, c *call) (any, error) {
 	return listOf(done), err
 }
 
-// Progress is one line of an answer that takes a while. The last has Tools or
-// Error.
-type Progress struct {
-	Step  string      `json:"step,omitempty"`
-	Tools []FoundTool `json:"tools,omitempty"`
-	Error string      `json:"error,omitempty"`
-}
-
-type FoundTool struct {
-	Name        string `json:"name"`
-	Effect      string `json:"effect"`
-	Description string `json:"description"`
-}
-
 // stream is an answer in lines, each sent as soon as it is known.
 type stream func(send func(any))
 
@@ -91,19 +79,19 @@ func testServer(ctx context.Context, c *call) (any, error) {
 			}
 			return text
 		}
-		tools, err := tryServer(ctx, c, k.Name, s, keys, func(text string) { send(Progress{Step: clean(text)}) })
+		tools, err := tryServer(ctx, c, k.Name, s, keys, func(text string) { send(api.Progress{Step: clean(text)}) })
 		if err != nil {
-			send(Progress{Error: clean(err.Error())})
+			send(api.Progress{Error: clean(err.Error())})
 			return
 		}
 		for i := range tools {
 			tools[i].Name, tools[i].Description = clean(tools[i].Name), clean(tools[i].Description)
 		}
-		send(Progress{Tools: tools})
+		send(api.Progress{Tools: tools})
 	}), nil
 }
 
-func tryServer(ctx context.Context, c *call, name string, s control.Server, keys map[spec.SecretRef]model.Key, step func(string)) ([]FoundTool, error) {
+func tryServer(ctx context.Context, c *call, name string, s control.Server, keys map[spec.SecretRef]model.Key, step func(string)) ([]api.FoundTool, error) {
 	if c.starter == nil {
 		return nil, host.ErrNoRuntime
 	}
@@ -131,9 +119,9 @@ func tryServer(ctx context.Context, c *call, name string, s control.Server, keys
 	if len(all) == 0 {
 		return nil, errors.New("it has no tools")
 	}
-	var out []FoundTool
+	var out []api.FoundTool
 	for _, d := range all {
-		out = append(out, FoundTool{d.Name, s.Spec.Tool(d.Name).Effect, d.Description})
+		out = append(out, api.FoundTool{Name: d.Name, Effect: s.Spec.Tool(d.Name).Effect, Description: d.Description})
 	}
 	return out, nil
 }

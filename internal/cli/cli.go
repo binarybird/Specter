@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"specter/api"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -15,7 +16,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 	"specter/internal/client"
-	"specter/internal/control"
 	"specter/internal/spec"
 )
 
@@ -86,7 +86,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	c := &cli{in: stdin, out: cleaner{stdout}, err: cleaner{stderr}, raw: stdout}
 	err := c.run(args)
 	var usage usageError
-	var refused *control.Error
+	var refused *api.Error
 	switch {
 	case err == nil:
 		return 0
@@ -210,8 +210,8 @@ type object struct {
 		Revision  int64     `json:"revision"`
 		UpdatedAt time.Time `json:"updatedAt"`
 	} `json:"metadata"`
-	Spec   json.RawMessage    `json:"spec"`
-	Status *control.RunStatus `json:"status"`
+	Spec   json.RawMessage `json:"spec"`
+	Status *api.RunStatus  `json:"status"`
 }
 
 type items[T any] struct {

@@ -51,7 +51,7 @@ func TestDecodeSharedWork(t *testing.T) {
 	if team.Workspaces[0].Isolation != "run" {
 		t.Errorf("isolation: %q", team.Workspaces[0].Isolation)
 	}
-	if !slices.Contains(objs[3].Refs(), Key{"default", "Workspace", "notes"}) {
+	if !slices.Contains(objs[3].Refs(), Key{Project: "default", Kind: "Workspace", Name: "notes"}) {
 		t.Errorf("refs: %v", objs[3].Refs())
 	}
 	for _, o := range objs[2:] {

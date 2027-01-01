@@ -142,7 +142,7 @@ func reviewMessage(c control.Conversation) model.Message {
 	if t.ResultSchema != nil {
 		text += "\n\nThe data of the result was checked against this JSON Schema:\n" + string(t.ResultSchema)
 	}
-	text += "\n\nThe result:\n" + c.Review.Result.String()
+	text += "\n\nThe result:\n" + control.ResultText(&c.Review.Result)
 	if len(c.Review.Earlier) > 0 {
 		text += "\n\nEarlier results were rejected for these reasons:"
 		for _, r := range c.Review.Earlier {

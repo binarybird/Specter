@@ -5,11 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"net/url"
+	"specter/api"
 	"strings"
 	"time"
 
-	"specter/internal/control"
-	"specter/internal/policy"
 	"specter/internal/spec"
 )
 
@@ -80,7 +79,7 @@ func (c *cli) task(args []string) error {
 	return usageError(commands)
 }
 
-func assignee(t control.Task) string {
+func assignee(t api.Task) string {
 	if t.Agent != "" {
 		return t.Agent
 	}
@@ -88,7 +87,7 @@ func assignee(t control.Task) string {
 }
 
 // taskRows lists tasks in the order they were created, each below its parent.
-func taskRows(tasks []control.Task) (rows [][]string) {
+func taskRows(tasks []api.Task) (rows [][]string) {
 	var add func(parent, indent string)
 	add = func(parent, indent string) {
 		for _, t := range tasks {
@@ -184,7 +183,7 @@ func (c *cli) agent(args []string) error {
 	return usageError(commands)
 }
 
-func agentRows(agents []control.AgentStatus) (rows [][]string) {
+func agentRows(agents []api.AgentStatus) (rows [][]string) {
 	for _, a := range agents {
 		rows = append(rows, []string{a.Address, withReason(a.State, whyHalted(a))})
 	}
@@ -201,7 +200,7 @@ func (c *cli) transcript(args []string) error {
 	if err != nil {
 		return err
 	}
-	var all items[control.Transcript]
+	var all items[api.Transcript]
 	if err := c.call("GET", "teamruns/"+run+"/agents/"+agent+"/transcript", nil, &all); err != nil {
 		return err
 	}
@@ -243,7 +242,7 @@ func (c *cli) contacts(args []string) error {
 	if len(rest) > 1 {
 		path += "?" + url.Values{"query": {rest[1]}}.Encode()
 	}
-	var l control.ContactList
+	var l api.ContactList
 	if err := c.call("GET", path, nil, &l); err != nil {
 		return err
 	}
@@ -286,7 +285,7 @@ func (c *cli) canSend(args []string) error {
 	if len(rest) > 3 {
 		q.Set("type", rest[3])
 	}
-	var d policy.Decision
+	var d api.Decision
 	if err := c.call("GET", "teamruns/"+run+"/can-send?"+q.Encode(), nil, &d); err != nil {
 		return err
 	}

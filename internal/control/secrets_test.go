@@ -106,11 +106,11 @@ func TestSetSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Status.(*SecretStatus); got.Keys["user"] || !got.Keys["password"] || got.Conditions[0] != (Condition{"ValuesSet", false, "SecretNotSet: user"}) {
+	if got := s.Status.(*SecretStatus); got.Keys["user"] || !got.Keys["password"] || got.Conditions[0] != (Condition{Type: "ValuesSet", Reason: "SecretNotSet: user"}) {
 		t.Errorf("%+v", got)
 	}
 	checks, err := c.CheckSecret(ctx, orders)
-	want := []KeyCheck{{"basicAuth", "SecretNotSet: user"}, {"config", "SecretNotSet: user"}, {"url", "SecretNotSet: user"}}
+	want := []KeyCheck{{Key: "basicAuth", Problem: "SecretNotSet: user"}, {Key: "config", Problem: "SecretNotSet: user"}, {Key: "url", Problem: "SecretNotSet: user"}}
 	if err != nil || !slices.Equal(checks, want) {
 		t.Errorf("%v %v", checks, err)
 	}

@@ -8,11 +8,11 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"specter/api"
 	"strings"
 
 	"golang.org/x/term"
 	"specter/internal/client"
-	"specter/internal/control"
 	"specter/internal/secret"
 	"specter/internal/spec"
 )
@@ -83,7 +83,7 @@ func (c *cli) secretShow(args []string) error {
 	}
 	var o struct {
 		Spec   spec.Secret
-		Status control.SecretStatus
+		Status api.SecretStatus
 	}
 	if err := c.call("GET", "secrets/"+n, nil, &o); err != nil {
 		return err
@@ -120,7 +120,7 @@ func (c *cli) secretCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	var all items[control.KeyCheck]
+	var all items[api.KeyCheck]
 	if err := c.call("GET", "secrets/"+n+"/check", nil, &all); err != nil {
 		return err
 	}

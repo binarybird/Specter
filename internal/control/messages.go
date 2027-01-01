@@ -122,7 +122,9 @@ type Record func(Accepted, error) *model.Message
 
 // recordRefusal stores a refused message's tool result and an entry about it,
 // without its content. The caller then commits, though nothing was sent.
-func (w *write) recordRefusal(ctx context.Context, run Run, ref AgentRef, t talk, id string, details map[string]any, err *Error, record Record) error {
+func (w *write) recordRefusal(ctx context.Context, run Run, ref AgentRef, t talk, id string, details map[string]any, cause error, record Record) error {
+	var err *Error
+	errors.As(cause, &err)
 	if record != nil {
 		if m := record(Accepted{}, err); m != nil {
 			if err := w.addTurns(ctx, ref, t.uid, *m); err != nil {
@@ -133,12 +135,12 @@ func (w *write) recordRefusal(ctx context.Context, run Run, ref AgentRef, t talk
 	if id == "" { // a reply needs none
 		id = uuid.NewString()
 	}
-	e := run.entry("message.denied", "denied")
+	e := runEntry(run, "message.denied", "denied")
 	e.Target = audit.Target{Kind: "Message", ID: id}
 	e.Context.Task = t.task.UID
 	e.Details = details
 	e.Reason = &audit.Reason{Code: err.Code}
-	if !err.blameless {
+	if !errors.As(cause, new(blameless)) {
 		w.messageFailed(run, ref.UID, "", err.Code)
 	}
 	return w.audit(ctx, e)
@@ -155,7 +157,7 @@ func (c *Control) SendMessage(ctx context.Context, ref AgentRef, conversation st
 		details := map[string]any{"kind": m.Kind}
 		var err error
 		if out, err = w.send(ctx, run, ref, t, m, details); errors.As(err, &refused) {
-			return w.recordRefusal(ctx, run, ref, t, m.ID, details, refused, record)
+			return w.recordRefusal(ctx, run, ref, t, m.ID, details, err, record)
 		}
 		if err != nil || record == nil {
 			return err
@@ -501,7 +503,7 @@ func (w *write) bury(ctx context.Context, run Run, id, kind, code string) error 
 	if from != nil && !again { // which a user sent
 		w.messageFailed(run, *from, value(asker), code)
 	}
-	e := run.entry("message.deadLettered", "failed")
+	e := runEntry(run, "message.deadLettered", "failed")
 	e.Target = audit.Target{Kind: "Message", ID: id}
 	e.Details = map[string]any{"kind": kind}
 	e.Reason = &audit.Reason{Code: code}
@@ -517,7 +519,7 @@ func (c *Control) Reply(ctx context.Context, ref AgentRef, conversation string, 
 		}
 		err := w.reply(ctx, run, ref, number, m, decline)
 		if errors.As(err, &refused) {
-			return w.recordRefusal(ctx, run, ref, t, m.ID, map[string]any{"kind": "reply"}, refused, record)
+			return w.recordRefusal(ctx, run, ref, t, m.ID, map[string]any{"kind": "reply"}, err, record)
 		}
 		if err != nil || record == nil {
 			return err
@@ -541,9 +543,7 @@ func (w *write) reply(ctx context.Context, run Run, ref AgentRef, number int64, 
 	case len(found) == 0:
 		return refuse("InvalidMessage", "m%d is not a question to you", number)
 	case found[0].answered && found[0].reason != "":
-		late := refuse("InvalidMessage", "m%d needs no answer any more: %s", number, found[0].reason)
-		late.blameless = true
-		return late
+		return blameless{refuse("InvalidMessage", "m%d needs no answer any more: %s", number, found[0].reason)}
 	case found[0].answered:
 		return refuse("InvalidMessage", "m%d has been answered already", number)
 	}

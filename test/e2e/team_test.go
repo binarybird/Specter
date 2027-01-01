@@ -9,13 +9,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"specter/api"
 	"strings"
 	"testing"
 	"time"
 
 	"specter/internal/audit"
-	"specter/internal/control"
-	"specter/internal/policy"
 	"specter/internal/spec"
 )
 
@@ -47,7 +46,7 @@ func fetch[T any](d *daemon, path string) (v T) {
 
 type list[T any] struct{ Items []T }
 
-type run struct{ Status control.RunStatus }
+type run struct{ Status api.RunStatus }
 
 func (d *daemon) wait(what string, ok func() bool) {
 	d.Helper()
@@ -64,9 +63,9 @@ func (d *daemon) entries() []audit.Entry {
 	return fetch[list[audit.Entry]](d, "/v1/projects/default/audit").Items
 }
 
-func (d *daemon) transcripts(agent string) []control.Transcript {
+func (d *daemon) transcripts(agent string) []api.Transcript {
 	d.Helper()
-	return fetch[list[control.Transcript]](d, r1+"/agents/"+agent+"/transcript").Items
+	return fetch[list[api.Transcript]](d, r1+"/agents/"+agent+"/transcript").Items
 }
 
 func write(t *testing.T, dir, text string) string {
@@ -171,7 +170,7 @@ func TestContactsAcceptance(t *testing.T) {
 	if results[1] != `{"contacts":[]}` || results[1] != results[2] {
 		t.Errorf("searches gave %s and %s", results[1], results[2])
 	}
-	parse := func(s string) (l control.ContactList) {
+	parse := func(s string) (l api.ContactList) {
 		if err := json.Unmarshal([]byte(s), &l); err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +186,7 @@ func TestContactsAcceptance(t *testing.T) {
 	addresses := []string{"lead", "writer", "checker", "workers", "lead-0", "writer-0", "writer-1", "checker-0"}
 	for _, from := range []string{"lead-0", "writer-0", "writer-1", "checker-0"} {
 		listed := map[string]bool{}
-		for _, c := range fetch[control.ContactList](d, r1+"/agents/"+from+"/contacts").Contacts {
+		for _, c := range fetch[api.ContactList](d, r1+"/agents/"+from+"/contacts").Contacts {
 			for _, a := range c.Allowed {
 				for _, typ := range a.Types {
 					listed[c.Address+a.Kind+typ] = true
@@ -201,7 +200,7 @@ func TestContactsAcceptance(t *testing.T) {
 			for _, kind := range []string{"tell", "ask"} {
 				for _, typ := range []string{"text", "question"} {
 					q := url.Values{"from": {from}, "to": {to}, "kind": {kind}, "type": {typ}}
-					if got := fetch[policy.Decision](d, r1+"/can-send?"+q.Encode()); got.Allowed != listed[to+kind+typ] {
+					if got := fetch[api.Decision](d, r1+"/can-send?"+q.Encode()); got.Allowed != listed[to+kind+typ] {
 						t.Errorf("%s to %s, %s %s: can-send says %+v, contacts say %v", from, to, kind, typ, got, listed[to+kind+typ])
 					}
 				}

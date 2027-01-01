@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"specter/api"
 
-	"specter/internal/control"
-	"specter/internal/server"
 	"specter/internal/spec"
 )
 
@@ -57,13 +56,13 @@ func (c *cli) deadLetters(args []string) error {
 				return usageError(err.Error())
 			}
 		}
-		var out server.Resent
+		var out api.Resent
 		if err := c.call("POST", path+"/resend", map[string]string{"deadline": deadline}, &out); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s/%s was sent again as %s/%s, to %s\n", run, id, run, out.ID, out.Agent)
 	case "show":
-		var d control.DeadLetter
+		var d api.DeadLetter
 		if err := c.call("GET", path, nil, &d); err != nil {
 			return err
 		}
@@ -72,7 +71,7 @@ func (c *cli) deadLetters(args []string) error {
 	return nil
 }
 
-func (c *cli) printDeadLetter(d control.DeadLetter) {
+func (c *cli) printDeadLetter(d api.DeadLetter) {
 	name := d.Run + "/" + d.ID
 	fmt.Fprintf(c.out, "%s  %s from %s to %s\n%s, %s. Kept until %s.\n\n", name, d.Kind, d.From, d.To, d.Reason, ago(d.At), d.Until.Format("2006-01-02"))
 	if d.Text != "" {
@@ -91,7 +90,7 @@ func (c *cli) listDeadLetters(args []string) error {
 	if _, err := c.parse(args, "only flags", 0, 0, func(f *flag.FlagSet) { f.StringVar(&run, "run", "", "") }); err != nil {
 		return err
 	}
-	var all items[control.DeadLetter]
+	var all items[api.DeadLetter]
 	if err := c.call("GET", "deadletters?"+url.Values{"run": {run}}.Encode(), nil, &all); err != nil {
 		return err
 	}

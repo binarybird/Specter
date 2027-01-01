@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"specter/api"
 	"strings"
 	"unicode/utf8"
 
@@ -26,15 +27,7 @@ const (
 	maxMessage = 4 << 10
 )
 
-// Pushed says what a push changed on main. Without changes, From is To.
-type Pushed struct {
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Files   int    `json:"files"` // that were sent
-	Added   int    `json:"added"`
-	Changed int    `json:"changed"`
-	Deleted int    `json:"deleted"`
-}
+type Pushed = api.Pushed
 
 // sentFile is a file of a push, in a temporary folder.
 type sentFile struct{ path, name, hash string }

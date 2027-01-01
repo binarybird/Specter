@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"specter/api"
 	"strings"
 	"time"
 
@@ -19,53 +20,10 @@ import (
 )
 
 type Task struct {
-	UID          string          `json:"uid"`
-	Name         string          `json:"name"`
-	Member       string          `json:"member"`
-	Agent        string          `json:"agent,omitempty"`  // its address, once it has one
-	Parent       string          `json:"parent,omitempty"` // the name of the task it belongs to
-	Phase        string          `json:"phase"`            // Pending, Queued, Running, InReview, Blocked, Succeeded, Failed or Cancelled
-	Reason       string          `json:"reason,omitempty"`
-	Note         string          `json:"note,omitempty"`  // what is missing, when the reason is AgentBlocked or ToolUnavailable
-	Limit        *Limit          `json:"limit,omitempty"` // set when the reason is BudgetExceeded
-	Input        Input           `json:"input"`
-	DependsOn    []string        `json:"dependsOn,omitempty"`
-	ResultSchema json.RawMessage `json:"resultSchema,omitempty"`
-	Result       *Result         `json:"result,omitempty"` // under review or rejected, until the task has succeeded
-	Review       *spec.Review    `json:"review,omitempty"`
-	Round        int             `json:"round,omitempty"` // reviews asked for so far
-	Budget       spec.Budget     `json:"budget,omitzero"`
-	Deadline     time.Time       `json:"deadline"`
+	api.Task
 
 	runUID, agentUID, parentUID, creator string
 	runAnyway                            bool // even if a dependency failed
-}
-
-// Why is the reason for a task's phase in one line. It may be the agent's words.
-func (t Task) Why() string {
-	if t.Note != "" {
-		return strings.Join(strings.Fields(t.Note), " ")
-	}
-	return t.Reason
-}
-
-type Input struct {
-	Text    string          `json:"text,omitempty"`
-	Data    json.RawMessage `json:"data,omitempty"`
-	Results []Outcome       `json:"results,omitempty"` // of the tasks it depends on, once they have ended
-}
-
-// Outcome is how a task ended.
-type Outcome struct {
-	Name   string  `json:"name"`
-	Phase  string  `json:"phase"`
-	Reason string  `json:"reason,omitempty"`
-	Result *Result `json:"result,omitempty"`
-}
-
-type Result struct {
-	Text string          `json:"text,omitempty"`
-	Data json.RawMessage `json:"data,omitempty"`
 }
 
 // Assignment is what a host needs to run an agent, all of it pinned.
@@ -137,7 +95,7 @@ func (w *write) createTask(ctx context.Context, run Run, t newTask) error {
 		return err
 	}
 	w.changed = true
-	e := run.taskEntry("task.created", "succeeded", t.uid, t.name)
+	e := taskEntry(run, "task.created", "succeeded", t.uid, t.name)
 	e.Details = map[string]any{"assignee": t.member}
 	return w.audit(ctx, e)
 }
@@ -151,8 +109,8 @@ func (w *write) place(ctx context.Context, run Run, task, agent string) error {
 	return err
 }
 
-func (r Run) taskEntry(action, outcome, task, name string) audit.Entry {
-	e := r.entry(action, outcome)
+func taskEntry(r Run, action, outcome, task, name string) audit.Entry {
+	e := runEntry(r, action, outcome)
 	e.Target, e.Context.Task = audit.Target{Kind: "Task", ID: task, Name: name}, task
 	return e
 }
@@ -328,7 +286,7 @@ func (c *Control) StartAgent(ctx context.Context, agent string) (Assignment, err
 		if a, err = assignment(ctx, w, agent); err != nil {
 			return err
 		}
-		e := run.entry("agent.started", "succeeded")
+		e := runEntry(run, "agent.started", "succeeded")
 		e.Target = audit.Target{Kind: "Agent", ID: agent, Name: a.Address}
 		e.Details = map[string]any{"epoch": a.Epoch}
 		return w.audit(ctx, e)
@@ -366,7 +324,7 @@ func (c *Control) asAgent(ctx context.Context, ref AgentRef, fn func(*write, Run
 		w.actor = audit.Actor{Kind: "agent", ID: ref.UID, Name: address(run.Name, member, idx), Host: hostName, Epoch: ref.Epoch}
 		if epoch != ref.Epoch {
 			stale = refuse("StaleEpoch", "%s was started again: this is epoch %d, and the current one is %d", w.actor.Name, ref.Epoch, epoch)
-			e := run.entry("agent.staleEpoch", "denied")
+			e := runEntry(run, "agent.staleEpoch", "denied")
 			e.Target = audit.Target{Kind: "Agent", ID: ref.UID, Name: w.actor.Name}
 			e.Details = map[string]any{"attempted": ref.Epoch, "current": epoch}
 			return w.audit(ctx, e) // committed, unlike the refused change
@@ -417,12 +375,12 @@ func (c *Control) SetAgentState(ctx context.Context, ref AgentRef, state, reason
 		if err != nil || reason == auditUnavailable { // which cannot be recorded, by its nature
 			return err
 		}
-		e := run.entry("agent.paused", "succeeded")
+		e := runEntry(run, "agent.paused", "succeeded")
 		if limit != nil {
 			e.Details = map[string]any{"limit": limit}
 		}
 		if state == "Failed" {
-			e = run.entry("agent.failed", "failed")
+			e = runEntry(run, "agent.failed", "failed")
 			e.Details = map[string]any{"restarts": restarts}
 		}
 		e.Target = audit.Target{Kind: "Agent", ID: ref.UID, Name: w.actor.Name}
@@ -564,7 +522,7 @@ func (w *write) endNoted(ctx context.Context, run Run, t Task, phase, reason str
 	if phase != "Succeeded" {
 		w.failures = w.failures[:before] // who asked about it has done nothing wrong
 	}
-	e := run.taskEntry("task.finished", outcomeOf(phase), t.UID, t.Name)
+	e := taskEntry(run, "task.finished", outcomeOf(phase), t.UID, t.Name)
 	e.Details = map[string]any{"phase": phase}
 	if reason != "" {
 		e.Reason = &audit.Reason{Code: reason}
@@ -595,7 +553,7 @@ func (w *write) endRun(ctx context.Context, run Run, phase, reason string, r *Re
 		return err
 	}
 	w.actor = systemActor
-	e := run.entry("run.finished", outcomeOf(phase))
+	e := runEntry(run, "run.finished", outcomeOf(phase))
 	e.Details = map[string]any{"phase": phase}
 	if reason != "" {
 		e.Reason = &audit.Reason{Code: reason}
@@ -707,7 +665,7 @@ func (w *write) block(ctx context.Context, run Run, t Task, reason string, over 
 	if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Blocked', reason = $2, limit_reached = $3, note = $4, blocks = blocks + 1 WHERE uid = $1`, t.UID, reason, over, t.Note); err != nil {
 		return err
 	}
-	e := run.taskEntry("task.blocked", "succeeded", t.UID, t.Name) // what the agent wrote stays out
+	e := taskEntry(run, "task.blocked", "succeeded", t.UID, t.Name) // what the agent wrote stays out
 	if over != nil {
 		e.Details = map[string]any{"limit": over}
 	}
@@ -734,7 +692,7 @@ func (c *Control) DenyTool(ctx context.Context, ref AgentRef, conversation strin
 			return err
 		}
 		call.Args, _ = scrubDocument(s, call.Args) // before it is cut
-		e := run.entry("tool.denied", "denied")
+		e := runEntry(run, "tool.denied", "denied")
 		e.Target = audit.Target{Kind: "ToolCall", ID: conversation + "/" + call.ID, Name: call.Name}
 		e.Context.Task, e.Context.ToolCall = t.task.UID, call.ID
 		e.Reason = &audit.Reason{Code: code}

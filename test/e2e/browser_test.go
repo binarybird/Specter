@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"specter/api"
 	"strings"
 	"sync"
 	"testing"
@@ -86,10 +87,10 @@ func (d *daemon) patient(what string, limit time.Duration, ok func(*control.RunS
 }
 
 func over(s *control.RunStatus) bool {
-	return s.Phase != "Pending" && s.Phase != "Running" || slices.ContainsFunc(s.Tasks, func(t control.Task) bool { return t.Phase == "Blocked" })
+	return s.Phase != "Pending" && s.Phase != "Running" || slices.ContainsFunc(s.Tasks, func(t api.Task) bool { return t.Phase == "Blocked" })
 }
 
-func (d *daemon) toolResults(agent string) (all []model.ToolResult) {
+func (d *daemon) toolResults(agent string) (all []api.ToolResult) {
 	d.Helper()
 	for _, v := range d.transcripts(agent) {
 		for _, m := range v.Turns {

@@ -6,9 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"specter/api"
 	"strings"
 
-	"specter/internal/control"
 	"specter/internal/spec"
 )
 
@@ -120,13 +120,13 @@ func (c *cli) apply(args []string) error {
 }
 
 // send applies objects, and adds file positions to the problems found.
-func (c *cli) send(objs []*spec.Object, dry bool, revision int64) ([]control.Change, error) {
+func (c *cli) send(objs []*spec.Object, dry bool, revision int64) ([]api.Change, error) {
 	if p := spec.Duplicates(objs); len(p) > 0 {
-		return nil, &control.Error{Code: "ValidationFailed", Message: p[0].Message, Fields: p}
+		return nil, &api.Error{Code: "ValidationFailed", Message: p[0].Message, Fields: p}
 	}
-	var out struct{ Changes []control.Change }
+	var out struct{ Changes []api.Change }
 	err := c.call("POST", "/v1/apply", map[string]any{"objects": objs, "dryRun": dry, "ifRevision": revision}, &out)
-	if e, ok := err.(*control.Error); ok {
+	if e, ok := err.(*api.Error); ok {
 		for i, p := range e.Fields {
 			for _, o := range objs {
 				if o.Key() == p.Object {
