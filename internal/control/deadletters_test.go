@@ -11,7 +11,7 @@ import (
 
 func letters(t *testing.T, c *Control) []DeadLetter {
 	t.Helper()
-	all, err := c.DeadLetters(ctx, "default", "")
+	all, _, err := c.DeadLetters(ctx, "default", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +57,13 @@ func TestDeadLetters(t *testing.T) {
 			t.Errorf("the list shows content: %+v", d)
 		}
 	}
+	was := maxDeadLetters
+	maxDeadLetters = 1
+	some, more, err := c.DeadLetters(ctx, "default", "")
+	maxDeadLetters = was
+	if err != nil || !more || len(some) != 1 || some[0].ID != "m2" {
+		t.Errorf("%+v %v %v", some, more, err)
+	}
 	d, err := c.DeadLetter(ctx, by("show"), runKey("r1"), 2)
 	if err != nil || d.Text != "anyone" || d.Until.Sub(d.At) != 14*24*time.Hour {
 		t.Errorf("%+v %v", d, err)
@@ -67,7 +74,7 @@ func TestDeadLetters(t *testing.T) {
 	if _, err := c.DeadLetter(ctx, by("other"), runKey("r1"), 99); Code(err) != "NotFound" {
 		t.Error(err)
 	}
-	if other, err := c.DeadLetters(ctx, "default", "r2"); err != nil || len(other) != 0 {
+	if other, _, err := c.DeadLetters(ctx, "default", "r2"); err != nil || len(other) != 0 {
 		t.Errorf("%+v %v", other, err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE inbox SET dead_at = dead_at - interval '15 days'`); err != nil {

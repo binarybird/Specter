@@ -1,16 +1,17 @@
 package cli
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
+	"specter/api"
 	"strconv"
 	"strings"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 func (c *cli) runs(args []string) error {
@@ -31,7 +32,12 @@ func (c *cli) runs(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := c.call("POST", "teamruns/"+n+"/"+args[0], nil, nil); err != nil {
+		p, err := c.here()
+		if err != nil {
+			return err
+		}
+		do := map[string]func(context.Context, string) error{"pause": p.PauseRun, "resume": p.ResumeRun, "cancel": p.CancelRun}[args[0]]
+		if err := do(ctx, n); err != nil {
 			return err
 		}
 		done := map[string]string{"pause": "paused", "resume": "resumed", "cancel": "cancelled"}
@@ -94,17 +100,21 @@ func (c *cli) runStart(args []string) error {
 	return nil
 }
 
-func (c *cli) getRun(run string) (object, error) {
-	var o object
+func (c *cli) getRun(run string) (*api.Run, error) {
 	n, err := name(run)
 	if err != nil {
-		return o, err
+		return nil, err
 	}
-	if err := c.call("GET", "teamruns/"+n, nil, &o); err != nil {
-		return o, err
+	p, err := c.here()
+	if err != nil {
+		return nil, err
 	}
-	if o.Status == nil {
-		return o, fmt.Errorf("the server sent no status for %s", n)
+	o, err := p.GetRun(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	if o.Status.Phase == "" {
+		return nil, fmt.Errorf("the server sent no status for %s", n)
 	}
 	return o, nil
 }
@@ -113,20 +123,21 @@ func (c *cli) runList(args []string) error {
 	if _, err := c.parse(args, "only flags", 0, 0, nil); err != nil {
 		return err
 	}
-	var all items[object]
-	if err := c.call("GET", "teamruns", nil, &all); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	all, err := p.ListRuns(ctx)
+	if err != nil {
 		return err
 	}
 	rows := [][]string{{"NAME", "PHASE", "TOKENS", "UPDATED"}}
-	for _, o := range all.Items {
-		phase, tokens := "", ""
-		if s := o.Status; s != nil {
-			phase, tokens = s.Phase, fmt.Sprint(s.Used.Tokens)
-			if s.Paused {
-				phase += " (paused)"
-			}
+	for _, o := range all {
+		phase := o.Status.Phase
+		if o.Status.Paused {
+			phase += " (paused)"
 		}
-		rows = append(rows, []string{o.Metadata.Name, phase, tokens, ago(o.Metadata.UpdatedAt)})
+		rows = append(rows, []string{o.Metadata.Name, phase, fmt.Sprint(o.Status.Used.Tokens), ago(o.Metadata.UpdatedAt)})
 	}
 	c.table(rows)
 	return nil
@@ -152,7 +163,7 @@ func (c *cli) runShow(args []string) error {
 	if err != nil {
 		return err
 	}
-	s := o.Status
+	s := &o.Status
 	fmt.Fprintf(c.out, "%s  %s\n", s.Name, withReason(s.Phase, s.Reason))
 	if s.Interactive {
 		fmt.Fprintln(c.out, "Interactive: yes")
@@ -175,10 +186,10 @@ func (c *cli) runShow(args []string) error {
 	return nil
 }
 
-func escalationLines(all []control.Escalation) (lines []string) {
+func escalationLines(all []api.Escalation) (lines []string) {
 	for _, e := range all {
 		line := fmt.Sprintf("%s: %d %s", e.Agent, e.Failures, e.Class)
-		if e.Class == control.AgentClass {
+		if e.Class == api.AgentClass {
 			what := "failed"
 			if e.Paused {
 				what = "paused"
@@ -196,7 +207,7 @@ func escalationLines(all []control.Escalation) (lines []string) {
 	return lines
 }
 
-func (c *cli) printResult(s *control.RunStatus) {
+func (c *cli) printResult(s *api.RunStatus) {
 	r := s.Result
 	if r == nil {
 		return
@@ -205,7 +216,7 @@ func (c *cli) printResult(s *control.RunStatus) {
 	c.printData(r.Data)
 }
 
-func whyHalted(a control.AgentStatus) string {
+func whyHalted(a api.AgentStatus) string {
 	if a.Message != "" && a.Reason != "" {
 		return a.Reason + ": " + a.Message
 	}
@@ -213,7 +224,7 @@ func whyHalted(a control.AgentStatus) string {
 }
 
 // stuckAgent says why an agent will not go on by itself, and what to do.
-func stuckAgent(run string, a control.AgentStatus) string {
+func stuckAgent(run string, a api.AgentStatus) string {
 	switch {
 	case a.Limit != nil:
 		return fmt.Sprintf("%s has reached the run's limit of %s. Raise it with `specter run budget %s`", a.Address, a.Limit, run)
@@ -224,7 +235,7 @@ func stuckAgent(run string, a control.AgentStatus) string {
 		a.Address, withReason(a.State, whyHalted(a)), run)
 }
 
-func limitText(l control.Limit) string {
+func limitText(l api.Limit) string {
 	switch {
 	case l.Level != "task":
 		return fmt.Sprintf("the %s's limit of %s", l.Level, l)
@@ -234,7 +245,7 @@ func limitText(l control.Limit) string {
 	return fmt.Sprintf("its own limit of %s", l)
 }
 
-func stuckTask(run string, t control.Task) string {
+func stuckTask(run string, t api.Task) string {
 	if t.Limit != nil {
 		cancel := "specter task cancel " + run + "/" + t.Name
 		if t.Name == spec.RootTask {
@@ -242,7 +253,7 @@ func stuckTask(run string, t control.Task) string {
 		}
 		return fmt.Sprintf("task %s has reached %s, which is fixed for this run. Cancel it with `%s`, raise the limit, and start another run", t.Name, limitText(*t.Limit), cancel)
 	}
-	if t.Reason == control.ContextFull {
+	if t.Reason == api.ContextFull {
 		return fmt.Sprintf("task %s no longer fits into its model's context window. Cancel it with `specter task cancel %s/%s`, then give smaller tasks or use a model with a larger window", t.Name, run, t.Name)
 	}
 	return fmt.Sprintf("task %s is blocked: %s. Help it with `specter task resume %s/%s \"what it needs\"`", t.Name, t.Why(), run, t.Name)
@@ -250,8 +261,8 @@ func stuckTask(run string, t control.Task) string {
 
 // cannotGoOn explains why nothing in a run will move without help. It returns
 // nil if something still may.
-func cannotGoOn(s *control.RunStatus) error {
-	halted := func(a control.AgentStatus) bool { return a.State == "Paused" || a.State == "Failed" }
+func cannotGoOn(s *api.RunStatus) error {
+	halted := func(a api.AgentStatus) bool { return a.State == "Paused" || a.State == "Failed" }
 	occupied := map[string]bool{} // agents with a blocked task
 	for _, t := range s.Tasks {
 		if t.Phase == "Blocked" {
@@ -309,7 +320,7 @@ type progress map[string]string
 
 // changes returns a line for each part that is not as it was. Agents are
 // mentioned only when they stop, and when they go on after that.
-func (p progress) changes(s *control.RunStatus) (lines []string) {
+func (p progress) changes(s *api.RunStatus) (lines []string) {
 	show := func(key, line string) {
 		if p[key] != line {
 			p[key] = line
@@ -354,7 +365,7 @@ func (p progress) changes(s *control.RunStatus) (lines []string) {
 }
 
 // failure says why a run ended without success, and what to do before another.
-func failure(s *control.RunStatus) error {
+func failure(s *api.RunStatus) error {
 	lines := []string{fmt.Sprintf("%s did not succeed: %s", s.Name, withReason(s.Phase, s.Reason))}
 	budget := strings.HasPrefix(s.Reason, "BudgetExceeded")
 	for _, t := range s.Tasks {
@@ -391,7 +402,7 @@ func (c *cli) follow(run string) error {
 		if err != nil {
 			return err
 		}
-		s := o.Status
+		s := &o.Status
 		for _, line := range p.changes(s) {
 			fmt.Fprintln(c.out, line)
 		}
@@ -437,7 +448,11 @@ func (c *cli) runBudget(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.call("POST", "teamruns/"+n+"/budget", b, nil); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	if err := p.SetRunBudget(ctx, n, b); err != nil {
 		return err
 	}
 	fmt.Fprintln(c.out, n, "budget changed")

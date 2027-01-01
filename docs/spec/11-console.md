@@ -1,8 +1,8 @@
 # Console
 
-Status: design for review. Nothing here is built yet.
+Status: [the interface](#the-interface) is built (step C1a). The console itself is not.
 
-`specter console` is a terminal program with two jobs: a live view of everything Specter runs, and a prompt where a person can ask for things in plain words.
+`specter-console` is a terminal program with two jobs: a live view of everything Specter runs, and a prompt where a person can ask for things in plain words.
 
 ```text
 ┌ specter ─ project default ──────────────── 3 runs · 11 agents · 1.2M tokens ┐
@@ -22,7 +22,29 @@ Status: design for review. Nothing here is built yet.
 
 1. **No run ever waits for the console.** Opening, closing or losing it changes nothing. This holds for [interactive](05-coordination.md#working-without-people) teams too: their approvals wait in the inbox, not in a console.
 2. **It is an ordinary client.** It uses only the public API, with the user's own token, and can do nothing that the user could not do with `specter` commands.
-3. **It is useful without a model.** Views and commands need no key and cost no tokens.
+3. **It is a program of its own.** It is built and released without `specter` or `specterd`, and anyone can write another one; see [The interface](#the-interface).
+4. **It is useful without a model.** Views and commands need no key and cost no tokens.
+
+## The interface
+
+The HTTP API is the only boundary between Specter and a console. There is no plugin interface, and no private route.
+
+```text
+specterd -- HTTP API v1, described by an OpenAPI file
+                |
+          api + client      public Go packages, without server code
+          |-- specter             commands
+          |-- specter-console     this console: its own binary and Go module
+          `-- another console     any language, or Go with the same packages
+```
+
+- **The OpenAPI file** describes every route, type and error code. `specterd` serves it, and tests fail if the server and the file disagree.
+- **The Go package `api`** holds the data types and error codes, and nothing else. **`client`** finds the server and token, makes calls, retries changes safely, and follows live updates. Neither imports the server's code. `specter` uses them too, so they are always exercised.
+- **What the console needs goes into the public API.** The build fails if the console imports anything under `internal/`.
+- **Compatibility:** within `v1`, fields, routes and values may be added, but not removed or given another meaning. Clients MUST ignore fields and values that they do not know. The server reports its version and its optional features, so that a console can say what is missing instead of failing.
+- **`specter console`** starts the program `specter-console` from the `PATH`, with the same arguments, and says how to get it if there is none. Another console is started by its own name.
+
+The Go module is named `specter`, which is not an address that `go get` can fetch. A Go console outside this repository therefore needs a copy of it and a `replace` line in its `go.mod`. Other languages need only the OpenAPI file. [Writing an API client](../api-clients.md) has an example of each.
 
 ## Views
 
@@ -54,6 +76,7 @@ The assistant answers questions about what is running, explains failures, writes
 
 ## What the API needs
 
+- **A description,** the OpenAPI file, and a route that reports the server's version and features. Built.
 - **Watch,** as described in [Operations](08-operations.md#api): changes as server-sent events that can be resumed by revision, for a run, a project, or everything the user may see. Today `--follow` asks again every 0.3 seconds.
 - **Lists across projects,** with pages, filters and totals.
 - **A transcript that can be followed.** Opening it writes one `transcript.read` entry; what arrives while it stays open adds none.
@@ -63,8 +86,10 @@ The assistant answers questions about what is running, explains failures, writes
 
 | Step | Content | When |
 |---|---|---|
-| C1 | Watch, views, commands, messages to agents | After M7 |
+| C1a | The interface: OpenAPI file, public `api` and `client`, `specter` moved over to them | Built |
+| C1b | Watch, lists across projects, messages to agents | After C1a |
+| C1c | The console: views and commands | After C1b |
 | C2 | The assistant | After phase 3's branches and merges |
 | C3 | Inbox and approvals | With M11 |
 
-C1 comes early because it shows what unattended teams do. A web interface is still out of scope; it could use the same API later.
+C1 (a to c) comes early because it shows what unattended teams do. A web interface is still out of scope; it could use the same API later.

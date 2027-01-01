@@ -1,20 +1,21 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"maps"
-	"net/url"
 	"os"
 	"slices"
+	"specter/api"
 	"strings"
 
 	"golang.org/x/term"
-	"specter.dev/specter/internal/client"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/secret"
-	"specter.dev/specter/internal/spec"
+	"specter/client"
+	"specter/internal/secret"
+	"specter/internal/spec"
 )
 
 func (c *cli) secret(args []string) error {
@@ -38,18 +39,15 @@ func (c *cli) secretSet(args []string) error {
 	if !secret.ValidName(rest[1]) {
 		return usageError("a key is named with letters, digits and underscores, not starting with a digit")
 	}
-	if err := c.connect(); err != nil {
+	p, err := c.here()
+	if err != nil {
 		return err // before anyone types a value for nothing
 	}
 	value, err := c.readValue()
 	if err != nil {
 		return err
 	}
-	path := "secrets/" + n + "/values/" + url.PathEscape(rest[1])
-	if short {
-		path += "?allowShort=true"
-	}
-	if err := c.call("PUT", path, client.Bytes(value), nil); err != nil {
+	if err := p.SetSecret(ctx, n, rest[1], value, client.SecretOptions{AllowShort: short}); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "%s.%s is set\n", n, rest[1])
@@ -81,11 +79,19 @@ func (c *cli) secretShow(args []string) error {
 	if err != nil {
 		return err
 	}
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	stored, err := p.GetObject(ctx, "Secret", n)
+	if err != nil {
+		return err
+	}
 	var o struct {
 		Spec   spec.Secret
-		Status control.SecretStatus
+		Status api.SecretStatus
 	}
-	if err := c.call("GET", "secrets/"+n, nil, &o); err != nil {
+	if err := errors.Join(json.Unmarshal(stored.Spec, &o.Spec), json.Unmarshal(stored.Status, &o.Status)); err != nil {
 		return err
 	}
 	rows := [][]string{{"KEY", "KIND", "CONTENT"}}
@@ -120,12 +126,16 @@ func (c *cli) secretCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	var all items[control.KeyCheck]
-	if err := c.call("GET", "secrets/"+n+"/check", nil, &all); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	all, err := p.CheckSecret(ctx, n)
+	if err != nil {
 		return err
 	}
 	bad := false
-	for _, k := range all.Items {
+	for _, k := range all {
 		if k.Problem == "" {
 			fmt.Fprintf(c.out, "%s can be built\n", k.Key)
 			continue
@@ -136,7 +146,7 @@ func (c *cli) secretCheck(args []string) error {
 	if bad {
 		return silent
 	}
-	if len(all.Items) == 0 {
+	if len(all) == 0 {
 		fmt.Fprintln(c.out, "there are no derived keys")
 	}
 	return nil

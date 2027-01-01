@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 func shared(t *testing.T) *spec.Team {

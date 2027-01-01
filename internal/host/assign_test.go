@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/control"
+	"specter/internal/control"
 )
 
 const delegating = "  entrypoint: lead\n" + crew + "  hierarchy:\n    - {supervisor: lead, over: [writer], powers: [assign, cancel]}\n    - {supervisor: checker, over: [writer], powers: [review]}\n"

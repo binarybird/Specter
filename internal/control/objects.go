@@ -7,13 +7,14 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"specter/api"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/spec"
 )
 
 type ApplyOptions struct {
@@ -21,11 +22,7 @@ type ApplyOptions struct {
 	IfRevision int64 // zero means any
 }
 
-type Change struct {
-	Key      spec.Key `json:"key"`
-	Action   string   `json:"action"` // created, updated or unchanged
-	Revision int64    `json:"revision"`
-}
+type Change = api.Change
 
 type Stored struct {
 	UID       string      `json:"uid"`
@@ -183,7 +180,7 @@ func (w *write) applyOne(ctx context.Context, o *spec.Object, ifRevision int64) 
 		return Change{}, refuse("RevisionConflict", "%s is at revision %d, not %d.", k, revision, ifRevision)
 	}
 	if same {
-		return Change{k, "unchanged", revision}, nil
+		return Change{Key: k, Action: "unchanged", Revision: revision}, nil
 	}
 	if created {
 		uid, revision = uuid.NewString(), 1
@@ -203,7 +200,7 @@ func (w *write) applyOne(ctx context.Context, o *spec.Object, ifRevision int64) 
 		case *spec.Secret:
 			err = w.secretsChanged(ctx, k.Project)
 		}
-		return Change{k, "created", 1}, err
+		return Change{Key: k, Action: "created", Revision: 1}, err
 	}
 	switch s := o.Spec.(type) {
 	case *spec.TeamRun:
@@ -220,7 +217,7 @@ func (w *write) applyOne(ctx context.Context, o *spec.Object, ifRevision int64) 
 	if _, err := w.Exec(ctx, `UPDATE objects SET revision = $2, labels = $3, updated_at = now() WHERE uid = $1`, uid, revision, labels); err != nil {
 		return Change{}, err
 	}
-	return Change{k, "updated", revision}, w.storeRevision(ctx, k, uid, revision, specJSON, "updated")
+	return Change{Key: k, Action: "updated", Revision: revision}, w.storeRevision(ctx, k, uid, revision, specJSON, "updated")
 }
 
 func (w *write) storeRevision(ctx context.Context, k spec.Key, uid string, revision int64, specJSON []byte, what string) error {

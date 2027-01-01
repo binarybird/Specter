@@ -3,8 +3,8 @@ package host
 import (
 	"encoding/json"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
+	"specter/internal/control"
+	"specter/internal/model"
 )
 
 const summaryRequest = "This conversation is about to be shortened. Write a summary that lets you go on without the earlier messages. Do not call tools. " +

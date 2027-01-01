@@ -5,13 +5,14 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"specter/api"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // small decodes the small team, with text replaced. If teamSpec is not empty,
@@ -60,10 +61,10 @@ func tick(t *testing.T, c *Control) {
 	}
 }
 
-func taskOf(t *testing.T, c *Control, name string) Task {
+func taskOf(t *testing.T, c *Control, name string) api.Task {
 	t.Helper()
 	s := status(t, c, "r1")
-	i := slices.IndexFunc(s.Tasks, func(t Task) bool { return t.Name == name })
+	i := slices.IndexFunc(s.Tasks, func(t api.Task) bool { return t.Name == name })
 	if i < 0 {
 		t.Fatalf("no task %s: %+v", name, s.Tasks)
 	}

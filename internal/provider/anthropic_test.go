@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 func ev(kind, data string) string {

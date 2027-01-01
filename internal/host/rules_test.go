@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/mcp"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/mcp"
+	"specter/internal/spec"
 )
 
 func (r *rig) denials() []audit.Entry {

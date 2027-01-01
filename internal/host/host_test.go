@@ -4,20 +4,21 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"specter/api"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/actor"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/controller"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/engine"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/actor"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/controller"
+	"specter/internal/db/dbtest"
+	"specter/internal/engine"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
@@ -116,13 +117,13 @@ func startDefs(t *testing.T, script, defs string, edit func(*Options)) *rig {
 	return r
 }
 
-func root(s *control.RunStatus) control.Task {
+func root(s *control.RunStatus) api.Task {
 	for _, t := range s.Tasks {
 		if t.Name == "root" {
 			return t
 		}
 	}
-	return control.Task{}
+	return api.Task{}
 }
 
 // alone is a team that never waits for a person.

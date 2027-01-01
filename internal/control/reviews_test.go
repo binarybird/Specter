@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // reviewed is a plan whose first task must be approved by the checker.

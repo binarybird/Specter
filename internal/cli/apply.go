@@ -1,15 +1,17 @@
 package cli
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"specter/api"
 	"strings"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/client"
+	"specter/internal/spec"
 )
 
 // load reads objects from a file, the YAML and JSON files of a folder, or
@@ -120,13 +122,24 @@ func (c *cli) apply(args []string) error {
 }
 
 // send applies objects, and adds file positions to the problems found.
-func (c *cli) send(objs []*spec.Object, dry bool, revision int64) ([]control.Change, error) {
+func (c *cli) send(objs []*spec.Object, dry bool, revision int64) ([]api.Change, error) {
 	if p := spec.Duplicates(objs); len(p) > 0 {
-		return nil, &control.Error{Code: "ValidationFailed", Message: p[0].Message, Fields: p}
+		return nil, &api.Error{Code: "ValidationFailed", Message: p[0].Message, Fields: p}
 	}
-	var out struct{ Changes []control.Change }
-	err := c.call("POST", "/v1/apply", map[string]any{"objects": objs, "dryRun": dry, "ifRevision": revision}, &out)
-	if e, ok := err.(*control.Error); ok {
+	r := api.ApplyRequest{DryRun: dry, IfRevision: revision}
+	for _, o := range objs {
+		b, err := json.Marshal(o.Spec)
+		if err != nil {
+			return nil, err
+		}
+		r.Objects = append(r.Objects, api.Definition{APIVersion: o.APIVersion, Kind: o.Kind,
+			Metadata: api.DefinitionMetadata{Name: o.Metadata.Name, Project: o.Metadata.Project, Labels: o.Metadata.Labels}, Spec: b})
+	}
+	if err := c.connect(); err != nil {
+		return nil, err
+	}
+	changes, err := c.client.Apply(ctx, r)
+	if e, ok := err.(*api.Error); ok {
 		for i, p := range e.Fields {
 			for _, o := range objs {
 				if o.Key() == p.Object {
@@ -135,7 +148,7 @@ func (c *cli) send(objs []*spec.Object, dry bool, revision int64) ([]control.Cha
 			}
 		}
 	}
-	return out.Changes, err
+	return changes, err
 }
 
 func (c *cli) lint(args []string) error {
@@ -182,15 +195,15 @@ func (c *cli) lint(args []string) error {
 	return nil
 }
 
-// kind accepts role, roles and Role.
+// kind accepts role, roles and Role, and gives Role.
 func kind(s string) (string, error) {
 	var names []string
 	for _, k := range spec.Kinds() {
-		k = strings.ToLower(k)
-		if l := strings.ToLower(s); l == k || l == k+"s" {
-			return k + "s", nil
+		low := strings.ToLower(k)
+		if l := strings.ToLower(s); l == low || l == low+"s" {
+			return k, nil
 		}
-		names = append(names, k)
+		names = append(names, low)
 	}
 	return "", usageError(fmt.Sprintf("%q is not a kind. Kinds: %s", s, strings.Join(names, ", ")))
 }
@@ -204,7 +217,7 @@ func (c *cli) get(args []string) error {
 	if output != "" && output != "yaml" {
 		return usageError("the only output format is yaml")
 	}
-	path, err := kind(rest[0])
+	k, err := kind(rest[0])
 	if err != nil {
 		return err
 	}
@@ -213,48 +226,48 @@ func (c *cli) get(args []string) error {
 		if err != nil {
 			return err
 		}
-		var raw []byte
-		if err := c.call("GET", path+"/"+n, nil, &raw); err != nil {
+		p, err := c.here()
+		if err != nil {
 			return err
 		}
-		return c.printYAML(raw)
+		o, err := p.GetObject(ctx, k, n)
+		if err != nil {
+			return err
+		}
+		return c.printYAML(o)
+	}
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	all, err := p.ListObjects(ctx, k)
+	if err != nil {
+		return err
 	}
 	if output == "yaml" {
-		var all items[jsonText]
-		if err := c.call("GET", path, nil, &all); err != nil {
-			return err
-		}
-		for i, raw := range all.Items {
+		for i, o := range all {
 			if i > 0 {
 				fmt.Fprintln(c.out, "---")
 			}
-			if err := c.printYAML(raw); err != nil {
+			if err := c.printYAML(o); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	var all items[object]
-	if err := c.call("GET", path, nil, &all); err != nil {
-		return err
-	}
 	rows := [][]string{{"NAME", "REVISION", "UPDATED"}}
-	for _, o := range all.Items {
+	for _, o := range all {
 		rows = append(rows, []string{o.Metadata.Name, fmt.Sprint(o.Metadata.Revision), ago(o.Metadata.UpdatedAt)})
 	}
 	c.table(rows)
 	return nil
 }
 
-// jsonText keeps a value as it was sent.
-type jsonText []byte
-
-func (j *jsonText) UnmarshalJSON(b []byte) error {
-	*j = append(jsonText{}, b...)
-	return nil
-}
-
-func (c *cli) printYAML(raw []byte) error {
+func (c *cli) printYAML(v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
 	b, err := toYAML(raw)
 	if err != nil {
 		return err
@@ -269,7 +282,7 @@ func (c *cli) delete(args []string) error {
 	if err != nil {
 		return err
 	}
-	path, err := kind(rest[0])
+	k, err := kind(rest[0])
 	if err != nil {
 		return err
 	}
@@ -277,11 +290,11 @@ func (c *cli) delete(args []string) error {
 	if err != nil {
 		return err
 	}
-	query := ""
-	if data {
-		query = "?data=true"
+	p, err := c.here()
+	if err != nil {
+		return err
 	}
-	if err := c.call("DELETE", path+"/"+n+query, nil, nil); err != nil {
+	if err := p.DeleteObject(ctx, k, n, client.DeleteOptions{Data: data}); err != nil {
 		return err
 	}
 	fmt.Fprintln(c.out, n, "deleted")

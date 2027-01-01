@@ -8,7 +8,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"specter.dev/specter/internal/toolrule"
+	"specter/internal/toolrule"
 	"strconv"
 	"strings"
 	"time"
@@ -454,7 +454,7 @@ func (v *validator) toolRules(r *Role) {
 // somewhere to put them.
 func (v *validator) artifactAccess(t *Team) {
 	for i, m := range t.Members {
-		o, ok := v.find(Key{v.o.Metadata.Project, "Role", m.RoleRef})
+		o, ok := v.find(Key{Project: v.o.Metadata.Project, Kind: "Role", Name: m.RoleRef})
 		if !ok {
 			continue
 		}
@@ -463,7 +463,7 @@ func (v *validator) artifactAccess(t *Team) {
 			continue
 		}
 		for _, u := range role.Tools {
-			o, ok := v.find(Key{v.o.Metadata.Project, "ToolServer", u.ServerRef})
+			o, ok := v.find(Key{Project: v.o.Metadata.Project, Kind: "ToolServer", Name: u.ServerRef})
 			if !ok {
 				continue
 			}

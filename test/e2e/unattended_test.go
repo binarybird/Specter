@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
+	"specter/internal/control"
 )
 
 // A22: nobody is there. Every run ends by itself and says why.

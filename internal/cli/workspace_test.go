@@ -2,24 +2,21 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"specter/internal/apitest"
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/server"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/server"
 )
-
-var ctx = context.Background()
 
 type agent struct {
 	control.AgentRef
@@ -33,8 +30,7 @@ type agent struct {
 func startShared(t *testing.T) *control.Control {
 	t.Helper()
 	c := control.New(dbtest.New(t), t.TempDir())
-	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
-	t.Cleanup(s.Close)
+	s := apitest.Server(t, server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
 	b, err := os.ReadFile("../spec/testdata/shared-work.yaml")
@@ -271,7 +267,7 @@ func TestFollowActivity(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got []string
-		for _, line := range p.changes(o.Status) {
+		for _, line := range p.changes(&o.Status) {
 			if strings.Contains(line, "notes") {
 				got = append(got, line)
 			}

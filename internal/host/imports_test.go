@@ -6,21 +6,21 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/audit"
+	"specter/internal/audit"
 )
 
 func TestOnlyActorImportsErgo(t *testing.T) {
-	onlyOne(t, "ergo.services/", "specter.dev/specter/internal/actor")
+	onlyOne(t, "ergo.services/", "specter/internal/actor")
 }
 
 func TestOnlyProviderImportsSDK(t *testing.T) {
-	onlyOne(t, "github.com/anthropics/", "specter.dev/specter/internal/provider")
+	onlyOne(t, "github.com/anthropics/", "specter/internal/provider")
 }
 
 // onlyOne checks that one package of Specter imports a library, and no other.
 func onlyOne(t *testing.T, library, user string) {
 	t.Helper()
-	out, err := exec.Command("go", "list", "-f", `{{.ImportPath}} {{join .Imports " "}} {{join .TestImports " "}}`, "specter.dev/specter/...").CombinedOutput()
+	out, err := exec.Command("go", "list", "-f", `{{.ImportPath}} {{join .Imports " "}} {{join .TestImports " "}}`, "specter/...").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}

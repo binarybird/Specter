@@ -3,15 +3,15 @@ package cli
 import (
 	"bytes"
 	"log/slog"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"specter/internal/apitest"
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/server"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/server"
 )
 
 func startOpened(t *testing.T) {
@@ -20,8 +20,7 @@ func startOpened(t *testing.T) {
 	if err := c.Open(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
-	t.Cleanup(s.Close)
+	s := apitest.Server(t, server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
 }

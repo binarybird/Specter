@@ -2,25 +2,20 @@ package cli
 
 import (
 	"archive/tar"
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"specter.dev/specter/internal/client"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/spec"
+	"specter/client"
+	"specter/internal/spec"
 )
 
 func (c *cli) workspace(args []string) error {
@@ -33,36 +28,34 @@ func (c *cli) workspace(args []string) error {
 }
 
 // ofWorkspace reads the arguments of a command: a workspace, others, and --run.
-// It returns the others, and the address and query to use.
-func (c *cli) ofWorkspace(args []string, names string, least, most int) (rest []string, base string, q url.Values, err error) {
-	var run string
+func (c *cli) ofWorkspace(args []string, names string, least, most int) (rest []string, run string, p *client.Project, err error) {
 	rest, err = c.parse(args, names, least, most, func(f *flag.FlagSet) { f.StringVar(&run, "run", "", "") })
 	if err != nil {
 		return nil, "", nil, err
 	}
-	ws, err := name(rest[0])
-	if err != nil {
+	if _, err = name(rest[0]); err != nil {
 		return nil, "", nil, err
 	}
-	q = url.Values{}
 	if run != "" {
 		if run, err = name(run); err != nil {
 			return nil, "", nil, err
 		}
-		q.Set("run", run)
 	}
-	return rest[1:], "workspaces/" + ws, q, nil
+	p, err = c.here()
+	return rest, run, p, err
 }
 
-func set(q url.Values, key string, rest []string, i int) {
+// at gives an argument that may be left out.
+func at(rest []string, i int) string {
 	if i < len(rest) {
-		q.Set(key, rest[i])
+		return rest[i]
 	}
+	return ""
 }
 
 // nothing explains an empty answer, because most work belongs to a run.
-func (c *cli) nothing(q url.Values) {
-	if q.Get("run") == "" {
+func (c *cli) nothing(run string) {
+	if run == "" {
 		fmt.Fprintln(c.err, "nothing yet. To see what a run has for itself, add --run RUN")
 	} else {
 		fmt.Fprintln(c.err, "nothing yet")
@@ -70,30 +63,21 @@ func (c *cli) nothing(q url.Values) {
 }
 
 func (c *cli) wsFiles(args []string) error {
-	rest, base, q, err := c.ofWorkspace(args, "a workspace, and perhaps a path", 1, 2)
+	rest, run, p, err := c.ofWorkspace(args, "a workspace, and perhaps a path", 1, 2)
 	if err != nil {
 		return err
 	}
-	set(q, "path", rest, 0)
-	var all items[gitrepo.File]
-	if err := c.call("GET", base+"/files?"+q.Encode(), nil, &all); err != nil {
+	all, err := p.ListFiles(ctx, rest[0], client.View{Run: run, Path: at(rest, 1)})
+	if err != nil {
 		return err
 	}
-	if len(all.Items) == 0 {
-		c.nothing(q)
+	if len(all) == 0 {
+		c.nothing(run)
 	}
-	for _, f := range all.Items {
+	for _, f := range all {
 		fmt.Fprintf(c.out, "%10d  %s  %s\n", f.Size, f.Revision, f.Path)
 	}
 	return nil
-}
-
-// fetch writes bytes as they are, unless they go to a terminal.
-func (c *cli) fetch(path string, into io.Writer) error {
-	if err := c.connect(); err != nil {
-		return err
-	}
-	return c.client.Fetch(context.Background(), c.address(path), into)
 }
 
 func isTerminal(w io.Writer) bool {
@@ -136,30 +120,31 @@ func (t *terminal) Write(p []byte) (int, error) {
 }
 
 func (c *cli) wsCat(args []string) error {
-	rest, base, q, err := c.ofWorkspace(args, "a workspace and a path", 2, 2)
+	rest, run, p, err := c.ofWorkspace(args, "a workspace and a path", 2, 2)
 	if err != nil {
 		return err
 	}
-	set(q, "path", rest, 0)
-	return c.fetch(base+"/file?"+q.Encode(), c.rawOut())
+	return p.ReadFile(ctx, rest[0], rest[1], client.View{Run: run}, c.rawOut())
 }
 
 func (c *cli) wsLog(args []string) error {
-	rest, base, q, err := c.ofWorkspace(args, "a workspace, and perhaps a path", 1, 2)
+	rest, run, p, err := c.ofWorkspace(args, "a workspace, and perhaps a path", 1, 2)
 	if err != nil {
 		return err
 	}
-	set(q, "path", rest, 0)
-	var all items[gitrepo.Entry]
-	if err := c.call("GET", base+"/history?"+q.Encode(), nil, &all); err != nil {
+	all, err := p.GetHistory(ctx, rest[0], client.View{Run: run, Path: at(rest, 1)})
+	if err != nil {
 		return err
 	}
 	if len(all.Items) == 0 {
-		c.nothing(q)
+		c.nothing(run)
 	}
 	for _, e := range all.Items {
 		first, _, _ := strings.Cut(e.Message, "\n")
 		fmt.Fprintf(c.out, "%s  %s  %s  %s\n", short(e.Commit), ago(e.Time), e.Author, first)
+	}
+	if all.More {
+		fmt.Fprintf(c.err, "Only the newest %d changes are shown\n", len(all.Items))
 	}
 	return nil
 }
@@ -167,17 +152,12 @@ func (c *cli) wsLog(args []string) error {
 func short(commit string) string { return commit[:min(len(commit), 7)] }
 
 func (c *cli) wsDiff(args []string) error {
-	rest, base, q, err := c.ofWorkspace(args, "a workspace, and perhaps one or two commits", 1, 3)
+	rest, run, p, err := c.ofWorkspace(args, "a workspace, and perhaps one or two commits", 1, 3)
 	if err != nil {
 		return err
 	}
-	set(q, "from", rest, 0)
-	set(q, "to", rest, 1)
-	var d struct {
-		Text string
-		More bool
-	}
-	if err := c.call("GET", base+"/diff?"+q.Encode(), nil, &d); err != nil {
+	d, err := p.GetDiff(ctx, rest[0], client.DiffOptions{Run: run, From: at(rest, 1), To: at(rest, 2)})
+	if err != nil {
 		return err
 	}
 	io.WriteString(c.out, d.Text)
@@ -187,24 +167,17 @@ func (c *cli) wsDiff(args []string) error {
 	return nil
 }
 
-type page[T any] struct {
-	Items []T  `json:"items"`
-	More  bool `json:"more"`
-}
-
 func (c *cli) wsRecords(args []string) error {
-	rest, base, q, err := c.ofWorkspace(args, "a workspace and a collection", 2, 2)
+	rest, run, p, err := c.ofWorkspace(args, "a workspace and a collection", 2, 2)
 	if err != nil {
 		return err
 	}
-	set(q, "collection", rest, 0)
 	for shown, more := 0, true; more; {
-		q.Set("offset", strconv.Itoa(shown))
-		var p page[control.StoredRecord]
-		if err := c.call("GET", base+"/records?"+q.Encode(), nil, &p); err != nil {
+		page, err := p.ListRecords(ctx, rest[0], rest[1], client.RecordOptions{Run: run, Offset: shown})
+		if err != nil {
 			return err
 		}
-		for _, r := range p.Items {
+		for _, r := range page.Items {
 			changed := ""
 			if r.Editor != r.Author {
 				changed = ", changed by " + r.Editor
@@ -221,29 +194,29 @@ func (c *cli) wsRecords(args []string) error {
 			}
 			fmt.Fprintf(c.out, "%s  revision %d  by %s%s\n  %s\n", r.ID, r.Revision, r.Author, changed, b)
 		}
-		if shown += len(p.Items); shown == 0 {
-			c.nothing(q)
+		if shown += len(page.Items); shown == 0 {
+			c.nothing(run)
 		}
-		more = p.More && len(p.Items) > 0
+		more = page.More && len(page.Items) > 0
 	}
 	return nil
 }
 
 func (c *cli) wsArtifacts(args []string) error {
-	_, base, q, err := c.ofWorkspace(args, "a workspace", 1, 1)
+	rest, run, p, err := c.ofWorkspace(args, "a workspace", 1, 1)
 	if err != nil {
 		return err
 	}
-	var all items[control.Artifact]
-	if err := c.call("GET", base+"/artifacts?"+q.Encode(), nil, &all); err != nil {
+	all, err := p.ListArtifacts(ctx, rest[0], run)
+	if err != nil {
 		return err
 	}
-	if len(all.Items) == 0 {
-		c.nothing(q)
+	if len(all) == 0 {
+		c.nothing(run)
 		return nil
 	}
 	rows := [][]string{{"ID", "NAME", "TYPE", "SIZE", "AUTHOR"}}
-	for _, a := range all.Items {
+	for _, a := range all {
 		rows = append(rows, []string{a.ID, a.Name, a.Type, fmt.Sprint(a.Size), a.Author})
 	}
 	c.table(rows)
@@ -260,9 +233,12 @@ func (c *cli) wsArtifact(args []string) error {
 	if err != nil {
 		return err
 	}
-	path := "workspaces/" + ws + "/artifacts/" + url.PathEscape(rest[1])
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
 	if file == "" {
-		return c.fetch(path, c.rawOut())
+		return p.ReadArtifact(ctx, ws, rest[1], c.rawOut())
 	}
 	// The file gets its name once it is complete.
 	f, err := os.CreateTemp(filepath.Dir(file), ".specter-")
@@ -270,7 +246,7 @@ func (c *cli) wsArtifact(args []string) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if err := errors.Join(c.fetch(path, f), f.Close()); err != nil {
+	if err := errors.Join(p.ReadArtifact(ctx, ws, rest[1], f), f.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(f.Name(), file); err != nil {
@@ -281,24 +257,25 @@ func (c *cli) wsArtifact(args []string) error {
 }
 
 func (c *cli) wsWork(args []string) error {
-	_, base, q, err := c.ofWorkspace(args, "a workspace", 1, 1)
+	rest, run, p, err := c.ofWorkspace(args, "a workspace", 1, 1)
 	if err != nil {
 		return err
 	}
 	rows := [][]string{{"ITEM", "STATE", "HOLDER", "RESULT"}}
+	after := ""
 	for more := true; more; {
-		var p page[control.WorkItem]
-		if err := c.call("GET", base+"/work?"+q.Encode(), nil, &p); err != nil {
+		page, err := p.ListWork(ctx, rest[0], client.WorkOptions{Run: run, After: after})
+		if err != nil {
 			return err
 		}
-		for _, i := range p.Items {
+		for _, i := range page.Items {
 			rows = append(rows, []string{i.Name, i.State, i.Holder, i.Result})
-			q.Set("after", i.Name)
+			after = i.Name
 		}
-		more = p.More && len(p.Items) > 0
+		more = page.More && len(page.Items) > 0
 	}
 	if len(rows) == 1 {
-		c.nothing(q)
+		c.nothing(run)
 		return nil
 	}
 	c.table(rows)
@@ -314,8 +291,12 @@ func (c *cli) wsShow(args []string) error {
 	if err != nil {
 		return err
 	}
-	var u control.Usage
-	if err := c.call("GET", "workspaces/"+ws+"/usage", nil, &u); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	u, err := p.GetUsage(ctx, ws)
+	if err != nil {
 		return err
 	}
 	c.table([][]string{{"PART", "SIZE", "HOLDS"},
@@ -384,39 +365,33 @@ func (c *cli) wsPush(args []string) error {
 	if len(files) == 0 {
 		return fmt.Errorf("there are no files to push in %s", rest[1])
 	}
-	if err := c.fits(ws, root, files); err != nil {
+	p, err := c.here()
+	if err != nil {
+		return err
+	}
+	if err := fits(p, ws, root, files); err != nil {
 		return err
 	}
 	content, w := io.Pipe()
 	go func() { w.CloseWithError(pack(w, root, files)) }()
 	defer content.Close()
-	q := url.Values{}
-	if message != "" {
-		q.Set("message", message)
-	}
-	if remove {
-		q.Set("delete", "true")
-	}
-	if err := c.connect(); err != nil {
+	done, err := p.PushFiles(ctx, ws, content, client.PushOptions{Message: message, Delete: remove})
+	if err != nil {
 		return err
 	}
-	var p control.Pushed
-	if err := c.client.Send(context.Background(), c.address("workspaces/"+ws+"/files?"+q.Encode()), content, &p); err != nil {
-		return err
-	}
-	if p.From == p.To {
-		fmt.Fprintf(c.out, "%s sent to %s: nothing changed\n", plural(int64(p.Files), "file"), ws)
+	if done.From == done.To {
+		fmt.Fprintf(c.out, "%s sent to %s: nothing changed\n", plural(int64(done.Files), "file"), ws)
 		return nil
 	}
-	fmt.Fprintf(c.out, "%s sent to %s: %d added, %d changed, %d deleted (%s)\n", plural(int64(p.Files), "file"), ws, p.Added, p.Changed, p.Deleted, short(p.To))
+	fmt.Fprintf(c.out, "%s sent to %s: %d added, %d changed, %d deleted (%s)\n", plural(int64(done.Files), "file"), ws, done.Added, done.Changed, done.Deleted, short(done.To))
 	return nil
 }
 
 // fits looks for problems before anything is sent, because an answer can get
 // lost if the server stops reading. The server checks all of this again.
-func (c *cli) fits(ws string, root *os.Root, files []string) error {
-	var o object
-	if err := c.call("GET", "workspaces/"+ws, nil, &o); err != nil {
+func fits(p *client.Project, ws string, root *os.Root, files []string) error {
+	o, err := p.GetObject(ctx, "Workspace", ws)
+	if err != nil {
 		return err
 	}
 	var s spec.Workspace

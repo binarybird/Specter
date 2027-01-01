@@ -4,14 +4,15 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"specter/api"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/db/dbtest"
+	"specter/internal/spec"
 )
 
 func runKey(name string) spec.Key { return spec.Key{Project: "default", Kind: "TeamRun", Name: name} }
@@ -85,13 +86,13 @@ func status(t *testing.T, c *Control, name string) *RunStatus {
 	return s.Status.(*RunStatus)
 }
 
-func root(s *RunStatus) Task {
+func root(s *RunStatus) api.Task {
 	for _, t := range s.Tasks {
 		if t.Name == "root" {
 			return t
 		}
 	}
-	return Task{}
+	return api.Task{}
 }
 
 func TestCreateRun(t *testing.T) {

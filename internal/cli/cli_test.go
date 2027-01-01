@@ -9,13 +9,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"specter/api"
+	"specter/internal/apitest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/server"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/server"
 )
 
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
@@ -24,8 +26,7 @@ const example = "../spec/testdata/one-agent.yaml"
 
 func start(t *testing.T) (url string) {
 	t.Helper()
-	s := httptest.NewServer(server.New(control.New(dbtest.New(t), t.TempDir()), "tok", func() {}, slog.New(slog.DiscardHandler), nil))
-	t.Cleanup(s.Close)
+	s := apitest.Server(t, server.New(control.New(dbtest.New(t), t.TempDir()), "tok", func() {}, slog.New(slog.DiscardHandler), nil))
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
 	return s.URL
@@ -200,11 +201,11 @@ func TestApplyDuplicate(t *testing.T) {
 }
 
 func TestStuckSaysWhatToDo(t *testing.T) {
-	agent := control.AgentStatus{Address: "r1/writer-0", State: "Paused", Reason: "BudgetExceeded", Limit: &control.Limit{Level: "run", Field: "tokens", Max: 500}}
+	agent := api.AgentStatus{Address: "r1/writer-0", State: "Paused", Reason: "BudgetExceeded", Limit: &api.Limit{Level: "run", Field: "tokens", Max: 500}}
 	if got := stuckAgent("r1", agent); !strings.Contains(got, "run's limit of 500 tokens") || !strings.Contains(got, "run budget r1") {
 		t.Error(got)
 	}
-	agent = control.AgentStatus{Address: "r1/writer-0", State: "Failed", Reason: "CrashLimit"}
+	agent = api.AgentStatus{Address: "r1/writer-0", State: "Failed", Reason: "CrashLimit"}
 	if got := stuckAgent("r1", agent); !strings.Contains(got, "CrashLimit") || !strings.Contains(got, "run resume r1") {
 		t.Error(got)
 	}

@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 func small(t *testing.T) *spec.Team {
@@ -47,12 +47,12 @@ func TestMessage(t *testing.T) {
 
 func TestPermitted(t *testing.T) {
 	team := small(t)
-	want := []Allowed{{"ask", []string{"question", "text"}}, {"tell", []string{"question", "text"}}}
+	want := []Allowed{{Kind: "ask", Types: []string{"question", "text"}}, {Kind: "tell", Types: []string{"question", "text"}}}
 	if got := Permitted(team, "lead", []string{"writer"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v", got)
 	}
 	team.Communication.Deny = []spec.Rule{{From: []string{"lead"}, Kinds: []string{"ask"}, Types: []string{"question"}}, {Kinds: []string{"tell"}}}
-	if got := Permitted(team, "lead", []string{"writer"}); !reflect.DeepEqual(got, []Allowed{{"ask", []string{"text"}}}) {
+	if got := Permitted(team, "lead", []string{"writer"}); !reflect.DeepEqual(got, []Allowed{{Kind: "ask", Types: []string{"text"}}}) {
 		t.Errorf("got %+v", got)
 	}
 	if got := Permitted(team, "writer", []string{"lead"}); len(got) != 0 {

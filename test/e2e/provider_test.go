@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 // modelServer stands in for a provider. It speaks both wire formats, gets its

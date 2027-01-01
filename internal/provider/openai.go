@@ -12,8 +12,8 @@ import (
 	"net/url"
 	"strings"
 
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // openAIModel calls a provider that offers OpenAI's chat completions.

@@ -52,7 +52,7 @@ func TestDecodeSecret(t *testing.T) {
 	if len(s.Needs("fixed")) != 0 || !s.Has("fixed") || !s.Has("user") || s.Has("host") {
 		t.Error("wrong keys")
 	}
-	if !s.AllowsUser(Key{"default", "ModelEndpoint", "claude"}) || s.AllowsUser(Key{"default", "ModelEndpoint", "other"}) {
+	if !s.AllowsUser(Key{Project: "default", Kind: "ModelEndpoint", Name: "claude"}) || s.AllowsUser(Key{Project: "default", Kind: "ModelEndpoint", Name: "other"}) {
 		t.Error("wrong users")
 	}
 	if !slices.Contains(objs[1].Refs(), objs[0].Key()) {

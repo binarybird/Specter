@@ -18,10 +18,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/db/dbtest"
+	"specter/internal/gitrepo"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 const (
@@ -199,11 +200,29 @@ func TestPushWithSecret(t *testing.T) {
 	if _, err := c.PushFiles(ctx, by("message"), k, archive(map[string]string{"a.txt": "fine"}), "Uses "+hard, false); err != nil {
 		t.Fatal(err)
 	}
-	h, err := c.ViewHistory(ctx, by("history"), Looking{Workspace: k})
+	h, _, err := c.ViewHistory(ctx, by("history"), Looking{Workspace: k})
 	if err != nil || len(h) != 1 || h[0].Message != "Uses "+hidden {
 		t.Errorf("%+v %v", h, err)
 	}
 	nowhere(t, c, pool, hard)
+
+	if _, err := c.PushFiles(ctx, by("second"), k, archive(map[string]string{"b.txt": "fine"}), "Second", false); err != nil {
+		t.Fatal(err)
+	}
+	was := shownHistory
+	shownHistory = 1
+	h, more, err := c.ViewHistory(ctx, by("short"), Looking{Workspace: k})
+	shownHistory = was
+	if err != nil || !more || len(h) != 1 || h[0].Message != "Second" {
+		t.Errorf("%+v %v %v", h, more, err)
+	}
+	es, more, err := c.QueryAudit(ctx, by("audit"), audit.Filter{Stream: "default", Limit: 1})
+	if err != nil || !more || len(es) != 1 {
+		t.Fatalf("%+v %v %v", es, more, err)
+	}
+	if es, more, err = c.QueryAudit(ctx, by("audit"), audit.Filter{Stream: "default", After: es[0].Sequence}); err != nil || more || len(es) < 3 {
+		t.Errorf("%d %v %v", len(es), more, err)
+	}
 }
 
 // What agents write, with a value that became known after their host sent it.

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // The endpoint's window is 200,000 tokens and compactAt is 0.8, so a call that

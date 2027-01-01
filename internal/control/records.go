@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"specter/api"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/policy"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/model"
+	"specter/internal/policy"
+	"specter/internal/spec"
 )
 
 const (
@@ -22,17 +22,7 @@ const (
 	maxRecords  = 100 // in one page
 )
 
-// StoredRecord is a record of a collection, with who made and changed it.
-type StoredRecord struct {
-	ID        string          `json:"id"` // such as r12, within its workspace
-	Revision  int             `json:"revision"`
-	Author    string          `json:"author"`
-	Editor    string          `json:"editor"` // who changed it last
-	Task      string          `json:"task,omitempty"`
-	CreatedAt time.Time       `json:"createdAt"`
-	UpdatedAt time.Time       `json:"updatedAt"`
-	Data      json.RawMessage `json:"data"`
-}
+type StoredRecord = api.Record
 
 // Query selects records. In Where, a value must be equal to the field's, and
 // nil stands for a field that is not set.

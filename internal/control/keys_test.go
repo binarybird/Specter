@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/db/dbtest"
+	"specter/internal/spec"
 )
 
 var keyK = spec.Key{Project: "default", Kind: "Secret", Name: "k"}
@@ -61,17 +61,17 @@ func TestRunWaitsForKey(t *testing.T) {
 	}
 	tick(t, c)
 	if s := status(t, c, "r1"); s.Phase != "Pending" {
-		t.Errorf("%+v", s.Run)
+		t.Errorf("%+v", s.RunState)
 	}
 	apply(t, c, "template", decode(t, strings.Replace(strings.Split(keyed, "---")[0], "x{{b}}", "{{b}}{{c}}", 1)))
 	tick(t, c)
 	if s := status(t, c, "r1"); s.Phase != "Pending" || s.Reason != "SecretNotSet: k.b, k.c" {
-		t.Errorf("%+v", s.Run)
+		t.Errorf("%+v", s.RunState)
 	}
 	setKey(t, c, "c", "one of two values")
 	tick(t, c)
 	if s := status(t, c, "r1"); s.Phase != "Pending" || s.Reason != "SecretNotSet: k.b" {
-		t.Errorf("%+v", s.Run)
+		t.Errorf("%+v", s.RunState)
 	}
 	setKey(t, c, "b", "the right value")
 	tick(t, c)
@@ -91,13 +91,13 @@ func TestWaitingRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := status(t, c, "r1"); s.Phase != "Pending" || s.Paused {
-		t.Errorf("%+v", s.Run)
+		t.Errorf("%+v", s.RunState)
 	}
 	if err := c.CancelRun(ctx, by("cancel"), r1); err != nil {
 		t.Fatal(err)
 	}
 	if s := status(t, c, "r1"); s.Phase != "Cancelled" || s.Reason != "" {
-		t.Errorf("%+v", s.Run)
+		t.Errorf("%+v", s.RunState)
 	}
 	apply(t, c, "second", decode(t, runYAML("r2", ", deadline: 1h")))
 	runs, err := c.ActiveRuns(ctx)
@@ -108,7 +108,7 @@ func TestWaitingRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := status(t, c, "r2"); s.Phase != "Failed" || s.Reason != "DeadlineExceeded" {
-		t.Errorf("%+v", s.Run)
+		t.Errorf("%+v", s.RunState)
 	}
 }
 

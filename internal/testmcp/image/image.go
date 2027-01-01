@@ -46,7 +46,7 @@ func Build(t *testing.T, pkg string) string {
 func Load(t *testing.T) string {
 	t.Helper()
 	address := Runtime(t)
-	program, err := os.ReadFile(Build(t, "specter.dev/specter/internal/testmcp"))
+	program, err := os.ReadFile(Build(t, "specter/internal/testmcp"))
 	if err != nil {
 		t.Fatal(err)
 	}

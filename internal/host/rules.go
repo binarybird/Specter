@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"specter.dev/specter/internal/spec"
-	"specter.dev/specter/internal/toolrule"
+	"specter/internal/spec"
+	"specter/internal/toolrule"
 )
 
 // verdict is what a role's tool rules say about a call.

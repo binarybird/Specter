@@ -2,12 +2,13 @@ package control
 
 import (
 	"os"
+	"specter/api"
 	"strings"
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/db/dbtest"
+	"specter/internal/spec"
 )
 
 // alone is a team that never waits for a person.
@@ -65,7 +66,7 @@ func block(t *testing.T, c *Control, task, reason string, over *Limit) {
 	tick(t, c)
 }
 
-func wantFailed(t *testing.T, c *Control, task, reason string) Task {
+func wantFailed(t *testing.T, c *Control, task, reason string) api.Task {
 	t.Helper()
 	k := taskOf(t, c, task)
 	if k.Phase != "Failed" || k.Reason != reason {

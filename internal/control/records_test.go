@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 func add(c *Control, w worker, data string) (StoredRecord, error) {

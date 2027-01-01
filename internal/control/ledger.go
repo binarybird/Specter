@@ -3,24 +3,14 @@ package control
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
-
-// Limit is the budget that a call would exceed.
-type Limit struct {
-	Level string `json:"level"`          // run, role or task
-	Task  string `json:"task,omitempty"` // whose budget it is, if not the caller's own task
-	Field string `json:"field"`
-	Used  int64  `json:"used"` // activeTime is in milliseconds
-	Max   int64  `json:"max"`
-}
 
 func fields(b spec.Budget) [4]int64 {
 	return [4]int64{b.Tokens, b.CachedTokens, b.Turns, time.Duration(b.ActiveTime).Milliseconds()}
@@ -308,13 +298,4 @@ func (w *write) settle(ctx context.Context, ref AgentRef, reservation string, u 
 func (c *Control) RecoverReservations(ctx context.Context, agentUID string) error {
 	_, err := c.db.Exec(ctx, `UPDATE ledger SET state = 'estimated' WHERE agent_uid = $1 AND state = 'reserved'`, agentUID)
 	return err
-}
-
-var limitNames = map[string]string{"tokens": "tokens", "cachedTokens": "cached tokens", "turns": "turns"}
-
-func (l Limit) String() string {
-	if l.Field == "activeTime" {
-		return (time.Duration(l.Max) * time.Millisecond).String() + " of active time"
-	}
-	return fmt.Sprintf("%d %s", l.Max, limitNames[l.Field])
 }

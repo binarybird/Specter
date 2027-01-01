@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 func claim(c *Control, w worker, names ...string) ([]WorkItem, error) {

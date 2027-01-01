@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 func TestTaskResume(t *testing.T) {

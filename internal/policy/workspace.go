@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // Part is one of the things a workspace holds.

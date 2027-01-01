@@ -11,13 +11,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"specter/internal/apitest"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 var bin string
@@ -28,7 +29,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	bin = dir
-	build := exec.Command("go", "build", "-o", dir, "specter.dev/specter/cmd/...")
+	build := exec.Command("go", "build", "-o", dir, "specter/cmd/...")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	out, err := build.CombinedOutput()
 	if err != nil {
@@ -135,6 +136,9 @@ func (d *daemon) request(method, path, body string) string {
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
+	if err := apitest.Check(req, []byte(body), res.StatusCode, res.Header, b); err != nil {
+		d.Errorf("%s %s: %v\n%.2000s", method, path, err, b)
+	}
 	if res.StatusCode != 200 {
 		d.Fatalf("%s %s: %d %s", method, path, res.StatusCode, b)
 	}

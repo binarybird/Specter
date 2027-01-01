@@ -8,13 +8,14 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"specter/api"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
+	"specter/internal/control"
+	"specter/internal/model"
 )
 
 const browserImage = "mcr.microsoft.com/playwright/mcp@sha256:e2b408bd18452f9fcdbdda0d00c8377c430aaa6525cdc647e06557e4ec240fd3"
@@ -86,10 +87,10 @@ func (d *daemon) patient(what string, limit time.Duration, ok func(*control.RunS
 }
 
 func over(s *control.RunStatus) bool {
-	return s.Phase != "Pending" && s.Phase != "Running" || slices.ContainsFunc(s.Tasks, func(t control.Task) bool { return t.Phase == "Blocked" })
+	return s.Phase != "Pending" && s.Phase != "Running" || slices.ContainsFunc(s.Tasks, func(t api.Task) bool { return t.Phase == "Blocked" })
 }
 
-func (d *daemon) toolResults(agent string) (all []model.ToolResult) {
+func (d *daemon) toolResults(agent string) (all []api.ToolResult) {
 	d.Helper()
 	for _, v := range d.transcripts(agent) {
 		for _, m := range v.Turns {
@@ -210,7 +211,7 @@ spec:
 		if shot == nil || len(all[4].Images) != 1 {
 			t.Fatalf("%s: %q, %d images", agent, all[4].Text, len(all[4].Images))
 		}
-		if b := d.request("GET", "/v1/projects/default/workspaces/shots/artifacts/"+shot[1]+"?run=r1", ""); !strings.HasPrefix(b, "\x89PNG") {
+		if b := d.request("GET", "/v1/projects/default/workspaces/shots/artifacts/"+shot[1], ""); !strings.HasPrefix(b, "\x89PNG") {
 			t.Errorf("%s: the artifact begins with %q", agent, b[:min(len(b), 20)])
 		}
 		for i, host := range map[int]string{5: "not-listed.example:443", 6: "192.168.1.1:80"} {

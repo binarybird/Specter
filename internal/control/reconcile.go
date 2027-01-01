@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // ActiveRuns lists the runs that have not ended.
@@ -128,7 +128,7 @@ func (w *write) release(ctx context.Context, run Run, _ time.Time) error {
 			case over:
 				for _, name := range t.DependsOn {
 					d := byName[name]
-					t.Input.Results = append(t.Input.Results, Outcome{d.Name, d.Phase, d.Reason, d.Result})
+					t.Input.Results = append(t.Input.Results, Outcome{Name: d.Name, Phase: d.Phase, Reason: d.Reason, Result: d.Result})
 				}
 				if _, err := w.Exec(ctx, `UPDATE tasks SET phase = 'Queued', input = $2 WHERE uid = $1`, t.UID, t.Input); err != nil {
 					return err

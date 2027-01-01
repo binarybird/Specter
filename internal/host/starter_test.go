@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/sandbox"
-	"specter.dev/specter/internal/spec"
-	"specter.dev/specter/internal/testmcp/image"
-	"specter.dev/specter/internal/testmcp/server"
+	"specter/internal/control"
+	"specter/internal/model"
+	"specter/internal/sandbox"
+	"specter/internal/spec"
+	"specter/internal/testmcp/image"
+	"specter/internal/testmcp/server"
 )
 
 func say(t *testing.T, r Running, tool, text string) string {

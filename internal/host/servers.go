@@ -20,11 +20,11 @@ import (
 	"sync"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/mcp"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/sandbox"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/mcp"
+	"specter/internal/model"
+	"specter/internal/sandbox"
+	"specter/internal/spec"
 )
 
 // Starter makes tool servers ready for use.

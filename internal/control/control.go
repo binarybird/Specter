@@ -11,16 +11,17 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"specter/api"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/blob"
-	"specter.dev/specter/internal/secret"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/blob"
+	"specter/internal/secret"
+	"specter/internal/spec"
 )
 
 type Control struct {
@@ -86,29 +87,21 @@ func (c *Control) transact(ctx context.Context, w *write, fn func() error) error
 }
 
 // Error is a refusal with a stable code.
-type Error struct {
-	Code    string         `json:"code"`
-	Message string         `json:"message"`
-	Retry   string         `json:"retry"` // no, sameKey or after
-	Fields  []spec.Problem `json:"fields"`
+type Error = api.Error
 
-	blameless bool // which the caller could not know, so it is no failure of its own
-}
+// blameless is a refusal that the caller could not foresee, so it is no failure
+// of its own.
+type blameless struct{ refusal *Error }
 
-func (e *Error) Error() string { return e.Code + ": " + e.Message }
+func (b blameless) Error() string { return b.refusal.Error() }
+func (b blameless) Unwrap() error { return b.refusal }
 
 func refuse(code, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...), Retry: "no", Fields: []spec.Problem{}}
 }
 
 // Code returns the stable code of an error, or "" if it has none.
-func Code(err error) string {
-	var e *Error
-	if errors.As(err, &e) {
-		return e.Code
-	}
-	return ""
-}
+func Code(err error) string { return api.Code(err) }
 
 func wrap(err error) error {
 	if errors.Is(err, audit.ErrUnavailable) {

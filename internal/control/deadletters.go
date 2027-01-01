@@ -2,40 +2,29 @@ package control
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"specter/api"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/policy"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/policy"
+	"specter/internal/spec"
 )
 
 const (
 	deadLettersKept = 14 * 24 * time.Hour
-	maxDeadLetters  = 500
 	resent          = "resent"
 	discarded       = "discarded"
 )
 
+var maxDeadLetters = 500 // fewer in tests
+
 // DeadLetter is a message that was accepted and then failed.
 type DeadLetter struct {
-	Run      string    `json:"run"`
-	ID       string    `json:"id"` // as agents see it, such as m12
-	From     string    `json:"from"`
-	To       string    `json:"to"`
-	Kind     string    `json:"kind"`
-	Type     string    `json:"type"`
-	Reason   string    `json:"reason"`
-	At       time.Time `json:"at"`
-	Until    time.Time `json:"until"`              // when it leaves the list
-	ClosedBy string    `json:"closedBy,omitempty"` // resent or discarded
-
-	Text string          `json:"text,omitempty"` // left out of lists
-	Data json.RawMessage `json:"data,omitempty"`
+	api.DeadLetter
 
 	uid, fromUID, toUID, source, thread string
 	fromMember, toMember                string
@@ -48,7 +37,7 @@ func deadLetters(ctx context.Context, q queryer, where string, args ...any) ([]D
 			i.id, f.uid, a.uid, i.from_conversation, i.thread, i.depth
 		FROM inbox i JOIN objects o ON o.uid = i.run_uid JOIN agents f ON f.uid = i.from_agent JOIN agents a ON a.uid = i.to_agent
 		WHERE i.state = 'dead' AND i.dead_at > now() - $1::interval AND `+where+` ORDER BY i.dead_at DESC, i.number DESC LIMIT $2) newest ORDER BY dead_at, number`,
-		append([]any{deadLettersKept, maxDeadLetters}, args...)...)
+		append([]any{deadLettersKept, maxDeadLetters + 1}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -65,13 +54,17 @@ func deadLetters(ctx context.Context, q queryer, where string, args ...any) ([]D
 	})
 }
 
-// DeadLetters lists a project's, or those of one run, without their content.
-func (c *Control) DeadLetters(ctx context.Context, project, run string) ([]DeadLetter, error) {
+// DeadLetters lists a project's, or those of one run, without their content. If
+// there are more, they are older.
+func (c *Control) DeadLetters(ctx context.Context, project, run string) (newest []DeadLetter, more bool, err error) {
 	all, err := deadLetters(ctx, c.db, `o.project = $3 AND ($4 = '' OR o.name = $4)`, project, run)
 	for i := range all {
 		all[i].Text, all[i].Data = "", nil
 	}
-	return all, err
+	if more = len(all) > maxDeadLetters; more {
+		all = all[1:]
+	}
+	return all, more, err
 }
 
 func deadLetter(ctx context.Context, q queryer, run Run, number int64) (DeadLetter, error) {
@@ -86,7 +79,7 @@ func deadLetter(ctx context.Context, q queryer, run Run, number int64) (DeadLett
 }
 
 func (d DeadLetter) entry(run Run, action, id string) audit.Entry {
-	e := run.entry(action, "succeeded")
+	e := runEntry(run, action, "succeeded")
 	e.Target = audit.Target{Kind: "Message", ID: id, Name: d.Run + "/" + d.ID}
 	return e
 }
@@ -101,11 +94,11 @@ func (c *Control) DeadLetter(ctx context.Context, by Caller, k spec.Key, number 
 	if !ok {
 		return DeadLetter{}, errors.New("the run has no status")
 	}
-	d, err := deadLetter(ctx, c.db, r.Run, number)
+	d, err := deadLetter(ctx, c.db, r.RunState, number)
 	if err != nil {
 		return DeadLetter{}, err
 	}
-	if _, err := c.record(ctx, by, d.entry(r.Run, "message.read", d.uid)); err != nil {
+	if _, err := c.record(ctx, by, d.entry(r.RunState, "message.read", d.uid)); err != nil {
 		return DeadLetter{}, err
 	}
 	return d, nil

@@ -5,15 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"specter/api"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 const (
@@ -41,13 +42,13 @@ func startSecret(t *testing.T, script, plan string, edit func(*Options)) (*rig, 
 	return r, &log
 }
 
-func taskOf(s *control.RunStatus, name string) control.Task {
+func taskOf(s *control.RunStatus, name string) api.Task {
 	for _, k := range s.Tasks {
 		if k.Name == name {
 			return k
 		}
 	}
-	return control.Task{}
+	return api.Task{}
 }
 
 func TestNoSecretIsStored(t *testing.T) {
@@ -94,7 +95,7 @@ func TestNoSecretIsStored(t *testing.T) {
 			t.Errorf("a model was sent the value: %+v", q)
 		}
 	}
-	if h, err := r.ViewHistory(ctx, by("history"), control.Looking{Workspace: spec.Key{Project: "default", Kind: "Workspace", Name: "notes"}, Run: "r1"}); err != nil || len(h) != 1 || h[0].Message != "without "+hidden {
+	if h, _, err := r.ViewHistory(ctx, by("history"), control.Looking{Workspace: spec.Key{Project: "default", Kind: "Workspace", Name: "notes"}, Run: "r1"}); err != nil || len(h) != 1 || h[0].Message != "without "+hidden {
 		t.Errorf("%+v %v", h, err)
 	}
 }

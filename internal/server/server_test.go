@@ -4,24 +4,36 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"slices"
+	"specter/internal/apitest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/spec"
 )
 
-func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
+func TestMain(m *testing.M) {
+	code := dbtest.Main(m)
+	// After all tests, each operation was used with success and with an error.
+	if only := flag.Lookup("test.run").Value.String() + flag.Lookup("test.skip").Value.String(); code == 0 && only == "" {
+		if all := apitest.Untried(); len(all) != 0 {
+			fmt.Println("no test uses these operations of the API:", strings.Join(all, ", "))
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
 
 type rig struct {
 	*testing.T
@@ -31,6 +43,9 @@ type rig struct {
 	data    string
 	log     bytes.Buffer
 	woken   atomic.Int32
+
+	ref  control.AgentRef // the lead and its conversation, after full
+	conv string
 }
 
 func start(t *testing.T) *rig {
@@ -38,8 +53,7 @@ func start(t *testing.T) *rig {
 	pool := dbtest.New(t)
 	data := t.TempDir()
 	r := &rig{T: t, control: control.New(pool, data), pool: pool, data: data}
-	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken.Add(1) }, slog.New(slog.NewTextHandler(&r.log, nil)), nil))
-	t.Cleanup(s.Close)
+	s := apitest.Server(t, New(r.control, "secret-token", func() { r.woken.Add(1) }, slog.New(slog.NewTextHandler(&r.log, nil)), nil))
 	r.url = s.URL
 	return r
 }
@@ -131,6 +145,7 @@ func TestErrorShape(t *testing.T) {
 	}
 	r.want(r.do("GET", "/v1/projects/default/roles/nobody", "", ""), 404, `"NotFound"`)
 	r.want(r.do("GET", "/v1/projects/default/potatoes", "", ""), 404, `"NotFound"`)
+	r.want(r.do("GET", "/v1/projects/default/roles/a/b/c", "", ""), 404, `"NotFound"`, "older than the program")
 	r.want(r.do("POST", "/v1/apply", "2", "{"), 400, `"InvalidRequest"`)
 	r.want(r.do("POST", "/v1/apply", "3", `{"objects": [], "dryrun": true}`), 400, `"InvalidRequest"`)
 	r.want(r.do("POST", "/v1/apply", "4", `{"objects": []}`), 400, `"InvalidRequest"`)

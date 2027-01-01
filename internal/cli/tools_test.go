@@ -6,15 +6,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"specter/internal/apitest"
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/host"
-	"specter.dev/specter/internal/server"
-	testserver "specter.dev/specter/internal/testmcp/server"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/host"
+	"specter/internal/server"
+	testserver "specter/internal/testmcp/server"
 )
 
 func TestToolsCommands(t *testing.T) {
@@ -23,8 +24,7 @@ func TestToolsCommands(t *testing.T) {
 	if err := c.Open(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	api := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), host.NewStarter(nil, errors.New("no socket here"))))
-	defer api.Close()
+	api := apitest.Server(t, server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), host.NewStarter(nil, errors.New("no socket here"))))
 	t.Setenv("SPECTER_SERVER", api.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
 	outside := new(testserver.Server)

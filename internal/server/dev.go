@@ -12,15 +12,15 @@ import (
 	"path/filepath"
 	"time"
 
-	"specter.dev/specter/internal/actor"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/controller"
-	"specter.dev/specter/internal/db"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/host"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/provider"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/actor"
+	"specter/internal/control"
+	"specter/internal/controller"
+	"specter/internal/db"
+	"specter/internal/gitrepo"
+	"specter/internal/host"
+	"specter/internal/model"
+	"specter/internal/provider"
+	"specter/internal/spec"
 )
 
 const mailbox = 1000

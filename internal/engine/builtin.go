@@ -3,7 +3,7 @@ package engine
 import (
 	"context"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 type builtin struct {

@@ -3,6 +3,8 @@
 package server
 
 import (
+	"specter/api"
+
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,10 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/host"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/control"
+	"specter/internal/host"
 )
 
 var admin = audit.Actor{Kind: "user", ID: "admin", Name: "admin"}
@@ -46,7 +47,9 @@ func New(c *control.Control, token string, wake func(), log *slog.Logger, starte
 	for _, r := range routes {
 		mux.HandleFunc(r.pattern, func(w http.ResponseWriter, req *http.Request) { s.serve(w, req, r) })
 	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) { fail(w, requestID(req), notFound()) })
+	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
+		fail(w, requestID(req), noSuchOperation())
+	})
 	return s.guard(mux)
 }
 
@@ -93,7 +96,13 @@ func (s *server) failedLogin(ctx context.Context, id string) {
 func (s *server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	id := requestID(r)
 	c := &call{r, s.control, control.Caller{Actor: admin, OperationKey: r.Header.Get("Idempotency-Key"), RequestID: id}, s.starter}
-	out, err := rt.run(r.Context(), c)
+	var out any
+	var err error
+	if r.Method != http.MethodGet && c.by.OperationKey == "" {
+		err = invalid("a change needs an Idempotency-Key")
+	} else {
+		out, err = rt.run(r.Context(), c)
+	}
 	if err != nil {
 		var known *control.Error
 		if !errors.As(err, &known) && r.Context().Err() == nil {
@@ -116,7 +125,8 @@ var statuses = map[string]int{
 	"InvalidRequest": 400, "Unauthenticated": 401, "Forbidden": 403, "NotFound": 404,
 	"InvalidPath": 400, "FileTooLarge": 413, "WorkspaceFull": 413, "HasData": 409, "MergeConflict": 409, "Conflict": 409,
 	"StillReferenced": 409, "SecretTooShort": 400, "SecretDetected": 400, "SecretTooLarge": 400, "IdempotencyConflict": 409, "RevisionConflict": 412,
-	"ValidationFailed": 422, "AuditUnavailable": 503, "Unavailable": 503,
+	"UnknownRecipient": 404, "RecipientFailed": 409, "InboxFull": 409, "LoopLimit": 409, "Denied": 403,
+	"SecretNotSet": 409, "SecretNotAllowed": 403, "SecretInvalid": 409, "ValidationFailed": 422, "AuditUnavailable": 503, "Unavailable": 503,
 }
 
 func fail(w http.ResponseWriter, id string, err error) {
@@ -125,17 +135,15 @@ func fail(w http.ResponseWriter, id string, err error) {
 		// The cause may name internal details, so it is not sent.
 		e = &control.Error{Code: "Unavailable", Message: "the request could not be completed; its outcome is unknown", Retry: "sameKey"}
 	}
-	if e.Fields == nil {
-		e.Fields = []spec.Problem{}
+	answer := *e
+	if answer.Request = id; answer.Fields == nil {
+		answer.Fields = []api.Problem{}
 	}
 	status := statuses[e.Code]
 	if status == 0 {
 		status = http.StatusInternalServerError
 	}
-	write(w, status, struct {
-		*control.Error
-		Request string `json:"request"`
-	}{e, id})
+	write(w, status, answer)
 }
 
 // raw is an answer that is not JSON: the bytes of a file.

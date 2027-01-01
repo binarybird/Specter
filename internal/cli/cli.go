@@ -3,20 +3,19 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"specter/api"
 	"strings"
 	"text/tabwriter"
 	"time"
 	"unicode"
 
 	"gopkg.in/yaml.v3"
-	"specter.dev/specter/internal/client"
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/client"
+	"specter/internal/spec"
 )
 
 const help = `specter apply -f PATH [--dry-run] [--if-revision N]   show or make changes; PATH is a file, a folder, or - for standard input
@@ -86,7 +85,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	c := &cli{in: stdin, out: cleaner{stdout}, err: cleaner{stderr}, raw: stdout}
 	err := c.run(args)
 	var usage usageError
-	var refused *control.Error
+	var refused *api.Error
 	switch {
 	case err == nil:
 		return 0
@@ -179,15 +178,6 @@ func (c *cli) parse(args []string, names string, least, most int, define func(*f
 	return rest, nil
 }
 
-// call uses the API. Paths that start with a slash are complete; others are
-// within the project.
-func (c *cli) call(method, path string, body, into any) error {
-	if err := c.connect(); err != nil {
-		return err
-	}
-	return c.client.Do(context.Background(), method, c.address(path), body, into)
-}
-
 func (c *cli) connect() (err error) {
 	if c.client == nil {
 		c.client, err = client.FromEnv()
@@ -195,28 +185,16 @@ func (c *cli) connect() (err error) {
 	return err
 }
 
-func (c *cli) address(path string) string {
-	if !strings.HasPrefix(path, "/") {
-		path = "/v1/projects/" + c.project + "/" + path
+// here gives the operations of the project that the command is about.
+func (c *cli) here() (*client.Project, error) {
+	if err := c.connect(); err != nil {
+		return nil, err
 	}
-	return path
+	return c.client.Project(c.project), nil
 }
 
-// object is an object as the API shows it.
-type object struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
-		Name      string    `json:"name"`
-		Revision  int64     `json:"revision"`
-		UpdatedAt time.Time `json:"updatedAt"`
-	} `json:"metadata"`
-	Spec   json.RawMessage    `json:"spec"`
-	Status *control.RunStatus `json:"status"`
-}
-
-type items[T any] struct {
-	Items []T `json:"items"`
-}
+// ctx is that of every command: one ends by itself, or with the program.
+var ctx = context.Background()
 
 // name checks a name before it becomes part of an address.
 func name(s string) (string, error) {

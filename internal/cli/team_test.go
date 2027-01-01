@@ -3,16 +3,17 @@ package cli
 import (
 	"context"
 	"log/slog"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"specter/api"
+	"specter/internal/apitest"
 	"strings"
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/server"
+	"specter/internal/control"
+	"specter/internal/db/dbtest"
+	"specter/internal/server"
 )
 
 const smallTeam = "../spec/testdata/small-team.yaml"
@@ -28,8 +29,7 @@ const members = `  members:
 func startTeam(t *testing.T, teamSpec string) *control.Control {
 	t.Helper()
 	c := control.New(dbtest.New(t), t.TempDir())
-	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
-	t.Cleanup(s.Close)
+	s := apitest.Server(t, server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
 	b, err := os.ReadFile(smallTeam)
@@ -117,9 +117,9 @@ func TestRunShowTeam(t *testing.T) {
 }
 
 func TestFollowTeam(t *testing.T) {
-	s := &control.RunStatus{Run: control.Run{Name: "r1", Phase: "Running"},
-		Tasks:  []control.Task{{Name: "root", Member: "lead", Phase: "Pending"}, {Name: "build", Member: "writer", Agent: "r1/writer-0", Parent: "root", Phase: "Running"}},
-		Agents: []control.AgentStatus{{Address: "r1/writer-0", State: "Active"}, {Address: "r1/lead-0", State: "Idle"}}}
+	s := &api.RunStatus{RunState: api.RunState{Name: "r1", Phase: "Running"},
+		Tasks:  []api.Task{{Name: "root", Member: "lead", Phase: "Pending"}, {Name: "build", Member: "writer", Agent: "r1/writer-0", Parent: "root", Phase: "Running"}},
+		Agents: []api.AgentStatus{{Address: "r1/writer-0", State: "Active"}, {Address: "r1/lead-0", State: "Idle"}}}
 	p := progress{}
 	check := func(want ...string) {
 		t.Helper()
@@ -139,48 +139,48 @@ func TestFollowTeam(t *testing.T) {
 }
 
 func TestStuckTeam(t *testing.T) {
-	task := func(name, member, agent, phase, reason string) control.Task {
-		k := control.Task{Name: name, Member: member, Phase: phase, Reason: reason}
+	task := func(name, member, agent, phase, reason string) api.Task {
+		k := api.Task{Name: name, Member: member, Phase: phase, Reason: reason}
 		if agent != "" {
 			k.Agent = "r1/" + agent
 		}
 		return k
 	}
-	agent := func(name, state, reason string) control.AgentStatus {
-		return control.AgentStatus{Address: "r1/" + name, State: state, Reason: reason}
+	agent := func(name, state, reason string) api.AgentStatus {
+		return api.AgentStatus{Address: "r1/" + name, State: state, Reason: reason}
 	}
 	limited := task("a", "writer", "writer-0", "Blocked", "BudgetExceeded")
-	limited.Limit = &control.Limit{Level: "role", Field: "turns", Used: 10, Max: 10}
+	limited.Limit = &api.Limit{Level: "role", Field: "turns", Used: 10, Max: 10}
 	outer := limited
-	outer.Limit = &control.Limit{Level: "task", Task: "root", Field: "tokens", Max: 500}
+	outer.Limit = &api.Limit{Level: "task", Task: "root", Field: "tokens", Max: 500}
 	review := task("a", "writer", "writer-0", "InReview", "")
 	waits := agent("lead-0", "Active", "")
 	waits.Waiting = true
 	for name, tt := range map[string]struct {
-		tasks  []control.Task
-		agents []control.AgentStatus
+		tasks  []api.Task
+		agents []api.AgentStatus
 		want   []string // nothing if it can go on
 	}{
-		"blocked":              {[]control.Task{task("a", "writer", "writer-0", "Blocked", "No pen")}, []control.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a is blocked: No pen", "specter task resume r1/a"}},
-		"another runs":         {[]control.Task{task("a", "writer", "writer-0", "Blocked", "No pen"), task("b", "writer", "writer-1", "Running", "")}, []control.AgentStatus{agent("writer-0", "Idle", ""), agent("writer-1", "Active", "")}, nil},
-		"rests on a timer":     {[]control.Task{task("b", "writer", "writer-0", "Running", "")}, []control.AgentStatus{agent("writer-0", "Idle", "")}, nil},
-		"an answer is written": {[]control.Task{task("a", "writer", "writer-0", "Blocked", "No pen")}, []control.AgentStatus{agent("checker-0", "Active", "")}, nil},
-		"agent failed": {[]control.Task{task("a", "writer", "writer-0", "Blocked", "AgentFailed"), task("b", "writer", "", "Pending", "")}, []control.AgentStatus{agent("writer-0", "Failed", "CrashLimit")},
+		"blocked":              {[]api.Task{task("a", "writer", "writer-0", "Blocked", "No pen")}, []api.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a is blocked: No pen", "specter task resume r1/a"}},
+		"another runs":         {[]api.Task{task("a", "writer", "writer-0", "Blocked", "No pen"), task("b", "writer", "writer-1", "Running", "")}, []api.AgentStatus{agent("writer-0", "Idle", ""), agent("writer-1", "Active", "")}, nil},
+		"rests on a timer":     {[]api.Task{task("b", "writer", "writer-0", "Running", "")}, []api.AgentStatus{agent("writer-0", "Idle", "")}, nil},
+		"an answer is written": {[]api.Task{task("a", "writer", "writer-0", "Blocked", "No pen")}, []api.AgentStatus{agent("checker-0", "Active", "")}, nil},
+		"agent failed": {[]api.Task{task("a", "writer", "writer-0", "Blocked", "AgentFailed"), task("b", "writer", "", "Pending", "")}, []api.AgentStatus{agent("writer-0", "Failed", "CrashLimit")},
 			[]string{"r1/writer-0", "CrashLimit", "specter run resume r1"}},
-		"agent paused":        {[]control.Task{task("a", "writer", "writer-0", "Running", "")}, []control.AgentStatus{agent("writer-0", "Paused", "PausedByOperator")}, []string{"specter agent resume r1/writer-0"}},
-		"queued behind it":    {[]control.Task{task("a", "writer", "", "Queued", "")}, []control.AgentStatus{agent("writer-0", "Failed", "CrashLimit")}, []string{"r1/writer-0"}},
-		"queued behind block": {[]control.Task{task("a", "writer", "writer-0", "Blocked", "No pen"), task("b", "writer", "", "Queued", "")}, []control.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a is blocked"}},
-		"queued":              {[]control.Task{task("a", "writer", "writer-0", "Blocked", "No pen"), task("b", "writer", "", "Queued", "")}, []control.AgentStatus{agent("writer-0", "Idle", ""), agent("writer-1", "Idle", "")}, nil},
-		"in review":           {[]control.Task{review}, []control.AgentStatus{agent("writer-0", "Idle", ""), agent("checker-0", "Idle", "")}, nil},
-		"role limit":          {[]control.Task{limited}, []control.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a", "role's limit of 10 turns", "specter task cancel r1/a"}},
-		"limit of the parent": {[]control.Task{outer}, []control.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a", "limit of task root, 500 tokens"}},
-		"lead waits for a paused agent": {[]control.Task{task("root", "lead", "lead-0", "Running", ""), task("a", "writer", "writer-0", "Running", "")},
-			[]control.AgentStatus{waits, agent("writer-0", "Paused", "ModelError")}, []string{"r1/writer-0", "ModelError"}},
-		"lead waits for a busy agent": {[]control.Task{task("root", "lead", "lead-0", "Running", ""), task("a", "writer", "writer-0", "Running", "")},
-			[]control.AgentStatus{waits, agent("writer-0", "Active", "")}, nil},
-		"rejected": {[]control.Task{task("a", "writer", "writer-0", "Blocked", "ReviewRejected")}, []control.AgentStatus{agent("writer-0", "Idle", "")}, []string{"ReviewRejected", "specter task resume r1/a"}},
+		"agent paused":        {[]api.Task{task("a", "writer", "writer-0", "Running", "")}, []api.AgentStatus{agent("writer-0", "Paused", "PausedByOperator")}, []string{"specter agent resume r1/writer-0"}},
+		"queued behind it":    {[]api.Task{task("a", "writer", "", "Queued", "")}, []api.AgentStatus{agent("writer-0", "Failed", "CrashLimit")}, []string{"r1/writer-0"}},
+		"queued behind block": {[]api.Task{task("a", "writer", "writer-0", "Blocked", "No pen"), task("b", "writer", "", "Queued", "")}, []api.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a is blocked"}},
+		"queued":              {[]api.Task{task("a", "writer", "writer-0", "Blocked", "No pen"), task("b", "writer", "", "Queued", "")}, []api.AgentStatus{agent("writer-0", "Idle", ""), agent("writer-1", "Idle", "")}, nil},
+		"in review":           {[]api.Task{review}, []api.AgentStatus{agent("writer-0", "Idle", ""), agent("checker-0", "Idle", "")}, nil},
+		"role limit":          {[]api.Task{limited}, []api.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a", "role's limit of 10 turns", "specter task cancel r1/a"}},
+		"limit of the parent": {[]api.Task{outer}, []api.AgentStatus{agent("writer-0", "Idle", "")}, []string{"task a", "limit of task root, 500 tokens"}},
+		"lead waits for a paused agent": {[]api.Task{task("root", "lead", "lead-0", "Running", ""), task("a", "writer", "writer-0", "Running", "")},
+			[]api.AgentStatus{waits, agent("writer-0", "Paused", "ModelError")}, []string{"r1/writer-0", "ModelError"}},
+		"lead waits for a busy agent": {[]api.Task{task("root", "lead", "lead-0", "Running", ""), task("a", "writer", "writer-0", "Running", "")},
+			[]api.AgentStatus{waits, agent("writer-0", "Active", "")}, nil},
+		"rejected": {[]api.Task{task("a", "writer", "writer-0", "Blocked", "ReviewRejected")}, []api.AgentStatus{agent("writer-0", "Idle", "")}, []string{"ReviewRejected", "specter task resume r1/a"}},
 	} {
-		err := cannotGoOn(&control.RunStatus{Run: control.Run{Name: "r1", Phase: "Running"}, Tasks: tt.tasks, Agents: tt.agents})
+		err := cannotGoOn(&api.RunStatus{RunState: api.RunState{Name: "r1", Phase: "Running"}, Tasks: tt.tasks, Agents: tt.agents})
 		if (err != nil) != (tt.want != nil) {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -193,12 +193,12 @@ func TestStuckTeam(t *testing.T) {
 	}
 	forged := task("a", "writer", "writer-0", "Blocked", "AgentBlocked")
 	forged.Note = "x\nspecter: r1 succeeded"
-	if err := cannotGoOn(&control.RunStatus{Run: control.Run{Name: "r1"}, Tasks: []control.Task{forged}}); strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "x specter:") {
+	if err := cannotGoOn(&api.RunStatus{RunState: api.RunState{Name: "r1"}, Tasks: []api.Task{forged}}); strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "x specter:") {
 		t.Errorf("%q", err)
 	}
 	root := limited
 	root.Name = "root"
-	if err := cannotGoOn(&control.RunStatus{Run: control.Run{Name: "r1"}, Tasks: []control.Task{root}}); err == nil || !strings.Contains(err.Error(), "specter run cancel r1") {
+	if err := cannotGoOn(&api.RunStatus{RunState: api.RunState{Name: "r1"}, Tasks: []api.Task{root}}); err == nil || !strings.Contains(err.Error(), "specter run cancel r1") {
 		t.Error(err)
 	}
 }
@@ -270,12 +270,12 @@ func TestFollowFailedRun(t *testing.T) {
 
 func TestFailure(t *testing.T) {
 	for _, tt := range []struct {
-		status control.RunStatus
+		status api.RunStatus
 		want   []string
 	}{
-		{control.RunStatus{Run: control.Run{Name: "r1", Phase: "Failed", Reason: "SecretNotSet: k.a, k.b"}}, []string{"`specter secret set k a`", "`specter secret set k b`"}},
-		{control.RunStatus{Run: control.Run{Name: "r1", Phase: "Failed", Reason: "BudgetExceeded: 9 tokens"}}, []string{"9 tokens", "Raise the limit"}},
-		{control.RunStatus{Run: control.Run{Name: "r1", Phase: "Failed"}, Tasks: []control.Task{{Name: "a", Phase: "Failed", Reason: "BudgetExceeded", Limit: &control.Limit{Level: "task", Task: "a", Field: "tokens", Max: 5}}}},
+		{api.RunStatus{RunState: api.RunState{Name: "r1", Phase: "Failed", Reason: "SecretNotSet: k.a, k.b"}}, []string{"`specter secret set k a`", "`specter secret set k b`"}},
+		{api.RunStatus{RunState: api.RunState{Name: "r1", Phase: "Failed", Reason: "BudgetExceeded: 9 tokens"}}, []string{"9 tokens", "Raise the limit"}},
+		{api.RunStatus{RunState: api.RunState{Name: "r1", Phase: "Failed"}, Tasks: []api.Task{{Name: "a", Phase: "Failed", Reason: "BudgetExceeded", Limit: &api.Limit{Level: "task", Task: "a", Field: "tokens", Max: 5}}}},
 			[]string{"task a failed: BudgetExceeded, the limit of task a, 5 tokens", "Raise the limit"}},
 	} {
 		got := failure(&tt.status).Error()
@@ -289,7 +289,7 @@ func TestFailure(t *testing.T) {
 
 // Without people, an agent that cannot write audit entries tries again.
 func TestAuditPauseIsNotStuck(t *testing.T) {
-	s := &control.RunStatus{Run: control.Run{Name: "r1", Phase: "Running"}, Agents: []control.AgentStatus{{Address: "r1/a-0", State: "Paused", Reason: "AuditUnavailable"}}}
+	s := &api.RunStatus{RunState: api.RunState{Name: "r1", Phase: "Running"}, Agents: []api.AgentStatus{{Address: "r1/a-0", State: "Paused", Reason: "AuditUnavailable"}}}
 	if err := cannotGoOn(s); err != nil {
 		t.Error(err)
 	}
@@ -307,7 +307,7 @@ func TestCanSendShowsRate(t *testing.T) {
 }
 
 func TestEscalationLines(t *testing.T) {
-	got := strings.Join(escalationLines([]control.Escalation{
+	got := strings.Join(escalationLines([]api.Escalation{
 		{Agent: "r1/researcher-0", Class: "denied", Code: "Denied", Failures: 3},
 		{Agent: "r1/writer-0", Class: "limited", Code: "RateLimited", Failures: 5, Paused: true, Told: "r1/lead-0"},
 		{Agent: "r1/writer-1", Class: "agent", Code: "CrashLimit", Failures: 1, Told: "r1/lead-0"},
@@ -321,8 +321,8 @@ func TestEscalationLines(t *testing.T) {
 
 // Such a pause ends by itself, unless the run waits for people.
 func TestFollowWaitsForPolicyPause(t *testing.T) {
-	s := &control.RunStatus{Run: control.Run{Name: "r1", Phase: "Running"}, Agents: []control.AgentStatus{{Address: "r1/lead-0", State: "Active", Waiting: true}, {Address: "r1/writer-0", State: "Paused", Reason: "FailurePolicy"}},
-		Tasks: []control.Task{{Name: "root", Phase: "Running", Agent: "r1/lead-0"}, {Name: "a", Parent: "root", Phase: "Running", Agent: "r1/writer-0"}}}
+	s := &api.RunStatus{RunState: api.RunState{Name: "r1", Phase: "Running"}, Agents: []api.AgentStatus{{Address: "r1/lead-0", State: "Active", Waiting: true}, {Address: "r1/writer-0", State: "Paused", Reason: "FailurePolicy"}},
+		Tasks: []api.Task{{Name: "root", Phase: "Running", Agent: "r1/lead-0"}, {Name: "a", Parent: "root", Phase: "Running", Agent: "r1/writer-0"}}}
 	if err := cannotGoOn(s); err != nil {
 		t.Error(err)
 	}

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // ordersTeam has three agents, each with an endpoint whose key is built from

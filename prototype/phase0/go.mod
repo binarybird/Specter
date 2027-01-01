@@ -1,4 +1,4 @@
-module specter.dev/phase0
+module phase0
 
 go 1.25.5
 

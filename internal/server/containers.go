@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"specter.dev/specter/internal/host"
-	"specter.dev/specter/internal/sandbox"
+	"specter/internal/host"
+	"specter/internal/sandbox"
 )
 
 const setup = "Set up a rootless Docker (https://docs.docker.com/engine/security/rootless/) and start specterd again, with --containers ADDRESS if its socket is not in the usual place."

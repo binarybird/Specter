@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/testmcp/image"
+	"specter/internal/testmcp/image"
 )
 
 func TestDevWithoutRuntime(t *testing.T) {

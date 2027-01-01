@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 // ReviewWork is what a reviewer decides about.
@@ -38,7 +38,7 @@ func (w *write) handIn(ctx context.Context, run Run, conversation string, t Task
 	if err := w.rest(ctx, conversation); err != nil {
 		return err
 	}
-	e := run.taskEntry("review.requested", "succeeded", t.UID, t.Name)
+	e := taskEntry(run, "review.requested", "succeeded", t.UID, t.Name)
 	e.Details = map[string]any{"round": t.Round + 1, "reviewer": t.Review.By}
 	return w.audit(ctx, e)
 }
@@ -81,7 +81,7 @@ func (c *Control) DecideReview(ctx context.Context, ref AgentRef, conversation s
 		if _, err := w.Exec(ctx, `UPDATE reviews SET decision = $2, reasons = $3 WHERE conversation_uid = $1`, conversation, decision, reasons); err != nil {
 			return err
 		}
-		e := run.taskEntry("review.decided", "succeeded", t.task.UID, t.task.Name)
+		e := taskEntry(run, "review.decided", "succeeded", t.task.UID, t.task.Name)
 		e.Details = map[string]any{"round": t.task.Round, "decision": decision}
 		if err := w.audit(ctx, e); err != nil {
 			return err

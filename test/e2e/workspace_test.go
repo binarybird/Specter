@@ -9,12 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"specter/api"
 	"strings"
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/gitrepo"
+	"specter/internal/control"
+	"specter/internal/gitrepo"
 )
 
 const notes = "/v1/projects/default/workspaces/notes"
@@ -69,7 +70,7 @@ func TestNoDoubleWork(t *testing.T) {
     - {name: three, assignee: reader, input: Share}
 `), "shared")
 	var stopped string
-	var blocked []control.Task
+	var blocked []api.Task
 	d.wait("one stopped and two blocked", func() bool {
 		s := fetch[run](d, r1).Status
 		stopped, blocked = "", nil

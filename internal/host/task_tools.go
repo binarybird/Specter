@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // over lists the members that an agent has a power over, in the team's order.

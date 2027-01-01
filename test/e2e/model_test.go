@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/db"
-	"specter.dev/specter/internal/model"
+	"specter/internal/db"
+	"specter/internal/model"
 )
 
 const studyScript = "../../examples/shared-work/script.yaml"

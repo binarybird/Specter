@@ -12,10 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/policy"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/gitrepo"
+	"specter/internal/model"
+	"specter/internal/policy"
+	"specter/internal/spec"
 )
 
 const (

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 func keep(c *Control, w worker, name, text string) (Artifact, error) {

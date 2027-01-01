@@ -15,9 +15,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"specter.dev/specter/internal/audit"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/audit"
+	"specter/internal/gitrepo"
+	"specter/internal/spec"
 )
 
 const unusedKept = 7 * 24 * time.Hour // content that nothing refers to

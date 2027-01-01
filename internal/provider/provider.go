@@ -20,8 +20,8 @@ import (
 	"time"
 	"unicode"
 
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // New returns the adapter for an endpoint.

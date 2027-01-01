@@ -18,9 +18,9 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/testmcp/image"
-	"specter.dev/specter/internal/testmcp/server"
+	"specter/internal/model"
+	"specter/internal/testmcp/image"
+	"specter/internal/testmcp/server"
 )
 
 func sum(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }

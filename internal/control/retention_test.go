@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"specter.dev/specter/internal/db/dbtest"
-	"specter.dev/specter/internal/gitrepo"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/db/dbtest"
+	"specter/internal/gitrepo"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 const day = 24 * time.Hour

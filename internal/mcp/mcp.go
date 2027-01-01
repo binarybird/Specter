@@ -24,8 +24,8 @@ import (
 	"github.com/gowebpki/jcs"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/secret"
+	"specter/internal/model"
+	"specter/internal/secret"
 )
 
 const (

@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/gowebpki/jcs"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // Pin names one exact revision of a definition.

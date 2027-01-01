@@ -6,10 +6,10 @@ import (
 	"io"
 	"time"
 
-	"specter.dev/specter/internal/mcp"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/sandbox"
-	"specter.dev/specter/internal/secret"
+	"specter/internal/mcp"
+	"specter/internal/model"
+	"specter/internal/sandbox"
+	"specter/internal/secret"
 )
 
 type starter struct {

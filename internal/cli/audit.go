@@ -3,13 +3,10 @@ package cli
 import (
 	"flag"
 	"fmt"
-	"net/url"
 	"time"
 
-	"specter.dev/specter/internal/audit"
+	"specter/client"
 )
-
-const auditPage = 500 // the most entries that the server returns
 
 func (c *cli) audit(args []string) error {
 	if len(args) == 0 {
@@ -23,33 +20,34 @@ func (c *cli) audit(args []string) error {
 		if err != nil {
 			return err
 		}
-		var raw []byte
-		if err := c.call("GET", "audit/"+url.PathEscape(rest[0]), nil, &raw); err != nil {
+		p, err := c.here()
+		if err != nil {
 			return err
 		}
-		return c.printYAML(raw)
+		e, err := p.GetAuditEntry(ctx, rest[0])
+		if err != nil {
+			return err
+		}
+		return c.printYAML(e)
 	}
 	return usageError(fmt.Sprintf("there is no command audit %q", args[0]))
 }
 
 func (c *cli) auditList(args []string) error {
-	filters := []string{"run", "task", "action", "actor", "outcome", "since", "until"}
-	values := map[string]*string{}
+	var q client.AuditFilter
 	if _, err := c.parse(args, "only flags", 0, 0, func(f *flag.FlagSet) {
-		for _, n := range filters {
-			values[n] = f.String(n, "", "")
+		for name, v := range map[string]*string{"run": &q.Run, "task": &q.Task, "action": &q.Action, "actor": &q.Actor, "outcome": &q.Outcome, "since": &q.Since, "until": &q.Until} {
+			f.StringVar(v, name, "", "")
 		}
 	}); err != nil {
 		return err
 	}
-	q := url.Values{}
-	for n, v := range values {
-		if *v != "" {
-			q.Set(n, *v)
-		}
+	p, err := c.here()
+	if err != nil {
+		return err
 	}
-	var all items[audit.Entry]
-	if err := c.call("GET", "audit?"+q.Encode(), nil, &all); err != nil {
+	all, err := p.ListAudit(ctx, q)
+	if err != nil {
 		return err
 	}
 	rows := [][]string{{"TIME", "ACTOR", "ACTION", "OUTCOME", "TARGET", "ID"}}
@@ -58,8 +56,8 @@ func (c *cli) auditList(args []string) error {
 			e.Target.Kind + " " + e.Target.Name, e.ID})
 	}
 	c.table(rows)
-	if len(all.Items) == auditPage {
-		fmt.Fprintf(c.err, "Only the first %d entries are shown. See later ones with --since.\n", auditPage)
+	if all.More {
+		fmt.Fprintf(c.err, "Only the first %d entries are shown. See later ones with --since.\n", len(all.Items))
 	}
 	return nil
 }

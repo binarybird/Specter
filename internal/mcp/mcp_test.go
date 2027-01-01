@@ -15,8 +15,8 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/secret"
+	"specter/internal/model"
+	"specter/internal/secret"
 )
 
 func text(s string) *sdk.CallToolResult {

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"specter.dev/specter/internal/model"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/model"
+	"specter/internal/spec"
 )
 
 // NewTask is a task as an agent asks for it.
@@ -201,7 +201,7 @@ func (w *write) tellCreator(ctx context.Context, run Run, t Task, phase, reason 
 	text := fmt.Sprintf("Task %s ", t.Name)
 	switch phase {
 	case "Succeeded":
-		text += "has succeeded. Its result:\n" + r.String()
+		text += "has succeeded. Its result:\n" + ResultText(r)
 	case "Blocked":
 		switch {
 		case over != nil:
@@ -254,7 +254,8 @@ func (w *write) lastReasons(ctx context.Context, t Task) (reasons string, err er
 	return reasons, err
 }
 
-func (r *Result) String() string { return body{r.Text, r.Data}.String() }
+// ResultText is a result as an agent reads it.
+func ResultText(r *Result) string { return body{r.Text, r.Data}.String() }
 
 func (b body) String() string {
 	if b.Data == nil {

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/spec"
 )
 
 // planTasks stores the tasks that a run starts with: the entrypoint's, and

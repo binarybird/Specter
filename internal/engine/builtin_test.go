@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/model"
+	"specter/internal/model"
 )
 
 type port struct {

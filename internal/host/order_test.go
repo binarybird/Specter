@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"specter.dev/specter/internal/control"
-	"specter.dev/specter/internal/spec"
+	"specter/internal/control"
+	"specter/internal/spec"
 )
 
 // A14: every message is read once and in order, though answers to its sender
@@ -95,7 +95,7 @@ func TestA14(t *testing.T) {
 	}
 	old := send(control.Outgoing{ID: control.MessageID(from, "ask"), To: "checker-0", Kind: "ask", Type: spec.TextType, Text: "Well?", Deadline: time.Second})
 	r.until("it is a dead letter", func(*control.RunStatus) bool {
-		all, err := r.DeadLetters(ctx, "default", "r1")
+		all, _, err := r.DeadLetters(ctx, "default", "r1")
 		return err == nil && len(all) == 1 && all[0].ID == fmt.Sprintf("m%d", old.Number)
 	})
 	a, err := r.ResendMessage(ctx, by("resend"), run1, old.Number, 5*time.Minute)
