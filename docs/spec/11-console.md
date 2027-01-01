@@ -30,7 +30,7 @@ Status: design for review. Nothing here is built yet.
 The HTTP API is the only boundary between Specter and a console. There is no plugin interface, and no private route.
 
 ```text
-specterd -- HTTP API v1 on a socket file, described by an OpenAPI file
+specterd -- HTTP API v1, described by an OpenAPI file
                 |
           api + client      public Go packages, without server code
           |-- specter             commands
@@ -38,7 +38,6 @@ specterd -- HTTP API v1 on a socket file, described by an OpenAPI file
           `-- another console     any language, or Go with the same packages
 ```
 
-- **The socket** is the file `specter.sock` in the data folder of `specterd`. Only the user account that runs `specterd` can open it, and each request still needs the token. No network port is opened. A network API with TLS may come later; routes, types and clients would stay the same.
 - **The OpenAPI file** describes every route, type and error code. `specterd` serves it, and tests fail if the server and the file disagree.
 - **The Go package `api`** holds the data types and error codes, and nothing else. **`client`** finds the server and token, makes calls, retries changes safely, and follows live updates. Neither imports the server's code. `specter` uses them too, so they are always exercised.
 - **What the console needs goes into the public API.** The build fails if the console imports anything under `internal/`.
