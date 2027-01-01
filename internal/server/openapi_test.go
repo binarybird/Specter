@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,6 +15,8 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"specter/internal/mcp"
+	"specter/internal/model"
 	"strconv"
 	"strings"
 	"testing"
@@ -119,6 +123,63 @@ func TestErrorCodes(t *testing.T) {
 	}
 	r := full(t)
 	r.want(r.do("GET", "/v1/projects/default/teamruns/r1/can-send?from=lead-0&to=nobody&kind=ask", "", ""), 404, "UnknownRecipient")
+}
+
+// What the other tests leave out, so that each operation is checked against its
+// description with success and with an error.
+func TestEveryOperation(t *testing.T) {
+	r := full(t, "description: Writes.,", "description: Writes., tools: [{serverRef: remote, allow: [look]}],", "entrypoint: lead", "entrypoint: lead\n  interactive: true")
+	for _, says := range []string{"Looks.", "Looks around."} {
+		if _, err := r.control.SawTools(t.Context(), r.ref, "remote", []mcp.Definition{{Name: "look", Description: says, Schema: json.RawMessage(`{"type":"object"}`)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const project = "/v1/projects/default"
+	const run = project + "/teamruns/r1"
+	const tools = project + "/toolservers/remote"
+	var found api.List[api.ToolState]
+	got := r.do("GET", tools+"/tools", "", "")
+	r.want(got, 200, "Looks around.")
+	json.Unmarshal([]byte(got.body), &found)
+	r.want(r.do("POST", tools+"/tools", "t1", `{"tools": {"look": "`+found.Items[0].Hash+`"}}`), 200, `["look"]`)
+	r.want(r.do("POST", tools+"/test", "t2", ""), 200, `"error"`)
+
+	var files api.List[api.Commit]
+	r.want(r.do("POST", notes+"/files", "f1", tarOf(reg("a.md", "two"))), 200)
+	json.Unmarshal([]byte(r.do("GET", notes+"/history", "", "").body), &files)
+	r.want(r.do("GET", notes+"/diff?from="+files.Items[1].Commit, "", ""), 200, "+two")
+
+	// A task with something unread goes on at once, so it reads first.
+	var read []string
+	w, err := r.control.Work(t.Context(), r.ref)
+	for _, u := range w.Unread {
+		read = append(read, u.ID)
+	}
+	res, err2 := r.control.Reserve(t.Context(), r.ref, r.conv, spec.Budget{Turns: 1})
+	_, err3 := r.control.CommitReply(t.Context(), r.ref, res.ID, nil, read, model.Message{Role: "assistant", Text: "Hm."}, nil, 0)
+	if err := errors.Join(err, err2, err3); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.control.BlockTask(t.Context(), r.ref, r.conv, "No pen", nil); err != nil {
+		t.Fatal(err)
+	}
+	r.want(r.do("POST", run+"/tasks/a/resume", "r1", `{"text": "Use a pencil."}`), 200)
+	r.want(r.do("POST", run+"/tasks/b/cancel", "r2", ""), 200)
+	r.want(r.do("POST", run+"/deadletters/m1/discard", "r3", ""), 200)
+
+	r.want(r.do("PUT", project+"/secrets/keys/values/model", "r4", ""), 400, "InvalidRequest")
+	for i, bad := range []string{
+		"POST " + tools + "x/tools", "POST " + tools + "x/test", "GET " + tools + "x/tools", "GET " + project + "/secrets/none/check",
+		"POST " + run + "x/pause", "POST " + run + "x/resume", "POST " + run + "x/cancel", "POST " + run + "/agents/none-0/pause", "POST " + run + "/agents/none-0/resume",
+		"GET " + run + "/agents/none-0/contacts", "GET " + project + "/deadletters?run=A", "GET " + notes + "x/files", "GET " + notes + "x/usage", "GET " + notes + "x/artifacts", "GET " + notes + "/artifacts/a99",
+	} {
+		method, path, _ := strings.Cut(bad, " ")
+		body := ""
+		if strings.HasSuffix(bad, "x/tools") && method == "POST" {
+			body = `{"tools": {"look": "x"}}`
+		}
+		r.want(r.do(method, path, fmt.Sprint("e", i), body), 404, "NotFound")
+	}
 }
 
 func TestVersionRoute(t *testing.T) {

@@ -61,11 +61,12 @@ metadata: {name: r1}
 spec: {teamRef: crew, task: {input: {text: Go}}, budget: {tokens: 9000, activeTime: 1h}}
 `
 
-// full starts a team that has done a little of everything.
-func full(t *testing.T) *rig {
+// full starts a team that has done a little of everything, with text of its
+// definitions replaced.
+func full(t *testing.T, replace ...string) *rig {
 	t.Helper()
 	r, ctx := start(t), t.Context()
-	objs, problems := spec.Decode("x", strings.NewReader(answersTeam))
+	objs, problems := spec.Decode("x", strings.NewReader(strings.NewReplacer(replace...).Replace(answersTeam)))
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
@@ -132,6 +133,7 @@ func full(t *testing.T) *rig {
 	ok(err)
 	later(2 * time.Minute)
 	r.want(r.do("POST", notes+"/files?message=First", "2", tarOf(reg("a.md", "one"))), 200)
+	r.ref, r.conv = ref, conv
 	return r
 }
 

@@ -3,10 +3,10 @@ package cli
 import (
 	"context"
 	"log/slog"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"specter/api"
+	"specter/internal/apitest"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +29,7 @@ const members = `  members:
 func startTeam(t *testing.T, teamSpec string) *control.Control {
 	t.Helper()
 	c := control.New(dbtest.New(t), t.TempDir())
-	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
-	t.Cleanup(s.Close)
+	s := apitest.Server(t, server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
 	b, err := os.ReadFile(smallTeam)

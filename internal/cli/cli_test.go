@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"specter/api"
+	"specter/internal/apitest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,8 +26,7 @@ const example = "../spec/testdata/one-agent.yaml"
 
 func start(t *testing.T) (url string) {
 	t.Helper()
-	s := httptest.NewServer(server.New(control.New(dbtest.New(t), t.TempDir()), "tok", func() {}, slog.New(slog.DiscardHandler), nil))
-	t.Cleanup(s.Close)
+	s := apitest.Server(t, server.New(control.New(dbtest.New(t), t.TempDir()), "tok", func() {}, slog.New(slog.DiscardHandler), nil))
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
 	return s.URL

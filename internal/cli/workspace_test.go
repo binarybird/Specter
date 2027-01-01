@@ -7,10 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"specter/internal/apitest"
 	"strings"
 	"testing"
 
@@ -33,8 +33,7 @@ type agent struct {
 func startShared(t *testing.T) *control.Control {
 	t.Helper()
 	c := control.New(dbtest.New(t), t.TempDir())
-	s := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
-	t.Cleanup(s.Close)
+	s := apitest.Server(t, server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), nil))
 	t.Setenv("SPECTER_SERVER", s.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
 	b, err := os.ReadFile("../spec/testdata/shared-work.yaml")

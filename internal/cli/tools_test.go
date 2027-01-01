@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"specter/internal/apitest"
 	"strings"
 	"testing"
 
@@ -23,8 +24,7 @@ func TestToolsCommands(t *testing.T) {
 	if err := c.Open(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	api := httptest.NewServer(server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), host.NewStarter(nil, errors.New("no socket here"))))
-	defer api.Close()
+	api := apitest.Server(t, server.New(c, "tok", func() {}, slog.New(slog.DiscardHandler), host.NewStarter(nil, errors.New("no socket here"))))
 	t.Setenv("SPECTER_SERVER", api.URL)
 	t.Setenv("SPECTER_TOKEN", "tok")
 	outside := new(testserver.Server)

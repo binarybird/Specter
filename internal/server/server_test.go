@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"slices"
+	"specter/internal/apitest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,7 +23,17 @@ import (
 	"specter/internal/spec"
 )
 
-func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
+func TestMain(m *testing.M) {
+	code := dbtest.Main(m)
+	// After all tests, each operation was used with success and with an error.
+	if only := flag.Lookup("test.run").Value.String() + flag.Lookup("test.skip").Value.String(); code == 0 && only == "" {
+		if all := apitest.Untried(); len(all) != 0 {
+			fmt.Println("no test uses these operations of the API:", strings.Join(all, ", "))
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
 
 type rig struct {
 	*testing.T
@@ -31,6 +43,9 @@ type rig struct {
 	data    string
 	log     bytes.Buffer
 	woken   atomic.Int32
+
+	ref  control.AgentRef // the lead and its conversation, after full
+	conv string
 }
 
 func start(t *testing.T) *rig {
@@ -38,8 +53,7 @@ func start(t *testing.T) *rig {
 	pool := dbtest.New(t)
 	data := t.TempDir()
 	r := &rig{T: t, control: control.New(pool, data), pool: pool, data: data}
-	s := httptest.NewServer(New(r.control, "secret-token", func() { r.woken.Add(1) }, slog.New(slog.NewTextHandler(&r.log, nil)), nil))
-	t.Cleanup(s.Close)
+	s := apitest.Server(t, New(r.control, "secret-token", func() { r.woken.Add(1) }, slog.New(slog.NewTextHandler(&r.log, nil)), nil))
 	r.url = s.URL
 	return r
 }
