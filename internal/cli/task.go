@@ -293,6 +293,9 @@ func (c *cli) canSend(args []string) error {
 	if !d.Allowed {
 		return fmt.Errorf("refused: %s", d.Rule)
 	}
+	if d.Rate != "" {
+		d.Rule += ", at most " + d.Rate
+	}
 	fmt.Fprintln(c.out, "allowed:", d.Rule)
 	return nil
 }

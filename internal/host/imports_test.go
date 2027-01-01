@@ -2,6 +2,7 @@ package host
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,6 +50,14 @@ func TestToolsDeclareAudit(t *testing.T) {
 			if _, ok := audit.Actions[a]; !ok {
 				t.Errorf("%s declares unknown action %s", tool.Name, a)
 			}
+		}
+	}
+}
+
+func TestBlockingDeclaresTheEnd(t *testing.T) { // in a run that is not interactive
+	for _, tool := range allTools {
+		if tool.Name == "task_block" && !(slices.Contains(tool.AuditActions, "task.finished") && slices.Contains(tool.AuditActions, "run.finished")) {
+			t.Errorf("%s declares %v", tool.Name, tool.AuditActions)
 		}
 	}
 }

@@ -77,6 +77,19 @@ var assignTools = []builtinTool{
 		},
 	},
 	{
+		Tool: model.Tool{Name: "agent_resume", Description: "Let an agent go on that Specter has paused because its messages kept failing. If you can, first tell it what to do differently.",
+			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["agent"],"properties":{"agent":{"type":"string","description":"Such as writer-0"}}}`)},
+		AuditActions: []string{"agent.resumed", "tool.denied"},
+		Offered:      func(a control.Assignment, _ string) bool { return over(a, "resume") != nil },
+		Run: func(ctx context.Context, u *use) (outcome, error) {
+			var in struct{ Agent string }
+			if err := u.args(&in); err != nil {
+				return outcome{}, err
+			}
+			return outcome{}, u.c.ResumeAgentAs(ctx, u.ref, u.conv.UID, in.Agent, u.result(in.Agent+" goes on."))
+		},
+	},
+	{
 		Tool: model.Tool{Name: "task_status", Description: "List your task and its subtasks, with their phases.",
 			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`)},
 		AuditActions: []string{},

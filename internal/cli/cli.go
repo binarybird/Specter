@@ -37,6 +37,9 @@ specter agent pause | resume AGENT                   AGENT is RUN/MEMBER-N
 specter agent transcript AGENT [--task NAME]         an agent's conversations
 specter contacts AGENT [WORD]                        whom an agent may message
 specter can-send AGENT TO KIND [TYPE]                whether it may send a message, and by which rule
+specter dead-letters list [--run RUN]                messages that were accepted and then failed
+specter dead-letters show | discard RUN/mN
+specter dead-letters resend RUN/mN [--deadline 30m]  send it again as a new message
 specter usage RUN                                    what a run has used
 specter workspace show WS                            what a workspace holds, and its size
 specter workspace ls WS [PATH] [--run RUN]           its files; with --run, as that run sees them
@@ -127,6 +130,8 @@ func (c *cli) run(args []string) error {
 		return c.contacts(args[1:])
 	case "can-send":
 		return c.canSend(args[1:])
+	case "dead-letters":
+		return c.deadLetters(args[1:])
 	case "usage":
 		return c.usage(args[1:])
 	case "workspace":

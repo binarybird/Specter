@@ -168,8 +168,32 @@ func (c *cli) runShow(args []string) error {
 		fmt.Fprintln(c.out)
 		c.table(rows)
 	}
+	if len(s.Escalations) > 0 {
+		fmt.Fprintf(c.out, "\nEscalations:\n  %s\n", strings.Join(escalationLines(s.Escalations), "\n  "))
+	}
 	c.printResult(s)
 	return nil
+}
+
+func escalationLines(all []control.Escalation) (lines []string) {
+	for _, e := range all {
+		line := fmt.Sprintf("%s: %d %s", e.Agent, e.Failures, e.Class)
+		if e.Class == control.AgentClass {
+			what := "failed"
+			if e.Paused {
+				what = "paused"
+			}
+			line = fmt.Sprintf("%s: %s, %s", e.Agent, what, e.Code)
+		} else if e.Paused {
+			line += ", paused"
+		}
+		who := "told " + e.Told
+		if e.Told == "" {
+			who = "nobody to tell"
+		}
+		lines = append(lines, line+" ("+who+")")
+	}
+	return lines
 }
 
 func (c *cli) printResult(s *control.RunStatus) {
@@ -193,7 +217,7 @@ func stuckAgent(run string, a control.AgentStatus) string {
 	switch {
 	case a.Limit != nil:
 		return fmt.Sprintf("%s has reached the run's limit of %s. Raise it with `specter run budget %s`", a.Address, a.Limit, run)
-	case a.Reason == "PausedByOperator":
+	case a.Reason == "PausedByOperator" || a.Reason == "FailurePolicy":
 		return fmt.Sprintf("%s is paused. Continue it with `specter agent resume %s`", a.Address, a.Address)
 	}
 	return fmt.Sprintf("%s will not go on by itself (%s). After dealing with the cause, use `specter run resume %s`",
@@ -245,7 +269,7 @@ func cannotGoOn(s *control.RunStatus) error {
 	}
 	halt, waiting := map[string]bool{}, map[string]bool{}
 	for _, a := range s.Agents {
-		if a.State == "Active" && !a.Waiting || a.State == "Pending" || !s.Interactive && a.State == "Paused" && a.Reason == "AuditUnavailable" { // it tries again by itself
+		if a.State == "Active" && !a.Waiting || a.State == "Pending" || !s.Interactive && a.State == "Paused" && (a.Reason == "AuditUnavailable" || a.Reason == "FailurePolicy") { // which ends by itself
 			return nil
 		}
 		halt[a.Address], waiting[a.Address] = halted(a), a.Waiting

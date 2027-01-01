@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"specter.dev/specter/internal/audit"
 	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/policy"
 	"specter.dev/specter/internal/spec"
 )
 
@@ -136,6 +138,9 @@ func (w *write) recordRefusal(ctx context.Context, run Run, ref AgentRef, t talk
 	e.Context.Task = t.task.UID
 	e.Details = details
 	e.Reason = &audit.Reason{Code: err.Code}
+	if !err.blameless {
+		w.messageFailed(run, ref.UID, "", err.Code)
+	}
 	return w.audit(ctx, e)
 }
 
@@ -230,6 +235,10 @@ func (w *write) send(ctx context.Context, run Run, ref AgentRef, t talk, m Outgo
 	if err != nil {
 		return out, err
 	}
+	rule := policy.Message(&team, member, agent.member, m.Kind, m.Type)
+	if err := w.checkRate(ctx, ref, rule); err != nil {
+		return out, err
+	}
 	target, exists, err := w.conversationFor(ctx, agent.uid, t)
 	if err != nil {
 		return out, err
@@ -248,7 +257,7 @@ func (w *write) send(ctx context.Context, run Run, ref AgentRef, t talk, m Outgo
 	}
 	out.Agent = agent.address
 	if out.Number, err = w.deliver(ctx, run, letter{id: m.ID, to: agent.uid, from: &ref.UID, kind: m.Kind, typ: m.Type, body: body{m.Text, m.Data},
-		thread: thread, depth: depth, source: &t.uid, conversation: target, keep: keep}); err != nil {
+		thread: thread, depth: depth, source: &t.uid, conversation: target, keep: keep, rule: &rule.Index}); err != nil {
 		return out, err
 	}
 	if m.Wait {
@@ -269,7 +278,7 @@ func (w *write) cause(ctx context.Context, conversation, id string) (thread stri
 	return thread, depth, err
 }
 
-type recipient struct{ uid, address string }
+type recipient struct{ uid, address, member string }
 
 // recipient chooses one agent: idle first, then the shortest inbox.
 func (w *write) recipient(ctx context.Context, run Run, ref AgentRef, to target, limit int) (recipient, error) {
@@ -294,7 +303,7 @@ func (w *write) recipient(ctx context.Context, run Run, ref AgentRef, to target,
 		}
 		failed = false
 		if best.uid == "" && waiting < limit {
-			best = recipient{uid, address(run.Name, member, idx)}
+			best = recipient{uid, address(run.Name, member, idx), member}
 		}
 	}
 	switch {
@@ -306,6 +315,38 @@ func (w *write) recipient(ctx context.Context, run Run, ref AgentRef, to target,
 		return best, refuse("InboxFull", "%s has %d unread messages already", to.name, limit)
 	}
 	return best, nil
+}
+
+// checkRate holds an agent to how often a rule lets it send. What was refused
+// does not count.
+func (w *write) checkRate(ctx context.Context, ref AgentRef, d policy.Decision) error {
+	if d.Rate == "" {
+		return nil
+	}
+	n, per, err := spec.ParseRate(d.Rate)
+	if err != nil {
+		return err
+	}
+	// The oldest of the last n says when there is room again.
+	var wait float64
+	err = w.QueryRow(ctx, `SELECT extract(epoch FROM created_at + $3::interval - now()) FROM inbox
+		WHERE from_agent = $1 AND rule = $2 AND created_at > now() - $3::interval ORDER BY created_at DESC OFFSET $4 LIMIT 1`, ref.UID, d.Index, per, n-1).Scan(&wait)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	such := "messages"
+	if n == 1 {
+		such = "message"
+	}
+	unit := map[time.Duration]string{time.Second: "a second", time.Minute: "a minute", time.Hour: "an hour"}[per]
+	again := fmt.Sprintf("%d seconds", max(1, int(math.Ceil(wait))))
+	if wait > 120 {
+		again = fmt.Sprintf("%d minutes", int(math.Ceil(wait/60)))
+	}
+	return refuse("RateLimited", "you may send at most %d such %s %s. Try again in %s, for example after set_timer", n, such, unit, again)
 }
 
 // conversationFor finds where an agent gets a message: with its newest open
@@ -322,6 +363,15 @@ func (w *write) conversationFor(ctx context.Context, agent string, from talk) (u
 	return uid, err == nil, err
 }
 
+// general returns an agent's general conversation, and opens one if there is none.
+func (w *write) general(ctx context.Context, run Run, agent string) (string, error) {
+	uid, exists, err := w.conversationFor(ctx, agent, talk{})
+	if err == nil && !exists {
+		uid, err = w.openConversation(ctx, run, agent, "general", nil)
+	}
+	return uid, err
+}
+
 // letter is a message to store.
 type letter struct {
 	id, to       string
@@ -335,6 +385,8 @@ type letter struct {
 	conversation string
 	keep         time.Duration // 0 for as long as the run
 	reason       string
+	rule         *int    // the allow entry that permits it
+	resendOf     *string // the dead letter that it repeats
 }
 
 // deliver puts a message in a conversation, which also takes up its task again
@@ -346,10 +398,10 @@ func (w *write) deliver(ctx context.Context, run Run, l letter) (number int64, e
 		deadline = &at
 	}
 	err = w.QueryRow(ctx, `INSERT INTO inbox (id, run_uid, number, to_agent, from_agent, kind, type, body, thread, depth, reply_to,
-			from_conversation, conversation, deadline, state, reason, created_at)
-		VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM inbox WHERE run_uid = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'accepted', $14, now())
+			from_conversation, conversation, deadline, state, reason, rule, resend_of, created_at)
+		VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM inbox WHERE run_uid = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'accepted', $14, $15, $16, now())
 		RETURNING number`, l.id, run.UID, l.to, l.from, l.kind, l.typ, l.body, l.thread, l.depth, l.replyTo,
-		l.source, l.conversation, deadline, l.reason).Scan(&number)
+		l.source, l.conversation, deadline, l.reason, l.rule, l.resendOf).Scan(&number)
 	if err != nil {
 		return 0, err
 	}
@@ -363,17 +415,23 @@ func (w *write) deliver(ctx context.Context, run Run, l letter) (number int64, e
 
 // notify tells a conversation something on Specter's behalf.
 func (w *write) notify(ctx context.Context, run Run, conversation, text string) error {
+	_, err := w.notice(ctx, run, conversation, text)
+	return err
+}
+
+// notice is notify that returns the ID of what it sent, or "".
+func (w *write) notice(ctx context.Context, run Run, conversation, text string) (string, error) {
 	var agent string
 	err := w.QueryRow(ctx, `SELECT agent_uid FROM conversations WHERE uid = $1 AND open`, conversation).Scan(&agent)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // nobody is left to tell
+		return "", nil // nobody is left to tell
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	id := uuid.NewString()
 	_, err = w.deliver(ctx, run, letter{id: id, to: agent, kind: "notice", typ: spec.TextType, body: body{Text: text}, thread: id, depth: 1, conversation: conversation})
-	return err
+	return id, err
 }
 
 // checkCycle refuses a wait that could never end, because the conversation
@@ -400,16 +458,17 @@ type ask struct {
 	source                   string
 	answered                 bool
 	reason, state            string
+	again                    bool // sent once more by a user
 }
 
 func (w *write) asks(ctx context.Context, where string, args ...any) ([]ask, error) {
-	rows, err := w.Query(ctx, `SELECT i.id, i.thread, i.conversation, i.depth, i.number, i.from_agent, i.to_agent, i.from_conversation, i.answered, i.reason, i.state
+	rows, err := w.Query(ctx, `SELECT i.id, i.thread, i.conversation, i.depth, i.number, i.from_agent, i.to_agent, i.from_conversation, i.answered, i.reason, i.state, i.resend_of IS NOT NULL
 		FROM inbox i JOIN agents a ON a.uid = i.to_agent WHERE i.kind = 'ask' AND `+where+` ORDER BY i.number`, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (a ask, err error) {
-		err = row.Scan(&a.id, &a.thread, &a.conversation, &a.depth, &a.number, &a.from, &a.to, &a.source, &a.answered, &a.reason, &a.state)
+		err = row.Scan(&a.id, &a.thread, &a.conversation, &a.depth, &a.number, &a.from, &a.to, &a.source, &a.answered, &a.reason, &a.state, &a.again)
 		return a, err
 	})
 }
@@ -433,8 +492,14 @@ func (w *write) giveUp(ctx context.Context, run Run, a ask, code string) error {
 }
 
 func (w *write) bury(ctx context.Context, run Run, id, kind, code string) error {
-	if _, err := w.Exec(ctx, `UPDATE inbox SET state = 'dead', reason = $2 WHERE id = $1`, id, code); err != nil {
+	var from, asker *string
+	var again bool
+	if err := w.QueryRow(ctx, `UPDATE inbox SET state = 'dead', reason = $2, dead_at = now() WHERE id = $1
+		RETURNING from_agent, CASE kind WHEN 'ask' THEN from_conversation END, resend_of IS NOT NULL`, id, code).Scan(&from, &asker, &again); err != nil {
 		return err
+	}
+	if from != nil && !again { // which a user sent
+		w.messageFailed(run, *from, value(asker), code)
 	}
 	e := run.entry("message.deadLettered", "failed")
 	e.Target = audit.Target{Kind: "Message", ID: id}
@@ -476,7 +541,9 @@ func (w *write) reply(ctx context.Context, run Run, ref AgentRef, number int64, 
 	case len(found) == 0:
 		return refuse("InvalidMessage", "m%d is not a question to you", number)
 	case found[0].answered && found[0].reason != "":
-		return refuse("InvalidMessage", "m%d needs no answer any more: %s", number, found[0].reason)
+		late := refuse("InvalidMessage", "m%d needs no answer any more: %s", number, found[0].reason)
+		late.blameless = true
+		return late
 	case found[0].answered:
 		return refuse("InvalidMessage", "m%d has been answered already", number)
 	}
@@ -491,6 +558,9 @@ func (w *write) reply(ctx context.Context, run Run, ref AgentRef, number int64, 
 	reason := ""
 	if decline {
 		reason = "Refused"
+		if !found[0].again {
+			w.messageFailed(run, found[0].from, found[0].source, reason)
+		}
 	}
 	return w.answer(ctx, run, found[0], &ref.UID, m.Type, body{m.Text, m.Data}, reason)
 }
@@ -677,14 +747,9 @@ func (w *write) passOn(ctx context.Context, run Run, agent, uid string) error {
 		return err
 	}
 	if unread {
-		general, exists, err := w.conversationFor(ctx, agent, talk{})
+		general, err := w.general(ctx, run, agent)
 		if err != nil {
 			return err
-		}
-		if !exists {
-			if general, err = w.openConversation(ctx, run, agent, "general", nil); err != nil {
-				return err
-			}
 		}
 		if _, err := w.Exec(ctx, `UPDATE inbox SET conversation = $2 WHERE conversation = $1 AND state = 'accepted' AND kind IN ('tell', 'ask')`, uid, general); err != nil {
 			return err

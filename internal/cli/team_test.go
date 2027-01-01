@@ -297,3 +297,37 @@ func TestAuditPauseIsNotStuck(t *testing.T) {
 		t.Error("an interactive run waits for a person")
 	}
 }
+
+func TestCanSendShowsRate(t *testing.T) {
+	startTeam(t, `  entrypoint: lead
+  members: [{name: lead, roleRef: lead}, {name: writer, roleRef: writer}]
+  communication: {allow: [{from: [lead], to: [writer], kinds: [tell], types: [text], rate: 2/m}]}
+`)
+	want(t, specter("can-send", "r1/lead-0", "writer", "tell"), 0, "communication.allow[0], at most 2/m")
+}
+
+func TestEscalationLines(t *testing.T) {
+	got := strings.Join(escalationLines([]control.Escalation{
+		{Agent: "r1/researcher-0", Class: "denied", Code: "Denied", Failures: 3},
+		{Agent: "r1/writer-0", Class: "limited", Code: "RateLimited", Failures: 5, Paused: true, Told: "r1/lead-0"},
+		{Agent: "r1/writer-1", Class: "agent", Code: "CrashLimit", Failures: 1, Told: "r1/lead-0"},
+		{Agent: "r1/writer-1", Class: "agent", Code: "ModelError", Failures: 1, Paused: true, Told: "r1/lead-0"},
+	}), "\n")
+	want := "r1/researcher-0: 3 denied (nobody to tell)\nr1/writer-0: 5 limited, paused (told r1/lead-0)\nr1/writer-1: failed, CrashLimit (told r1/lead-0)\nr1/writer-1: paused, ModelError (told r1/lead-0)"
+	if got != want {
+		t.Errorf("%s", got)
+	}
+}
+
+// Such a pause ends by itself, unless the run waits for people.
+func TestFollowWaitsForPolicyPause(t *testing.T) {
+	s := &control.RunStatus{Run: control.Run{Name: "r1", Phase: "Running"}, Agents: []control.AgentStatus{{Address: "r1/lead-0", State: "Active", Waiting: true}, {Address: "r1/writer-0", State: "Paused", Reason: "FailurePolicy"}},
+		Tasks: []control.Task{{Name: "root", Phase: "Running", Agent: "r1/lead-0"}, {Name: "a", Parent: "root", Phase: "Running", Agent: "r1/writer-0"}}}
+	if err := cannotGoOn(s); err != nil {
+		t.Error(err)
+	}
+	s.Interactive = true
+	if err := cannotGoOn(s); err == nil || !strings.Contains(err.Error(), "specter agent resume r1/writer-0") {
+		t.Error(err)
+	}
+}

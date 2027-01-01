@@ -126,7 +126,7 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			if err := c.CommitFailure(t.ctx, a.ref, r.ID, false, 0); err != nil {
 				return nil, err
 			}
-			return t.stop(control.ContextFull, model.Failure{Message: contextFull})
+			return t.stop(control.ContextFull, m.Read, model.Failure{Message: contextFull})
 		}
 		limit := replyLimit(a.Assignment)
 		if next == summarize {
@@ -153,7 +153,7 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 					return nil, err
 				}
 				if summaries++; summaries == 2 {
-					return t.stop(control.ContextFull, model.Failure{Message: "the model did not summarize the conversation"})
+					return t.stop(control.ContextFull, m.Read, model.Failure{Message: "the model did not summarize the conversation"})
 				}
 				tooLong = true
 				continue
@@ -194,13 +194,13 @@ func (t *talk) callModel(m engine.ModelCall, tasks string) (any, error) {
 			a.h.Log.Error("model call failed", "agent", a.Address, "error", err)
 			switch f.Kind {
 			case model.Refused:
-				return t.stop(control.ModelRefused, f)
+				return t.stop(control.ModelRefused, m.Read, f)
 			case model.TooLong:
 				if next != summarize && lastReply(history) >= 0 {
 					tooLong = true
 					continue
 				}
-				return t.stop(control.ContextFull, model.Failure{Message: contextFull})
+				return t.stop(control.ContextFull, m.Read, model.Failure{Message: contextFull})
 			}
 			return called{talk: t, pause: "ModelError", why: control.Halt{Message: f.Message}}, nil
 		}
@@ -252,7 +252,7 @@ const maxMessage = 500 // characters
 
 // stop ends a conversation's work for a reason that another try does not
 // change. Without a task to block, the agent itself has to stop.
-func (t *talk) stop(reason string, f model.Failure) (any, error) {
+func (t *talk) stop(reason string, shown []string, f model.Failure) (any, error) {
 	if t.Kind == "general" && t.a.Run.Interactive {
 		return called{talk: t, pause: reason, why: control.Halt{Message: f.Message}}, nil
 	}
@@ -260,7 +260,7 @@ func (t *talk) stop(reason string, f model.Failure) (any, error) {
 	if reason == control.ToolUnavailable || !t.a.Run.Interactive {
 		note = append(note, f.Message)
 	}
-	err := t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason, note...)
+	err := t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason, shown, note...)
 	return called{talk: t, failed: true, pause: pauseReason(err)}, unlessPaused(err)
 }
 
@@ -301,7 +301,7 @@ func repair(m model.Message, history []model.Message) model.Message {
 func (t *talk) block(reason string, over *control.Limit) (any, error) {
 	var err error
 	if reason == control.ReplyTooLong {
-		err = t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason)
+		err = t.a.h.Control.StopTask(t.ctx, t.a.ref, t.UID, reason, nil)
 	} else {
 		err = t.a.h.Control.BlockTask(t.ctx, t.a.ref, t.UID, reason, over)
 	}

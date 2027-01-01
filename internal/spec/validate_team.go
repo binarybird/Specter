@@ -109,8 +109,8 @@ func (v *validator) hierarchy(t *Team, members, names map[string]bool) {
 		v.nonEmpty(at+".powers", h.Powers)
 		for j, p := range h.Powers {
 			switch p {
-			case "assign", "review", "cancel":
-			case "pause", "resume", "spawn", "stop":
+			case "assign", "review", "cancel", "resume":
+			case "pause", "spawn", "stop":
 				v.add(fmt.Sprintf("%s.powers[%d]", at, j), "NotYetSupported", "agents cannot %s others in this version", p)
 			default:
 				v.add(fmt.Sprintf("%s.powers[%d]", at, j), "InvalidValue", "%q is not a power", p)
@@ -162,6 +162,13 @@ func (v *validator) communication(t *Team, names map[string]bool) {
 					v.add(fmt.Sprintf("%skinds[%d]", at, j), "InvalidValue", "%q is not a kind of message", k)
 				}
 			}
+			if r.Rate != "" {
+				if _, _, err := ParseRate(r.Rate); err != nil {
+					v.add(at+"rate", "InvalidValue", "%v", err)
+				} else if !all {
+					v.add(at+"rate", "InvalidValue", "what is denied has no rate; set it in an allow entry")
+				}
+			}
 			switch r.Durability {
 			case "", "durable":
 			case "ephemeral":
@@ -173,6 +180,16 @@ func (v *validator) communication(t *Team, names map[string]bool) {
 	}
 	rules("allow", t.Communication.Allow, true)
 	rules("deny", t.Communication.Deny, false)
+	policies := t.Communication.OnFailure.ByClass()
+	for _, class := range sortedKeys(policies) {
+		at, p := "spec.communication.onFailure."+class+".", policies[class]
+		if v.required(at+"action", p.Action) && !slices.Contains([]string{"return", "escalate", "pause"}, p.Action) {
+			v.add(at+"action", "InvalidValue", "must be return, escalate or pause")
+		}
+		if p.EscalateAfter < 0 {
+			v.add(at+"escalateAfter", "InvalidValue", "must be at least 1; leave it out for the default")
+		}
+	}
 }
 
 func (v *validator) plan(t *Team, members, params map[string]bool) {
@@ -248,5 +265,29 @@ func (v *validator) runOfTeam(r *TeamRun, t *Team) {
 	}
 	if t.Entrypoint == "" && r.Task.ResultSchema != nil {
 		v.add("spec.task.resultSchema", "InvalidValue", "team %s has no entrypoint, so the run has no task of its own. Set resultSchema on planned tasks", r.TeamRef)
+	}
+}
+
+// unsupervised warns about members whose failures nobody in the team would hear
+// of. For the entrypoint that is normal.
+func (v *validator) unsupervised(t *Team) {
+	acts, pauses := false, false
+	for _, p := range t.Communication.OnFailure.ByClass() {
+		acts = acts || p.After() > 0
+		pauses = pauses || p.Action == "pause"
+	}
+	if !acts {
+		return
+	}
+	for _, m := range t.Members {
+		sends := slices.ContainsFunc(t.Communication.Allow, func(r Rule) bool {
+			return slices.ContainsFunc(r.From, func(n string) bool { return slices.Contains(t.Expand(n), m.Name) })
+		})
+		if sends && m.Name != t.Entrypoint && len(t.Supervisors(m.Name, "")) == 0 {
+			v.add("spec.communication.onFailure", "NoSupervisor", "nobody in spec.hierarchy supervises %s, so its failures are only shown in the run's status and the audit log", m.Name)
+		}
+		if sends && pauses && !t.Interactive && len(t.Supervisors(m.Name, "resume")) == 0 {
+			v.add("spec.communication.onFailure", "NobodyResumes", "nobody in spec.hierarchy holds resume over %s, so it fails instead of being paused", m.Name)
+		}
 	}
 }

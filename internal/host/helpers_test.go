@@ -1,12 +1,15 @@
 package host
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 
 	"specter.dev/specter/internal/control"
 	"specter.dev/specter/internal/model"
+	"specter.dev/specter/internal/spec"
 )
 
 // startSmall runs the small team. If teamSpec is not empty, it takes the
@@ -57,4 +60,35 @@ func textOf(q model.Request) string {
 		}
 	}
 	return b.String()
+}
+
+// reaction is a tool call that a model makes once in a conversation, when what
+// it is shown holds both texts.
+type reaction struct{ who, seen, tool, args string }
+
+// reacting replaces the script by a model that goes by what it is shown, and
+// not by how many replies it has given. The first reaction that fits and has not
+// been used is next. Without one, the model stops.
+func reacting(all ...reaction) func(*Options) {
+	return func(o *Options) {
+		p, _ := o.Providers(spec.ModelEndpoint{})
+		p.(*recorder).Provider = reactions(all)
+	}
+}
+
+type reactions []reaction
+
+func (all reactions) Call(_ context.Context, q model.Request) (model.Message, *model.Usage, error) {
+	used, text := map[string]bool{}, textOf(q)
+	for _, m := range q.Messages {
+		for _, c := range m.ToolCalls {
+			used[c.ID] = true
+		}
+	}
+	for i, r := range all {
+		if id := fmt.Sprint("reaction-", i); !used[id] && strings.Contains(text, r.who) && strings.Contains(text, r.seen) {
+			return model.Message{Role: "assistant", ToolCalls: []model.ToolCall{{ID: id, Name: r.tool, Args: r.args}}}, &model.Usage{}, nil
+		}
+	}
+	return model.Message{Role: "assistant", Text: "Waiting."}, &model.Usage{}, nil
 }

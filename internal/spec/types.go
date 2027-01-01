@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"specter.dev/specter/internal/model"
@@ -205,16 +207,51 @@ const TextType = "text"
 var MessageKinds = []string{"ask", "tell"}
 
 type Communication struct {
-	Allow     []Rule        `json:"allow,omitempty"`
-	Deny      []Rule        `json:"deny,omitempty"`
-	Limits    MessageLimits `json:"limits"`
-	OnFailure Later         `json:"onFailure,omitempty"`
+	Allow     []Rule          `json:"allow,omitempty"`
+	Deny      []Rule          `json:"deny,omitempty"`
+	Limits    MessageLimits   `json:"limits"`
+	OnFailure FailurePolicies `json:"onFailure,omitzero"`
 }
 
 // IsZero leaves out rules that say nothing, so that teams stored before there
 // were any still compare as unchanged.
 func (c Communication) IsZero() bool {
-	return c.Allow == nil && c.Deny == nil && c.Limits == defaultLimits
+	return c.Allow == nil && c.Deny == nil && c.Limits == defaultLimits && c.OnFailure == (FailurePolicies{})
+}
+
+// FailurePolicies says what follows when an agent's messages fail, for each
+// class of failure. Without one, the sender gets the error and decides.
+type FailurePolicies struct {
+	Denied        *FailurePolicy `json:"denied,omitempty"`
+	Invalid       *FailurePolicy `json:"invalid,omitempty"`
+	Limited       *FailurePolicy `json:"limited,omitempty"`
+	Undeliverable *FailurePolicy `json:"undeliverable,omitempty"`
+	Timeout       *FailurePolicy `json:"timeout,omitempty"`
+	Refused       *FailurePolicy `json:"refused,omitempty"`
+}
+
+type FailurePolicy struct {
+	Action        string `json:"action"`                  // return, escalate or pause
+	EscalateAfter int    `json:"escalateAfter,omitempty"` // failures within an hour; 0 is for the action's default
+}
+
+// ByClass gives the policies that are set.
+func (f FailurePolicies) ByClass() map[string]FailurePolicy {
+	set := map[string]FailurePolicy{}
+	for class, p := range map[string]*FailurePolicy{"denied": f.Denied, "invalid": f.Invalid, "limited": f.Limited, "undeliverable": f.Undeliverable, "timeout": f.Timeout, "refused": f.Refused} {
+		if p != nil {
+			set[class] = *p
+		}
+	}
+	return set
+}
+
+// After is how many failures it takes for the policy to act, or 0 if it never does.
+func (p FailurePolicy) After() int {
+	if p.EscalateAfter == 0 && (p.Action == "escalate" || p.Action == "pause") {
+		return 1
+	}
+	return p.EscalateAfter
 }
 
 type Rule struct {
@@ -223,7 +260,7 @@ type Rule struct {
 	Kinds      []string `json:"kinds,omitempty"`
 	Types      []string `json:"types,omitempty"`
 	Durability string   `json:"durability,omitempty"`
-	Rate       Later    `json:"rate,omitempty"`
+	Rate       string   `json:"rate,omitempty"`
 }
 
 type MessageLimits struct {
@@ -253,17 +290,21 @@ func (t *Team) Expand(name string) []string {
 // HasPower reports whether a member was given a power over another. Powers are
 // never inherited, and none implies another.
 func (t *Team) HasPower(supervisor, member, power string) bool {
+	return slices.Contains(t.Supervisors(member, power), supervisor)
+}
+
+// Supervisors lists who holds a power over a member, or any power if none is
+// given, in the order of the hierarchy.
+func (t *Team) Supervisors(member, power string) (all []string) {
 	for _, h := range t.Hierarchy {
-		if h.Supervisor != supervisor || !slices.Contains(h.Powers, power) {
+		if power != "" && !slices.Contains(h.Powers, power) {
 			continue
 		}
-		for _, o := range h.Over {
-			if slices.Contains(t.Expand(o), member) {
-				return true
-			}
+		if slices.ContainsFunc(h.Over, func(o string) bool { return slices.Contains(t.Expand(o), member) }) {
+			all = append(all, h.Supervisor)
 		}
 	}
-	return false
+	return all
 }
 
 type Member struct {
@@ -396,3 +437,16 @@ func DecodeSpec(kind string, b []byte) (any, error) {
 	s := create()
 	return s, json.Unmarshal(b, s)
 }
+
+// ParseRate reads a rate such as 30/m: a number a second, minute or hour.
+func ParseRate(s string) (n int, per time.Duration, err error) {
+	count, unit, _ := strings.Cut(s, "/")
+	per = map[string]time.Duration{"s": time.Second, "m": time.Minute, "h": time.Hour}[unit]
+	n, err = strconv.Atoi(count)
+	if err != nil || strconv.Itoa(n) != count || n < 1 || n > maxRate || per == 0 {
+		return 0, 0, fmt.Errorf("%q is not a rate such as 1/s, 30/m or 100/h, with a number from 1 to %d", s, maxRate)
+	}
+	return n, per, nil
+}
+
+const maxRate = 100_000

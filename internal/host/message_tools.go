@@ -161,7 +161,7 @@ var messageTools = []builtinTool{
 	{
 		Tool: model.Tool{Name: "send", Description: "Tell another agent something. No answer comes back.",
 			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["to"],"properties":{` + toField + `,` + textField + `,` + typeField + `}}`)},
-		AuditActions: []string{"message.denied"},
+		AuditActions: []string{"message.denied", "failure.escalated", "agent.paused", "agent.failed"},
 		Offered:      maySend("tell"),
 		Run: func(ctx context.Context, u *use) (outcome, error) {
 			m, err := u.outgoing("tell")
@@ -176,7 +176,7 @@ var messageTools = []builtinTool{
 			"With wait false you go on, and the answer arrives as a message.",
 			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["to"],"properties":{` + toField + `,` + textField + `,` + typeField + `,` +
 				`"wait":{"type":"boolean"},"deadline":{"type":"string","description":"How long the answer may take, such as 10m; 30m if left out"}}}`)},
-		AuditActions: []string{"message.denied"},
+		AuditActions: []string{"message.denied", "failure.escalated", "agent.paused", "agent.failed"},
 		Offered:      maySend("ask"),
 		Run: func(ctx context.Context, u *use) (outcome, error) {
 			m, err := u.outgoing("ask")
@@ -221,7 +221,7 @@ var messageTools = []builtinTool{
 		Tool: model.Tool{Name: "reply", Description: "Answer a question from another agent, once. With refuse true, decline it and say why.",
 			Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["message","text"],"properties":{` +
 				`"message":{"type":"string","description":"The question, such as m12"},` + textField + `,"data":{"description":"Structured content, if useful"},"refuse":{"type":"boolean"}}}`)},
-		AuditActions: []string{"message.denied"},
+		AuditActions: []string{"message.denied", "failure.escalated", "agent.paused", "agent.failed"},
 		Offered:      func(a control.Assignment, _ string) bool { return a.Askable },
 		Run: func(ctx context.Context, u *use) (outcome, error) {
 			var in struct {

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -261,5 +262,57 @@ func TestOpeningWithoutPeople(t *testing.T) {
 				t.Errorf("task_block in %s:\n%s", kind, got)
 			}
 		}
+	}
+}
+
+// A model that does not wait as it is told to is stopped like any other that
+// keeps being refused.
+func TestRetryAfterRateLimit(t *testing.T) {
+	team := "  interactive: true\n  entrypoint: lead\n" + crew + "  communication: {allow: [{from: [lead], to: [writer], kinds: [tell], types: [text], rate: 1/h}]}\n"
+	calls := strings.Repeat("{name: send, args: {to: writer, text: Hello}}, ", 40)
+	r := startSmall(t, "  - {match: You are r1/lead-0, toolCalls: ["+calls+"]}\n  - {match: You are r1/writer, text: Thanks.}\n", team, nil)
+	r.until("lead-0 paused", func(s *control.RunStatus) bool {
+		return slices.ContainsFunc(s.Agents, func(a control.AgentStatus) bool {
+			return a.Address == "r1/lead-0" && a.State == "Paused" && a.Reason == "TooManyRefusals"
+		})
+	})
+	if n := r.count("message.denied"); n != 30 {
+		t.Errorf("%d entries", n)
+	}
+}
+
+// The lead waits for the writer's answer, and hears of its pause all the same.
+func TestAgentResumeWhileWaiting(t *testing.T) {
+	team := alone + "  entrypoint: lead\n" + crew + "  hierarchy: [{supervisor: lead, over: [writer], powers: [assign, resume]}]\n" +
+		"  communication: {allow: [{from: [writer], to: [lead], kinds: [tell], types: [text]}, {from: [lead], to: [writer], kinds: [ask], types: [text]}], onFailure: {denied: {action: pause}}}\n"
+	const onTask = "Finish by calling task_complete"
+	r := startSmall(t, done, team, reacting(
+		reaction{"You are r1/lead-0", "It is paused", "agent_resume", `{"agent": "writer-0"}`},
+		reaction{"You are r1/lead-0", onTask, "task_create", `{"name": "a", "assignee": "writer", "text": "Write"}`},
+		reaction{"You are r1/lead-0", onTask, "ask", `{"to": "writer-0", "text": "How far?"}`},
+		reaction{"You are r1/writer", "How far?", "send", `{"to": "checker", "text": "Hello"}`},
+		reaction{"You are r1/writer", "Denied", "task_complete", `{"text": "Written."}`},
+		reaction{"You are r1/lead-0", "Written.", "task_complete", `{"text": "All done."}`}))
+	r.endsWith("All done.")
+	if n := r.count("agent.resumed"); n != 1 {
+		t.Errorf("%d agents resumed", n)
+	}
+}
+
+func TestAgentResume(t *testing.T) {
+	team := alone + "  entrypoint: lead\n" + crew + "  hierarchy: [{supervisor: lead, over: [writer], powers: [assign, resume]}]\n" +
+		"  communication: {allow: [{from: [writer], to: [lead], kinds: [tell], types: [text]}], onFailure: {denied: {action: pause}}}\n"
+	r := startSmall(t, done, team, reacting(
+		reaction{"You are r1/lead-0", "", "task_create", `{"name": "a", "assignee": "writer", "text": "Write"}`},
+		reaction{"You are r1/writer", "", "send", `{"to": "checker", "text": "Hello"}`},
+		reaction{"You are r1/lead-0", "It is paused", "agent_resume", `{"agent": "writer-0"}`},
+		reaction{"You are r1/writer", "Denied", "task_complete", `{"text": "Written."}`},
+		reaction{"You are r1/lead-0", "Written.", "task_complete", `{"text": "All done."}`}))
+	r.endsWith("All done.")
+	if q := r.asked("r1/lead-0")[0]; !strings.Contains(q.System, "You may let these go on when Specter has paused them: writer (agent_resume).") {
+		t.Error(q.System)
+	}
+	if q := r.asked("r1/writer-0")[0]; slices.ContainsFunc(q.Tools, func(d model.Tool) bool { return d.Name == "agent_resume" }) {
+		t.Error("an agent without the power is offered agent_resume")
 	}
 }

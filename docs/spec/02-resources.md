@@ -77,7 +77,7 @@ A `Team` is a reusable definition. Applying one starts nothing.
 | `hierarchy[]` | `[]` | `{supervisor, over, powers}` |
 | `messageTypes[]` | `[]` | `{name, schema}` in JSON Schema; `text` is built in |
 | `topics[]` | `[]` | `{name, messageType}` |
-| `communication` | deny all | `{allow, deny, limits, onFailure}` |
+| `communication` | deny all | `{allow, deny, limits, onFailure}`; see [Permission rules](05-coordination.md#permission-rules) and [Failure policy](05-coordination.md#policy) |
 | `noDirectPath[]` | `[]` | Members that must have no direct path between them |
 | `exports[]` | `[]` | Members that other teams may contact, and how |
 | `workspaces[]` | `[]` | `{workspaceRef, isolation, access}` |
@@ -442,4 +442,4 @@ When calls must wait for a `ModelEndpoint`, runs take turns, and then conversati
 
 A stored key may still be unset when a spec is applied. A run that needs it fails at once with `SecretNotSet` and the key's name, so set secrets before starting runs. If the team is `interactive`, the run stays `Pending` instead, and starts by itself once the key is set. Task deadlines count meanwhile.
 
-It SHOULD warn about members no one can reach, supervisors that can assign but not talk, paths through shared resources between members who cannot message each other, and tool names that the server does not offer.
+It SHOULD warn about members no one can reach, failure policies that no supervisor hears of, supervisors that can assign but not talk, paths through shared resources between members who cannot message each other, and tool names that the server does not offer.

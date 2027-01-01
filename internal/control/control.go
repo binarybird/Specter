@@ -67,7 +67,10 @@ func (c *Control) transact(ctx context.Context, w *write, fn func() error) error
 	w.c = c
 	err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
 		w.Tx = tx
-		return fn()
+		if err := fn(); err != nil {
+			return err
+		}
+		return w.settleFailures(ctx)
 	})
 	if err == nil {
 		for _, project := range w.secrets { // so that the log knows them too
@@ -88,6 +91,8 @@ type Error struct {
 	Message string         `json:"message"`
 	Retry   string         `json:"retry"` // no, sameKey or after
 	Fields  []spec.Problem `json:"fields"`
+
+	blameless bool // which the caller could not know, so it is no failure of its own
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
@@ -132,6 +137,7 @@ type write struct {
 	project   string   // of the agent that acts
 	secrets   []string // projects whose secrets this changes
 	scrubbers map[string]*secret.Scrubber
+	failures  []failure // of messages, for settleFailures
 }
 
 func (w *write) audit(ctx context.Context, e audit.Entry) error {

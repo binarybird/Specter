@@ -36,7 +36,8 @@ type RunStatus struct {
 	Tasks  []Task        `json:"tasks"` // in order of creation
 	Result *Result       `json:"result,omitempty"`
 
-	Activity []Activity `json:"activity,omitempty"` // in workspaces
+	Activity    []Activity   `json:"activity,omitempty"`    // in workspaces
+	Escalations []Escalation `json:"escalations,omitempty"` // the newest, latest last
 }
 
 type AgentStatus struct {
@@ -209,6 +210,11 @@ func (w *write) updateRun(ctx context.Context, k spec.Key, uid string, next *spe
 	if _, err := w.Exec(ctx, sql, uid); err != nil {
 		return err
 	}
+	if !next.Paused { // their time stood still
+		if _, err := w.Exec(ctx, `UPDATE agents SET paused_at = now() WHERE run_uid = $1 AND state = 'Paused' AND reason = $2`, uid, failurePolicy); err != nil {
+			return err
+		}
+	}
 	if err := w.audit(ctx, run.entry(action, "succeeded")); err != nil {
 		return err
 	}
@@ -362,6 +368,9 @@ func (c *Control) runStatus(ctx context.Context, uid string) (*RunStatus, error)
 			return err
 		}
 		if s.Activity, err = getActivity(ctx, tx, s.Run); err != nil {
+			return err
+		}
+		if s.Escalations, err = getEscalations(ctx, tx, uid); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `SELECT result FROM runs WHERE uid = $1`, uid).Scan(&s.Result)

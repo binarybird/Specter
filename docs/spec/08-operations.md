@@ -61,7 +61,7 @@ specter can-send FROM TO KIND [TYPE]                 explain which rule decides
 
 specter inbox                                        questions, approvals, escalations
 specter approve | reject ID
-specter dead-letters list | show | resend | discard
+specter dead-letters list [--run RUN] | show | resend [--deadline 30m] | discard   RUN/m12
 specter workspace show WS                            size of each part
 specter workspace ls | cat | log | diff | records | artifacts | work   WS ... [--run RUN]
 specter workspace artifact WS ID [-o FILE]

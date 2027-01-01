@@ -7,7 +7,7 @@ The biggest risk is not infrastructure. It is whether teams of agents do better 
 0. **Does a team help?** Done; see [Phase 0 result](#phase-0-result). A throwaway prototype ([prototype/phase0](../../prototype/phase0/README.md)) ran a team from a subset of the spec against a single agent built from the same file, with every role's prompt and tools. Nothing in its code depends on the task.
 1. **One useful team, on one machine.** The first milestone is a team of one agent, tested with scripted model replies, because one agent must work as well as many. The test task is then the [UX review](examples/ux-review-team.yaml), run against your own website. `specterd dev` with `Role`, `Team`, `TeamRun`, `Task` and plans; `tell` and `ask` with rules, and `contacts`; `assign` and `review`; a container sandbox; remote and local tool servers, with the browser as the first; workspace files, collections with guarded fields, artifacts and the [work log](06-workspaces.md#work-log), with a way for people to put files in; secrets with derived keys, and run parameters; transcripts, budgets and [audit entries](07a-audit.md). Uses the engine interface.
 
-   In this phase, failures reach whoever can act on them without an operator inbox: the sender gets a typed error, the creator of a task gets a notice, and the run's status and `--follow` show what is stuck. The counting rules of `onFailure`, `rate`, and the notice to a supervisor after repeated refusals come in phase 2.
+   In this phase, failures reach whoever can act on them without an operator inbox: the sender gets a typed error, the creator of a task gets a notice, and the run's status and `--follow` show what is stuck. The counting rules of `onFailure`, `rate`, and the notice to a supervisor after repeated refusals came with milestone M7 of phase 2.
 2. **Full coordination.** Runs that [never wait for a person](05-coordination.md#working-without-people), tool rules, failure policies, all message kinds, spawning, information paths, and last, for interactive teams, the operator inbox and approvals.
 
    Phases 2 and 3 overlap. Phase 3 follows the failure policies, because teams that write code need it most; the rest of phase 2 comes after it. See the [phase 2 plan](../superpowers/plans/2026-12-30-phase-2.md).
@@ -72,7 +72,7 @@ A10 and A12 use [examples/ux-review-team.yaml](examples/ux-review-team.yaml). Th
 
 *Pass:* the run is `Succeeded`, `main` is unchanged, every action appears in one trace, and usage totals equal the sum of the model calls.
 
-**A2. A disallowed message** (phase 2)
+**A2. A disallowed message** (phase 2; the warning by `apply` comes with information paths)
 1. `researcher-0` tries to `tell` `coder-0`. No rule allows it.
 
 *Pass:* the researcher gets `Denied`, the coder receives nothing, and an audit record exists. After the third refusal within an hour, `lead-0` is told once. `specter can-send` gives the same answer. `apply` had already warned that the two are joined through `findings`.
@@ -88,7 +88,7 @@ A10 and A12 use [examples/ux-review-team.yaml](examples/ux-review-team.yaml). Th
 
 *Pass:* in each case one merges and the other returns to `Running`, with `MergeConflict` and then `CheckFailed`. After fixes, all changes are present and the run's branch never failed its checks.
 
-**A5. An agent crash** (phase 2)
+**A5. An agent crash** (phase 2, with a tool server's `write` call; again in phase 3, with `shell`)
 1. `coder-0`'s actor is made to crash while a message is unread and a `shell` command has started.
 
 *Pass:* it restarts with a higher epoch, still has the message, and is told that the command's outcome is unknown. The command is not run again automatically.
@@ -136,7 +136,7 @@ A10 and A12 use [examples/ux-review-team.yaml](examples/ux-review-team.yaml). Th
 
 *Pass:* each program decodes the original password. Transcripts show `[secret:...]` in place of the stored password and every derived form. After rotation, all three change. A template naming another secret or an unknown key is rejected on `apply`.
 
-**A14. Message order and retries** (phase 2)
+**A14. Message order and retries** (phase 2, with two control instances on one database; again in phase 4, with separate API servers and signed receipts)
 1. An agent sends 100 numbered messages to one recipient through two API servers, while replies to the sender are dropped at random and the recipient's actor crashes twice.
 2. An old receipt is replayed. An operator resends a dead letter.
 

@@ -53,14 +53,14 @@ Items 1 to 4 MUST stay the same throughout a conversation; a configuration chang
 | `Starting` | Loading conversation and configuration |
 | `Active` | At least one conversation is thinking, acting or waiting |
 | `Idle` | Nothing to do; uses no model or sandbox time |
-| `Paused` | Stopped by a supervisor, operator, budget or spec |
+| `Paused` | Stopped by a supervisor, operator, budget, [failure policy](05-coordination.md#policy) or spec |
 | `Stopping` | Finishing the current step |
 | `Stopped` | Ended normally |
 | `Failed` | Crash limit reached or configuration unusable |
 
 `Pending`, `Paused` and `Failed` always carry a reason. Each conversation of an active agent is `Thinking` (a model call is running or queued), `Acting` (running tools) or `Waiting` (for a reply, approval or subtask).
 
-An agent wakes for a task, a message, a reply, a timer it set, or a control action. A conversation rests when a turn ends without a tool call and nothing is unread. If a task's conversation rests without the task being completed or blocked, the agent is reminded once, then the task is `Blocked` and its creator is told. It may rest without a reminder while something will wake it: an open question, a timer, or a subtask that can still go on. A queued subtask cannot, if blocked tasks or failed agents leave nobody to take it. When the last subtask that could go on gets stuck, the resting agent is woken and told. A paused agent is different: ending the pause is up to the operator, so `--follow` reports it and the agent that waits is not disturbed.
+An agent wakes for a task, a message, a reply, a timer it set, or a control action. A conversation rests when a turn ends without a tool call and nothing is unread. If a task's conversation rests without the task being completed or blocked, the agent is reminded once, then the task is `Blocked` and its creator is told. It may rest without a reminder while something will wake it: an open question, a timer, or a subtask that can still go on. A queued subtask cannot, if blocked tasks or failed agents leave nobody to take it. When the last subtask that could go on gets stuck, the resting agent is woken and told. A paused agent is different: ending the pause is up to the operator, or for a [failure policy](05-coordination.md#policy) to its supervisor, so `--follow` reports it and the agent that waits is not disturbed.
 
 ### The general conversation
 

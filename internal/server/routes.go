@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,21 +48,25 @@ const (
 )
 
 var routes = []route{
-	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged", "task.finished", "run.finished"}, apply},
+	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, apply},
 	{"GET " + project + "/{kind}", nil, list},
 	{"GET " + project + "/{kind}/{name}", nil, get},
 	{"DELETE " + project + "/{kind}/{name}", []string{"object.deleted"}, remove},
-	{"POST " + project + "/teamruns/{name}/pause", []string{"object.applied", "run.paused"}, action((*control.Control).PauseRun)},
-	{"POST " + project + "/teamruns/{name}/resume", []string{"object.applied", "run.resumed"}, action((*control.Control).ResumeRun)},
-	{"POST " + project + "/teamruns/{name}/cancel", []string{"run.cancelled", "task.finished", "run.finished"}, action((*control.Control).CancelRun)},
-	{"POST " + project + "/teamruns/{name}/budget", []string{"object.applied", "run.budgetChanged"}, setBudget},
+	{"POST " + project + "/teamruns/{name}/pause", []string{"object.applied", "run.paused", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, action((*control.Control).PauseRun)},
+	{"POST " + project + "/teamruns/{name}/resume", []string{"object.applied", "run.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, action((*control.Control).ResumeRun)},
+	{"POST " + project + "/teamruns/{name}/cancel", []string{"run.cancelled", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, action((*control.Control).CancelRun)},
+	{"POST " + project + "/teamruns/{name}/budget", []string{"object.applied", "run.budgetChanged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, setBudget},
 	{"GET " + project + "/teamruns/{name}/can-send", nil, canSend},
 	{"GET " + project + "/teamruns/{name}/agents/{agent}/transcript", []string{"transcript.read"}, transcript},
 	{"GET " + project + "/teamruns/{name}/agents/{agent}/contacts", nil, contacts},
-	{"POST " + project + "/teamruns/{name}/agents/{agent}/pause", []string{"agent.paused"}, onPart("agent", (*control.Control).PauseAgent)},
-	{"POST " + project + "/teamruns/{name}/agents/{agent}/resume", []string{"agent.resumed"}, onPart("agent", (*control.Control).ResumeAgent)},
-	{"POST " + project + "/teamruns/{name}/tasks/{task}/cancel", []string{"task.finished", "run.finished"}, onPart("task", (*control.Control).CancelTaskAs)},
-	{"POST " + project + "/teamruns/{name}/tasks/{task}/resume", []string{"task.resumed"}, resumeTask},
+	{"POST " + project + "/teamruns/{name}/agents/{agent}/pause", []string{"agent.paused", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("agent", (*control.Control).PauseAgent)},
+	{"POST " + project + "/teamruns/{name}/agents/{agent}/resume", []string{"agent.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("agent", (*control.Control).ResumeAgent)},
+	{"POST " + project + "/teamruns/{name}/tasks/{task}/cancel", []string{"task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("task", (*control.Control).CancelTaskAs)},
+	{"POST " + project + "/teamruns/{name}/tasks/{task}/resume", []string{"task.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, resumeTask},
+	{"GET " + project + "/deadletters", nil, deadLetters},
+	{"GET " + project + "/teamruns/{name}/deadletters/{letter}", []string{"message.read"}, deadLetter},
+	{"POST " + project + "/teamruns/{name}/deadletters/{letter}/resend", []string{"message.resent"}, resend},
+	{"POST " + project + "/teamruns/{name}/deadletters/{letter}/discard", []string{"message.discarded"}, discard},
 	{"GET " + workspace + "/files", nil, files},
 	{"POST " + workspace + "/files", []string{"workspace.pushed"}, push},
 	{"GET " + workspace + "/file", []string{"workspace.read"}, readFile},
@@ -274,6 +280,72 @@ func contacts(ctx context.Context, c *call) (any, error) {
 		return nil, err
 	}
 	return c.control.ContactsOf(ctx, k, c.PathValue("agent"), c.URL.Query().Get("query"))
+}
+
+func deadLetters(ctx context.Context, c *call) (any, error) {
+	p, run := c.PathValue("project"), c.URL.Query().Get("run")
+	if !spec.ValidName(p) || run != "" && !spec.ValidName(run) {
+		return nil, notFound()
+	}
+	all, err := c.control.DeadLetters(ctx, p, run)
+	return listOf(all), err
+}
+
+// letter reads which message a request is about.
+func (c *call) letter() (spec.Key, int64, error) {
+	k, err := c.key()
+	if err != nil {
+		return k, 0, err
+	}
+	id, ok := strings.CutPrefix(c.PathValue("letter"), "m")
+	n, err := strconv.ParseInt(id, 10, 64)
+	if !ok || err != nil || n < 1 {
+		return k, 0, invalid("name a message such as m12")
+	}
+	return k, n, nil
+}
+
+func deadLetter(ctx context.Context, c *call) (any, error) {
+	k, n, err := c.letter()
+	if err != nil {
+		return nil, err
+	}
+	return c.control.DeadLetter(ctx, c.by, k, n)
+}
+
+// Resent says what a dead letter was sent again as.
+type Resent struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+}
+
+func resend(ctx context.Context, c *call) (any, error) {
+	k, n, err := c.letter()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Deadline string `json:"deadline"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	var deadline spec.Duration
+	if in.Deadline != "" {
+		if deadline, err = spec.ParseDuration(in.Deadline); err != nil || deadline <= 0 {
+			return nil, invalid("the deadline must be a duration such as 30m")
+		}
+	}
+	a, err := c.control.ResendMessage(ctx, c.by, k, n, time.Duration(deadline))
+	return Resent{fmt.Sprintf("m%d", a.Number), a.Agent}, err
+}
+
+func discard(ctx context.Context, c *call) (any, error) {
+	k, n, err := c.letter()
+	if err != nil {
+		return nil, err
+	}
+	return struct{}{}, c.control.DiscardMessage(ctx, c.by, k, n)
 }
 
 func canSend(ctx context.Context, c *call) (any, error) {

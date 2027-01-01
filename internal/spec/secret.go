@@ -185,11 +185,14 @@ var (
 
 // Warnings points out what is allowed but probably a mistake.
 func (o *Object) Warnings() []Problem {
+	v := &validator{o: o}
+	if t, ok := o.Spec.(*Team); ok {
+		v.unsupervised(t)
+	}
 	s, ok := o.Spec.(*Secret)
 	if !ok {
-		return nil
+		return v.problems
 	}
-	v := &validator{o: o}
 	for _, k := range sortedKeys(s.Derived) {
 		bad := userInfo.MatchString(s.Derived[k])
 		for _, w := range longWord.FindAllString(expression.ReplaceAllString(s.Derived[k], " "), -1) {

@@ -61,7 +61,7 @@ func hasOthers(team *spec.Team, member string, idx int, to target) bool {
 // mayReach is the one check behind sending, contacts and can-send.
 func mayReach(team *spec.Team, member string, idx int, to target, kind, typ string) policy.Decision {
 	if !hasOthers(team, member, idx, to) {
-		return policy.Decision{Rule: "there is nobody else at that address"}
+		return policy.Decision{Rule: "there is nobody else at that address", Index: -1}
 	}
 	return policy.All(team, member, to.members, kind, typ)
 }

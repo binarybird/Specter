@@ -26,7 +26,7 @@ func TestMessage(t *testing.T) {
 	team := small(t)
 	check := func(from, to, kind, typ string, allowed bool, rule string) {
 		t.Helper()
-		if d := Message(team, from, to, kind, typ); d != (Decision{allowed, rule}) {
+		if d := Message(team, from, to, kind, typ); d.Allowed != allowed || d.Rule != rule {
 			t.Errorf("%s to %s, %s %s: %+v", from, to, kind, typ, d)
 		}
 	}
@@ -70,5 +70,17 @@ func TestPower(t *testing.T) {
 		if got := team.HasPower(tt.supervisor, tt.member, tt.power); got != tt.want {
 			t.Errorf("%+v: %v", tt, got)
 		}
+	}
+}
+
+func TestRateOfRule(t *testing.T) {
+	team := small(t)
+	team.Communication.Allow = append(team.Communication.Allow,
+		spec.Rule{From: []string{"workers"}, To: []string{"lead"}, Kinds: []string{"tell"}, Types: []string{"text"}, Rate: "2/m"})
+	if d := Message(team, "writer", "lead", "tell", "text"); d.Index != 1 || d.Rate != "2/m" {
+		t.Errorf("%+v", d)
+	}
+	if d := Message(team, "lead", "writer", "tell", "text"); d.Index != 0 || d.Rate != "" {
+		t.Errorf("%+v", d)
 	}
 }

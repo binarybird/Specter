@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -250,4 +251,32 @@ func TestUnexpectedErrorsLogged(t *testing.T) {
 	if log := r.log.String(); !strings.Contains(log, "closed pool") || !strings.Contains(log, e.Request) {
 		t.Errorf("log %q", log)
 	}
+}
+
+// Anything that lets a run go on may end it.
+func TestRoutesDeclareTheEnd(t *testing.T) {
+	for _, rt := range routes {
+		if !strings.Contains(rt.pattern, "/teamruns/{name}/") || !strings.HasPrefix(rt.pattern, "POST ") || strings.Contains(rt.pattern, "/deadletters/") {
+			continue
+		}
+		for _, a := range []string{"task.finished", "run.finished"} {
+			if !slices.Contains(rt.audit, a) {
+				t.Errorf("%s does not declare %s", rt.pattern, a)
+			}
+		}
+	}
+}
+
+func TestDeadLetterRoutes(t *testing.T) {
+	r := start(t)
+	r.want(r.do("POST", "/v1/apply", "1", applyBody(t)), 200)
+	r.want(r.do("GET", "/v1/projects/default/deadletters", "", ""), 200, `"items":[]`)
+	r.want(r.do("GET", "/v1/projects/default/deadletters?run=r1", "", ""), 200, `"items":[]`)
+	letter := "/v1/projects/default/teamruns/r1/deadletters/"
+	r.want(r.do("GET", letter+"m1", "", ""), 404, "no dead letter m1")
+	r.want(r.do("GET", letter+"x1", "", ""), 400, "such as m12")
+	r.want(r.do("POST", letter+"m1/discard", "2", ""), 404, "no dead letter m1")
+	r.want(r.do("POST", letter+"m1/resend", "3", `{"deadline": "soon"}`), 400, "deadline")
+	r.want(r.do("POST", letter+"m1/resend", "4", `{"deadline": "5m"}`), 404, "no dead letter m1")
+	r.want(r.do("POST", letter+"m1/resend", "5", `{}`), 404, "no dead letter m1")
 }
