@@ -2,6 +2,8 @@
 
 `specter-console` is a live, full-screen view of everything that Specter runs. It needs no model, and no run ever waits for it: opening and leaving it changes nothing.
 
+![An open run in the console, with a message being written to one of its agents](images/run.png)
+
 ## Start it
 
 The console is a program of its own. Build it in Specter's folder:
@@ -37,9 +39,13 @@ It begins with the list of runs, newest first. The details of the selected row a
 | `?` | Help |
 | `q` | Leave |
 
+![A transcript: the tools that an agent calls, and what they answer](images/transcript.png)
+
 A transcript follows the agent. Scroll up to read in peace, and press `G` to follow again.
 
 From a run, its workspaces show what the run sees, with changes that are not on `main` yet. `:workspaces` shows `main`.
+
+![A report that an agent wrote, in the workspace of its run](images/report.png)
 
 ## Commands
 

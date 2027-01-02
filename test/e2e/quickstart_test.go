@@ -10,11 +10,11 @@ import (
 	"testing"
 )
 
-// quickstart runs the README's commands as written, from one start of specterd
+// quickstart runs a document's commands as written, from one start of specterd
 // to the next. It returns what each printed, by its first two words.
-func quickstart(t *testing.T, script string) (output map[string]string) {
+func quickstart(t *testing.T, document, script string) (output map[string]string) {
 	t.Helper()
-	return quickstartWith(t, script, func(string) {})
+	return quickstartWith(t, document, script, func(string) {})
 }
 
 // typed is what commands read that ask for a value.
@@ -22,10 +22,10 @@ const typed = "sk-typed-by-a-user"
 
 // quickstartWith may change a copy of the examples first. Without a script,
 // specterd calls real models.
-func quickstartWith(t *testing.T, script string, edit func(examples string)) (output map[string]string) {
+func quickstartWith(t *testing.T, document, script string, edit func(examples string)) (output map[string]string) {
 	t.Helper()
 	root, _ := filepath.Abs("../..")
-	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
+	text, err := os.ReadFile(filepath.Join(root, document))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func quickstartWith(t *testing.T, script string, edit func(examples string)) (ou
 	var name string
 	started := false
 	output = map[string]string{}
-	for _, m := range regexp.MustCompile(`(?m)^\$ (.*)$`).FindAllStringSubmatch(string(readme), -1) {
+	for _, m := range regexp.MustCompile(`(?m)^\$ (.*)$`).FindAllStringSubmatch(string(text), -1) {
 		c := m[1]
 		if strings.HasPrefix(c, "./bin/specterd") {
 			if started {
@@ -76,7 +76,7 @@ func quickstartWith(t *testing.T, script string, edit func(examples string)) (ou
 		}
 	}
 	if !started {
-		t.Fatalf("the README does not have %q", start)
+		t.Fatalf("%s does not have %q", document, start)
 	}
 	return output
 }
@@ -87,7 +87,7 @@ func audited(output string) []string {
 
 func TestQuickstart(t *testing.T) {
 	t.Parallel()
-	output := quickstart(t, "examples/one-agent/script.yaml")
+	output := quickstart(t, "docs/usage/quick-start.md", "examples/one-agent/script.yaml")
 	if out := output["run hello"]; !strings.Contains(out, "Succeeded") || !strings.Contains(out, "Welcome") {
 		t.Errorf("run printed:\n%s", out)
 	}
@@ -99,9 +99,66 @@ func TestQuickstart(t *testing.T) {
 	}
 }
 
+func TestReadme(t *testing.T) {
+	t.Parallel()
+	output := quickstart(t, "README.md", "examples/one-agent/script.yaml")
+	if out := output["run hello"]; !strings.Contains(out, "Succeeded") || !strings.Contains(out, "Welcome") {
+		t.Errorf("run printed:\n%s", out)
+	}
+}
+
+func headings(file string) string {
+	if filepath.Ext(file) != ".md" {
+		return ""
+	}
+	b, _ := os.ReadFile(file)
+	return string(b)
+}
+
+// Links between the documents, and to pictures and headings, lead somewhere.
+func TestLinks(t *testing.T) {
+	t.Parallel()
+	root, _ := filepath.Abs("../..")
+	files, _ := filepath.Glob(filepath.Join(root, "docs", "*", "*.md"))
+	files = append(files, filepath.Join(root, "README.md"))
+	read := func(file string) string {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Error(err)
+		}
+		return string(b)
+	}
+	code := regexp.MustCompile("(?s)```.*?```")
+	heading := regexp.MustCompile(`(?m)^#+ (.*)$`)
+	dropped := regexp.MustCompile(`[^\p{L}\p{N} _-]`)
+	for _, file := range files {
+		for _, m := range regexp.MustCompile(`\]\(([^)\s]+)\)`).FindAllStringSubmatch(code.ReplaceAllString(read(file), ""), -1) {
+			path, anchor, _ := strings.Cut(m[1], "#")
+			if strings.Contains(m[1], ":") {
+				continue // another site
+			}
+			to := file
+			if path != "" {
+				to = filepath.Join(filepath.Dir(file), path)
+			}
+			if _, err := os.Stat(to); err != nil {
+				t.Errorf("%s: %v", file, err)
+				continue
+			}
+			found := anchor == ""
+			for _, h := range heading.FindAllStringSubmatch(code.ReplaceAllString(headings(to), ""), -1) {
+				found = found || strings.ReplaceAll(dropped.ReplaceAllString(strings.ToLower(h[1]), ""), " ", "-") == anchor
+			}
+			if !found {
+				t.Errorf("%s: %s has no heading %s", file, to, anchor)
+			}
+		}
+	}
+}
+
 func TestTeamQuickstart(t *testing.T) {
 	t.Parallel()
-	output := quickstart(t, "examples/small-team/script.yaml")
+	output := quickstart(t, "docs/usage/teams.md", "examples/small-team/script.yaml")
 	for command, parts := range map[string][]string{
 		"run notes":           {"  origins  InReview  ", "  root  Running  ", "Succeeded", "five seconds"},
 		"run show":            {"  uses", "Succeeded", "/gatherer-2"},
@@ -128,7 +185,7 @@ func TestTeamQuickstart(t *testing.T) {
 
 func TestSharedWorkQuickstart(t *testing.T) {
 	t.Parallel()
-	output := quickstart(t, "examples/shared-work/script.yaml")
+	output := quickstart(t, "docs/usage/teams.md", "examples/shared-work/script.yaml")
 	for command, parts := range map[string][]string{
 		"workspace push": {"4 files sent to notes: 4 added"},
 		"run study":      {"  checker-0  changed ", "  lead-0  made 1 commit in notes", "Succeeded", "four things"},
