@@ -143,7 +143,7 @@ func TestModelQuickstart(t *testing.T) {
 		return model.Message{ToolCalls: []model.ToolCall{{ID: "1", Name: "task_complete", Args: `{"text":"Tides follow the moon."}`}}}
 	}
 	s.accept(typed)
-	output := quickstartWith(t, "", func(examples string) {
+	output := quickstartWith(t, "docs/usage/quick-start.md", "", func(examples string) {
 		path := filepath.Join(examples, "first-model", "team.yaml")
 		b, err := os.ReadFile(path)
 		if err != nil {

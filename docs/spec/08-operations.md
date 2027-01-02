@@ -4,7 +4,7 @@
 
 JSON over HTTPS at `/v1/projects/{project}/{kind}/{name}`. It supports get, list, apply, delete and [watch](#watches). Actions such as pause and approve are sub-paths. The CLI uses only this public API.
 
-**The description.** [`api/openapi.json`](../../api/openapi.json) describes every operation, type and error in OpenAPI 3.1. The server also serves it, at `/v1/openapi.json`. Tests make every operation succeed and fail, and compare each answer with the file. [Writing an API client](../api-clients.md) shows how to use it.
+**The description.** [`api/openapi.json`](../../api/openapi.json) describes every operation, type and error in OpenAPI 3.1. The server also serves it, at `/v1/openapi.json`. Tests make every operation succeed and fail, and compare each answer with the file. [Writing an API client](../usage/api-clients.md) shows how to use it.
 
 **The version.** `GET /v1/version` gives the version of the server, that of the API (`v1`), and the optional features that this server has. Like everything else, both need a token.
 

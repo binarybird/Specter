@@ -1,6 +1,6 @@
 # Writing an API client
 
-Everything that `specter` can do, another program can do too. It needs the server's address, a token, and the [OpenAPI file](../api/openapi.json).
+Everything that `specter` can do, another program can do too. It needs the server's address, a token, and the [OpenAPI file](../../api/openapi.json).
 
 ## Address and token
 
@@ -50,7 +50,7 @@ require specter v0.0.0
 replace specter => ../specter
 ```
 
-[`test/consumer`](../test/consumer) is a complete program with its own `go.mod`. The tests build and run it.
+[`test/consumer`](../../test/consumer) is a complete program with its own `go.mod`. The tests build and run it.
 
 ## In another language
 
@@ -79,7 +79,7 @@ for run in call("GET", "/v1/projects/default/teamruns")["items"]:
 call("POST", "/v1/projects/default/teamruns/my-run/pause")
 ```
 
-This follows all runs. A [watch](spec/08-operations.md#watches) sends one JSON value a line:
+This follows all runs. A [watch](../spec/08-operations.md#watches) sends one JSON value a line:
 
 ```python
 import json, os, time, urllib.error, urllib.request

@@ -1,6 +1,6 @@
 # Console
 
-Status: the console is built, with its views and commands (steps C1a to C1c). [The assistant](#the-assistant) is not. [How to use it](../console.md) is described separately.
+Status: the console is built, with its views and commands (steps C1a to C1c). [The assistant](#the-assistant) is not. [How to use it](../usage/console.md) is described separately.
 
 `specter-console` is a terminal program with two jobs: a live view of everything Specter runs, and a prompt where a person can ask for things in plain words.
 
@@ -44,7 +44,7 @@ specterd -- HTTP API v1, described by an OpenAPI file
 - **Compatibility:** within `v1`, fields, routes and values may be added, but not removed or given another meaning. Clients MUST ignore fields and values that they do not know. The server reports its version and its optional features, so that a console can say what is missing instead of failing.
 - **`specter console`** starts the program `specter-console` from the `PATH`, with the same arguments, and says how to get it if there is none. Another console is started by its own name.
 
-The Go module is named `specter`, which is not an address that `go get` can fetch. A Go console outside this repository therefore needs a copy of it and a `replace` line in its `go.mod`. Other languages need only the OpenAPI file. [Writing an API client](../api-clients.md) has an example of each.
+The Go module is named `specter`, which is not an address that `go get` can fetch. A Go console outside this repository therefore needs a copy of it and a `replace` line in its `go.mod`. Other languages need only the OpenAPI file. [Writing an API client](../usage/api-clients.md) has an example of each.
 
 ## Views
 
