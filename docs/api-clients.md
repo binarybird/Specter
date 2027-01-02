@@ -31,7 +31,7 @@ for _, r := range runs {
 }
 ```
 
-To follow what happens, give a function to `WatchAll`, `WatchRun` or `WatchTranscript`. They reconnect by themselves, and return when the function returns an error, when `ctx` ends, or when the server refuses for good.
+To follow what happens, give a function to `WatchAll`, `WatchRun` or `WatchTranscript`. They reconnect by themselves, tell a `Connection` function in their options when they lose the connection and when it is back, and return when the function returns an error, when `ctx` ends, or when the server refuses for good.
 
 ```go
 err = c.WatchAll(ctx, client.WatchOptions{}, func(e api.Event) error {

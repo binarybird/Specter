@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -522,5 +524,22 @@ func TestFollowWaitsForPolicyPause(t *testing.T) {
 	s.Interactive = true
 	if err := cannotGoOn(s); err == nil || !strings.Contains(err.Error(), "specter agent resume r1/writer-0") {
 		t.Error(err)
+	}
+}
+
+func TestFollowSaysThatItIsAlone(t *testing.T) {
+	startTeam(t, planned)
+	to, _ := url.Parse(os.Getenv("SPECTER_SERVER"))
+	proxy := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(to) }, FlushInterval: -1, ErrorLog: log.New(io.Discard, "", 0)})
+	t.Cleanup(proxy.Close)
+	t.Setenv("SPECTER_SERVER", proxy.URL)
+	printed, done := background("run", "show", "r1", "--follow")
+	until(t, printed, "build  Running")
+	proxy.CloseClientConnections()
+	until(t, printed, "specter: connected again\n")
+	want(t, specter("run", "cancel", "r1"), 0)
+	ends(t, printed, done, 1)
+	if got := printed(); strings.Count(got, "specter: lost the connection to Specter at "+proxy.URL+", and trying again\n") != 1 || strings.Count(got, "connected again") != 1 {
+		t.Errorf("%s", got)
 	}
 }

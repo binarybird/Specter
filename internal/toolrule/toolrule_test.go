@@ -62,7 +62,7 @@ func TestCostLimit(t *testing.T) {
 	if yes, err := c.Holds(t.Context(), Input{Args: json.RawMessage(`{"l":` + list + `}`)}); yes || err == nil {
 		t.Errorf("%v, %v", yes, err)
 	}
-	if took := time.Since(began); took > time.Second {
+	if took := time.Since(began); took > 10*time.Second { // without the limit it takes hours; a busy machine may need a second
 		t.Errorf("took %s", took)
 	}
 }

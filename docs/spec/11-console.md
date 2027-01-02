@@ -1,6 +1,6 @@
 # Console
 
-Status: [the interface](#the-interface) and [what the API needs](#what-the-api-needs) are built (steps C1a and C1b). The console itself is not.
+Status: the console is built, with its views and commands (steps C1a to C1c). [The assistant](#the-assistant) is not. [How to use it](../console.md) is described separately.
 
 `specter-console` is a terminal program with two jobs: a live view of everything Specter runs, and a prompt where a person can ask for things in plain words.
 
@@ -50,7 +50,11 @@ The Go module is named `specter`, which is not an address that `go get` can fetc
 
 Projects, runs, agents, tasks, workspaces, tool servers, secrets (names and state, never values), usage, audit entries, and hosts once there are several. From a run, a person can open its agents, tasks and workspaces; from an agent, its transcript as it grows.
 
-Lists show a page at a time and are filtered by the server, since there may be thousands of agents. Text from agents is shown without control characters.
+From a run, a workspace is shown as that run sees it, with changes that are not merged yet.
+
+Agents are loaded a page at a time, since there may be thousands, and a filter loads the pages that it needs. Runs and the names of objects come from one watch of everything. An open run or transcript adds a watch, which ends when it is closed.
+
+Text from agents is shown without control characters, and without invisible ones that change the direction of text. If the connection is lost, the console says so and shows the last known state in grey until it is back.
 
 ## The prompt
 
@@ -58,7 +62,9 @@ Lists show a page at a time and are filtered by the server, since there may be t
 |---|---|
 | `:runs`, `:agents fix-login`, `:pause add-limiter` | A command. No model is involved |
 | `@coder-0 Use the v2 API.` | A message from the operator to that agent |
-| Anything else | Goes to the assistant |
+| Anything else | Goes to the assistant. Until there is one, the console says so and sends nothing |
+
+A command without a name is about what is open or selected. Cancelling something and changing a budget ask first, and name the project and the run. If several projects have a run of the name that was given, the console asks for the project instead of guessing.
 
 **A message to an agent** goes to the conversation of its current task, or else to its general one, marked as coming from the operator. It is recorded in the audit log. It needs no reply, and the agent does not wait for the person to say more.
 
@@ -89,7 +95,7 @@ All of it is built:
 |---|---|---|
 | C1a | The interface: OpenAPI file, public `api` and `client`, `specter` moved over to them | Built |
 | C1b | Watch, lists across projects, messages to agents | Built |
-| C1c | The console: views and commands | Next |
+| C1c | The console: views and commands | Built |
 | C2 | The assistant | After phase 3's branches and merges |
 | C3 | Inbox and approvals | With M11 |
 

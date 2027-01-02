@@ -14,6 +14,7 @@ The central rule is: **prompts guide agents; the runtime enforces limits.** A mo
 - **Tools and isolation.** Agents use MCP tools; commands and local tool servers run in resource-limited, network-controlled sandboxes.
 - **Shared work.** Workspaces combine Git-backed files, structured collections, and content-addressed artifacts.
 - **Durable execution.** Tasks, conversations, messages, and tool-call state survive crashes and host loss.
+- **A live console.** See every run, agent and transcript as it changes, and step in when you want to. No run ever waits for it.
 - **Budgets and accountability.** Model use is limited and measured, while audited actions are tied to an actor, task, and configuration revision.
 
 ## Core concepts
@@ -152,6 +153,32 @@ The example uses Anthropic's API. For a provider with an OpenAI-compatible API, 
 ```
 
 Everything is kept in `.specter/`. If `specterd` is stopped, or killed, during a run, start it again and the run continues.
+
+## Watch it in the console
+
+`specter-console` is a live view of everything that Specter runs, in the terminal. It is a program of its own. Build it, and start it in the folder where `specterd` runs:
+
+```sh
+CGO_ENABLED=0 go build -C console -o ../bin/
+./bin/specter-console
+```
+
+```text
+specter  all projects  1 running · 2 agents active · 510k tokens               ● live
+Runs (3)
+ RUN                PHASE                 TASKS  TOKENS  AGE │ feature-k3x9qa
+ feature-k3x9qa     Running                 3/5    412k   4m │ Running
+ study-xh2zsf       Succeeded               5/5    6.2k   2h │
+ notes-b7q2md       Failed: BudgetExceeded  2/5     92k   3h │ team      feature
+                                                             │ tasks     3 of 5 ended
+Enter open · ↑↓ move · / filter · : command · ? help · q quit
+```
+
+- **Look:** open a run to see its tasks, agents, escalations and result, then an agent to follow its transcript as it grows. Workspaces, tool servers, secrets (never their values), usage and the audit log have views too.
+- **Step in:** `:run TEAM REQUEST` starts a run. `:pause`, `:resume`, `:cancel` and `:budget` act on what is open or selected, and `@coder-0 Use the v2 API.` tells an agent something.
+- **Leave:** nothing stops. If `specterd` goes away, the console says so and goes on once it is back.
+
+[The console](docs/console.md) explains all keys and commands. It uses only the public API, so you can also [write your own](docs/api-clients.md).
 
 ## Examples
 

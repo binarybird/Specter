@@ -198,3 +198,29 @@ func TestWatchParts(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestWatchConnection(t *testing.T) {
+	var told []string
+	o := WatchOptions{Connection: func(err error) {
+		if err == nil {
+			told = append(told, "back")
+		} else {
+			told = append(told, "lost")
+		}
+	}}
+	c, _ := fake(t, says(200, resetLine+markLine), says(503, refusal("Unavailable", "sameKey")), says(200, runLine+runLine))
+	if _, err := types(t, c, o, 4); !errors.Is(err, errEnough) || strings.Join(told, " ") != "lost lost back" {
+		t.Errorf("%q, %v", told, err)
+	}
+	// Nothing was lost by a watch that never broke, never started, or starts anew.
+	for name, answers := range map[string][]http.HandlerFunc{
+		"steady":  {says(200, resetLine+runLine+markLine+runLine)},
+		"refused": {says(404, refusal(api.NotFound, "no"))},
+	} {
+		told = nil
+		c, _ = fake(t, answers...)
+		if types(t, c, o, 4); len(told) != 0 {
+			t.Errorf("%s: %q", name, told)
+		}
+	}
+}

@@ -11,7 +11,7 @@ The biggest risk is not infrastructure. It is whether teams of agents do better 
 2. **Full coordination.** Runs that [never wait for a person](05-coordination.md#working-without-people), tool rules, failure policies, all message kinds, spawning, information paths, and last, for interactive teams, the operator inbox and approvals.
 
    Phases 2 and 3 overlap. Phase 3 follows the failure policies, because teams that write code need it most; the rest of phase 2 comes after it. See the [phase 2 plan](../superpowers/plans/2026-12-30-phase-2.md).
-   After the failure policies also comes the first step of the [console](11-console.md): a public, described API with a Go client, live updates, lists across projects and messages to agents (built), then a terminal view of everything that runs.
+   After the failure policies also comes the first step of the [console](11-console.md): a public, described API with a Go client, live updates, lists across projects and messages to agents, and then a terminal view of everything that runs (both built).
 3. **Parallel work.** The agents' own sandboxes with `shell` and files, many runs at once, branches, checked merges, publishing, autosave, `service` runs.
 4. **Several hosts.** API servers separate from hosts, placement, mutual TLS, host loss, draining, shared model limits.
 5. **Ready to rely on.** Policy hooks, event sinks, user roles, audit checkpoints and export, quotas, metrics, traces, backup and upgrade tests. This completes v1.
