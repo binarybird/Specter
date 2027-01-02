@@ -59,6 +59,7 @@ specter tools test SERVER                            start it once, and show its
 specter tools accept SERVER [TOOL...] [--dry-run]    let agents use tools that it describes differently now
 specter audit list [--run RUN] [--task ID] [--action A] [--actor A] [--outcome O] [--since TIME] [--until TIME]
 specter audit show ID
+specter console [--project NAME]                     a live view of everything, in the terminal
 
 Commands that use the server take --project NAME. The server and token come from
 SPECTER_SERVER and SPECTER_TOKEN, or from the .specter folder that specterd dev writes.
@@ -76,6 +77,7 @@ type cli struct {
 	in       io.Reader
 	out, err io.Writer
 	raw      io.Writer // for the bytes of files
+	rawErr   io.Writer
 	project  string
 	client   *client.Client
 }
@@ -83,16 +85,19 @@ type cli struct {
 // Main runs a command. It returns 0 for success, 1 if the command or run
 // failed, and 2 if the command is written wrongly.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	c := &cli{in: stdin, out: cleaner{stdout}, err: cleaner{stderr}, raw: stdout}
+	c := &cli{in: stdin, out: cleaner{stdout}, err: cleaner{stderr}, raw: stdout, rawErr: stderr}
 	err := c.run(args)
 	var usage usageError
 	var refused *api.Error
+	var status exitStatus
 	switch {
 	case err == nil:
 		return 0
 	case errors.As(err, &usage):
 		fmt.Fprintf(c.err, "specter: %s\nRun `specter help` to see the commands.\n", err)
 		return 2
+	case errors.As(err, &status):
+		return int(status)
 	case errors.Is(err, silent):
 	case errors.As(err, &refused) && len(refused.Fields) > 0:
 		for _, p := range refused.Fields {
@@ -142,6 +147,8 @@ func (c *cli) run(args []string) error {
 		return c.tools(args[1:])
 	case "audit":
 		return c.audit(args[1:])
+	case "console":
+		return c.console(args[1:])
 	}
 	return usageError(fmt.Sprintf("there is no command %q", args[0]))
 }
