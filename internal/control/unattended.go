@@ -204,6 +204,10 @@ func (w *write) dropTalk(ctx context.Context, run Run, conversation string, show
 			return err
 		}
 	}
+	// What the operator said may be the cause too, and is not tried again.
+	if _, err := w.Exec(ctx, `UPDATE inbox SET state = 'withdrawn' WHERE conversation = $1 AND state = 'accepted' AND by_operator AND id = ANY($2)`, conversation, shown); err != nil {
+		return err
+	}
 	rows, err = w.Query(ctx, `SELECT id FROM inbox WHERE conversation = $1 AND state = 'accepted' AND kind = 'notice' AND id <> ALL(coalesce($2, '{}'::uuid[]))`, conversation, shown)
 	if err != nil {
 		return err

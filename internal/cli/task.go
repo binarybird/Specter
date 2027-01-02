@@ -1,13 +1,15 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
-	"specter/api"
 	"strings"
 	"time"
 
+	"specter/api"
 	"specter/client"
 	"specter/internal/spec"
 )
@@ -154,7 +156,7 @@ func (c *cli) printData(data json.RawMessage) {
 }
 
 func (c *cli) agent(args []string) error {
-	const commands = "the agent commands are: list RUN, transcript, pause and resume RUN/AGENT"
+	const commands = "the agent commands are: list RUN, transcript, pause and resume RUN/AGENT, message RUN/AGENT \"text\""
 	if len(args) == 0 {
 		return usageError(commands)
 	}
@@ -193,6 +195,29 @@ func (c *cli) agent(args []string) error {
 		}
 		fmt.Fprintf(c.out, "%s/%s %sd\n", run, agent, verb)
 		return nil
+	case "message":
+		rest, err := c.parse(args, "an agent and a text in quotes", 2, 2, nil)
+		if err != nil {
+			return err
+		}
+		run, agent, err := part(rest[0], agentForm)
+		if err != nil {
+			return err
+		}
+		p, err := c.here()
+		if err != nil {
+			return err
+		}
+		sent, err := p.SendMessage(ctx, run, agent, rest[1])
+		if err != nil {
+			return err
+		}
+		about := ""
+		if sent.Task != "" {
+			about = ", about task " + sent.Task
+		}
+		fmt.Fprintf(c.out, "%s/%s has %s%s\n", run, agent, sent.ID, about)
+		return nil
 	case "transcript":
 		return c.transcript(args)
 	}
@@ -208,7 +233,11 @@ func agentRows(agents []api.AgentStatus) (rows [][]string) {
 
 func (c *cli) transcript(args []string) error {
 	var task string
-	rest, err := c.parse(args, "an agent", 1, 1, func(f *flag.FlagSet) { f.StringVar(&task, "task", "", "") })
+	var follow bool
+	rest, err := c.parse(args, "an agent", 1, 1, func(f *flag.FlagSet) {
+		f.StringVar(&task, "task", "", "")
+		f.BoolVar(&follow, "follow", false, "")
+	})
 	if err != nil {
 		return err
 	}
@@ -218,6 +247,14 @@ func (c *cli) transcript(args []string) error {
 	}
 	p, err := c.here()
 	if err != nil {
+		return err
+	}
+	unknown := fmt.Errorf("%s/%s has no conversation about a task %s", run, agent, task)
+	if follow {
+		found, err := c.followTranscript(p, run, agent, task)
+		if err == nil && !found && task != "" {
+			return unknown
+		}
 		return err
 	}
 	all, err := p.GetTranscript(ctx, run, agent)
@@ -230,24 +267,94 @@ func (c *cli) transcript(args []string) error {
 			continue
 		}
 		found = true
-		fmt.Fprintf(c.out, "=== %s\n\n", strings.TrimSpace(v.Kind+" "+v.Task))
+		c.printHeading(v.Kind, v.Task)
 		for _, m := range v.Turns {
-			if m.Text != "" {
-				fmt.Fprintf(c.out, "[%s]\n%s\n\n", m.Role, m.Text)
-			}
-			for _, t := range m.ToolCalls {
-				fmt.Fprintf(c.out, "[%s calls %s]\n%s\n\n", m.Role, t.Name, t.Args)
-			}
-			for _, r := range m.ToolResults {
-				fmt.Fprintf(c.out, "[%s]\n%s\n\n", withReason("tool result", r.Error), r.Text)
-			}
+			c.printTurn(m)
 		}
 	}
 	if !found {
-		return fmt.Errorf("%s/%s has no conversation about a task %s", run, agent, task)
+		return unknown
 	}
 	return nil
 }
+
+func (c *cli) printHeading(kind, task string) {
+	fmt.Fprintf(c.out, "=== %s\n\n", strings.TrimSpace(kind+" "+task))
+}
+
+func (c *cli) printTurn(m api.Turn) {
+	if m.Text != "" {
+		fmt.Fprintf(c.out, "[%s]\n%s\n\n", m.Role, m.Text)
+	}
+	for _, t := range m.ToolCalls {
+		fmt.Fprintf(c.out, "[%s calls %s]\n%s\n\n", m.Role, t.Name, t.Args)
+	}
+	for _, r := range m.ToolResults {
+		fmt.Fprintf(c.out, "[%s]\n%s\n\n", withReason("tool result", r.Error), r.Text)
+	}
+}
+
+// followTranscript prints an agent's turns as they come, until its run ends. It
+// reports whether there were any about the task, if one is given.
+func (c *cli) followTranscript(p *client.Project, run, agent, task string) (found bool, err error) {
+	running, stop := context.WithCancel(ctx)
+	defer stop()
+	ended := make(chan error, 1)
+	go func() {
+		defer stop()
+		err := p.WatchRun(running, run, client.WatchOptions{}, func(e api.RunEvent) error {
+			if e.Type == api.EventDeleted || e.Run != nil && runEnded(e.Run.Status.Phase) {
+				return errOver
+			}
+			return nil
+		})
+		if errors.Is(err, errOver) {
+			err = nil
+		}
+		ended <- err
+	}()
+	var o client.WatchOptions
+	last := ""                    // the conversation that was printed last
+	printed := map[string]int64{} // up to which number, by conversation
+	show := func(e api.TurnEvent) error {
+		switch {
+		case e.Type == api.EventBookmark:
+			o.After = e.Position
+		case e.Type == api.EventDeleted:
+			return fmt.Errorf("%s was deleted", run)
+		case e.Turn == nil || task != "" && e.Task != task || e.Number <= printed[e.Conversation]:
+		default:
+			if found = true; last != e.Conversation {
+				c.printHeading(e.Kind, e.Task)
+				last = e.Conversation
+			}
+			c.printTurn(*e.Turn)
+			printed[e.Conversation] = e.Number
+		}
+		return nil
+	}
+	if err := p.WatchTranscript(running, run, agent, o, show); running.Err() == nil {
+		return found, err
+	}
+	if err := <-ended; err != nil {
+		return found, err
+	}
+	// The last turns may not have come before the news of the end. A new watch
+	// begins with all that is missing.
+	err = p.WatchTranscript(ctx, run, agent, o, func(e api.TurnEvent) error {
+		if err := show(e); err != nil || e.Type != api.EventBookmark {
+			return err
+		}
+		return errOver
+	})
+	if errors.Is(err, errOver) {
+		err = nil
+	}
+	return found, err
+}
+
+// errOver ends a watch that has told enough.
+var errOver = errors.New("over")
 
 func (c *cli) contacts(args []string) error {
 	rest, err := c.parse(args, "an agent, and a word to look for if you like", 1, 2, nil)

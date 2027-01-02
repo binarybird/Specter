@@ -27,6 +27,7 @@ type call struct {
 	control *control.Control
 	by      control.Caller
 	starter host.Starter
+	srv     *server
 }
 
 type route struct {
@@ -78,9 +79,31 @@ var (
 	looking  = []string{api.InvalidRequest, api.InvalidPath}
 )
 
+// What lists across projects share.
+var (
+	inProject = param{"project", "", "Only of this project.", false}
+	ofOneRun  = param{"run", "", "Only of this run.", false}
+	afterPage = param{"after", "", "The next of the page before.", false}
+	goOn      = param{"after", "", "The position of the last bookmark, to get only what changed since. Positions are good for an hour.", false}
+	watching  = []string{api.InvalidRequest, api.RevisionExpired, api.RateLimited}
+	pageLimit = param{"limit", "integer", "How many at most: 500, or 100 if left out.", false}
+)
+
 var routes = []route{
 	{"POST /v1/apply", []string{"object.applied", "run.created", "task.created", "run.paused", "run.resumed", "run.budgetChanged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, apply,
 		doc{"Apply", "Create or update objects", api.ApplyRequest{}, api.ApplyAnswer{}, nil, []string{api.ValidationFailed, api.RevisionConflict, api.StillReferenced, api.SecretDetected}, false}},
+	{"GET /v1/projects", nil, listProjects,
+		doc{id: "ListProjects", summary: "List all projects, with what goes on in them", out: api.List[api.ProjectSummary]{}}},
+	{"GET /v1/runs", nil, listRuns,
+		doc{"ListAllRuns", "List the runs of all projects, newest first", nil, api.Page[api.RunSummary]{}, []param{inProject, {"phase", "", "Only in this phase, such as Running.", false}, {"word", "", "Only if the name or the team's name contains this.", false}, afterPage, pageLimit}, []string{api.InvalidRequest}, false}},
+	{"GET /v1/agents", nil, listAgents,
+		doc{"ListAllAgents", "List the agents of all runs, by project, run and name", nil, api.Page[api.AgentSummary]{}, []param{inProject, ofOneRun, {"state", "", "Only in this state, such as Active.", false}, afterPage, pageLimit}, []string{api.InvalidRequest}, false}},
+	{"GET /v1/watch", nil, watchAll,
+		doc{"WatchAll", "Follow all changes. An answer in lines that does not end: first everything there is, then what changes. Runs come with a summary, other objects only by name", nil, lines{api.Event{}}, []param{inProject, goOn}, watching, false}},
+	{"GET " + project + "/teamruns/{name}/watch", nil, watchRun,
+		doc{"WatchRun", "Follow a run. An answer in lines that does not end, each with the whole run", nil, lines{api.RunEvent{}}, []param{goOn}, watching, false}},
+	{"GET " + project + "/teamruns/{name}/agents/{agent}/transcript/watch", []string{"transcript.read"}, watchTranscript,
+		doc{"WatchTranscript", "Follow the conversations of an agent. An answer in lines that does not end, each with one turn", nil, lines{api.TurnEvent{}}, []param{goOn}, watching, false}},
 	{"GET " + project + "/{kind}", nil, list,
 		doc{"ListObjects", "List the objects of a kind", nil, api.List[api.Object]{}, nil, nil, false}},
 	{"GET " + project + "/{kind}/{name}", nil, get,
@@ -105,6 +128,8 @@ var routes = []route{
 		doc{id: "PauseAgent", summary: "Pause an agent"}},
 	{"POST " + project + "/teamruns/{name}/agents/{agent}/resume", []string{"agent.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("agent", (*control.Control).ResumeAgent),
 		doc{id: "ResumeAgent", summary: "Let a paused or failed agent go on"}},
+	{"POST " + project + "/teamruns/{name}/agents/{agent}/messages", []string{"operator.messaged", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, sendMessage,
+		doc{id: "SendMessage", summary: "Say something to an agent, whose current task goes on if it was blocked. The agent does not answer", in: api.MessageRequest{}, out: api.Sent{}, errors: []string{api.InvalidRequest, api.RecipientFailed}}},
 	{"POST " + project + "/teamruns/{name}/tasks/{task}/cancel", []string{"task.finished", "run.finished", "agent.failed", "failure.escalated"}, onPart("task", (*control.Control).CancelTaskAs),
 		doc{id: "CancelTask", summary: "Cancel a task and its subtasks"}},
 	{"POST " + project + "/teamruns/{name}/tasks/{task}/resume", []string{"task.resumed", "task.finished", "run.finished", "agent.failed", "failure.escalated"}, resumeTask,
@@ -338,6 +363,18 @@ func resumeTask(ctx context.Context, c *call) (any, error) {
 	return struct{}{}, c.control.ResumeTask(ctx, c.by, k, c.PathValue("task"), in.Text)
 }
 
+func sendMessage(ctx context.Context, c *call) (any, error) {
+	k, err := c.key()
+	if err != nil {
+		return nil, err
+	}
+	var in api.MessageRequest
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	return c.control.MessageAgent(ctx, c.by, k, c.PathValue("agent"), in.Text)
+}
+
 func transcript(ctx context.Context, c *call) (any, error) {
 	k, err := c.key()
 	if err != nil {
@@ -507,7 +544,7 @@ func auditGet(ctx context.Context, c *call) (any, error) {
 
 // version comes from the build. Go records the commit when it builds a package.
 func version(context.Context, *call) (any, error) {
-	v := api.Version{Version: "unknown", API: "v1", Features: []string{}}
+	v := api.Version{Version: "unknown", API: "v1", Features: []string{"watch", "operator-messages"}}
 	if b, ok := debug.ReadBuildInfo(); ok && b.Main.Version != "" {
 		v.Version = b.Main.Version
 	}

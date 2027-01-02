@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"specter/internal/control"
 	"specter/internal/model"
@@ -91,4 +92,31 @@ func (all reactions) Call(_ context.Context, q model.Request) (model.Message, *m
 		}
 	}
 	return model.Message{Role: "assistant", Text: "Waiting."}, &model.Usage{}, nil
+}
+
+// waiting is a model that does not answer while its run is not ready for it.
+type waiting struct {
+	model.Provider
+	not func(model.Request) bool
+}
+
+func (w waiting) Call(ctx context.Context, q model.Request) (model.Message, *model.Usage, error) {
+	for w.not(q) {
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-ctx.Done():
+			return model.Message{}, nil, ctx.Err()
+		}
+	}
+	return w.Provider.Call(ctx, q)
+}
+
+// heldBack delays replies for as long as hold says, so that the order of events
+// does not depend on how fast the machine is.
+func heldBack(o *Options, hold func(model.Request) bool) func(spec.ModelEndpoint) (model.Provider, error) {
+	made := o.Providers
+	return func(e spec.ModelEndpoint) (model.Provider, error) {
+		p, err := made(e)
+		return waiting{p, hold}, err
+	}
 }

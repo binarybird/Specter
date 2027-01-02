@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,10 +30,11 @@ func (c *Control) Reconcile(ctx context.Context, runUID string, now time.Time) e
 	return wrap(err)
 }
 
-// DeleteOldOperations forgets operation keys that nobody will repeat any more.
+// DeleteOldOperations forgets operation keys that nobody will repeat any more,
+// and changes that are too old to go on from.
 func (c *Control) DeleteOldOperations(ctx context.Context, now time.Time) error {
 	_, err := c.db.Exec(ctx, `DELETE FROM operations WHERE created_at < $1`, now.Add(-operationsKept))
-	return err
+	return errors.Join(err, c.forgetChanges(ctx, now.Add(-changesKept)))
 }
 
 const unfinished = ` t.phase NOT IN ('Succeeded', 'Failed', 'Cancelled') `

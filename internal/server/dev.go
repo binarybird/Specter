@@ -111,7 +111,9 @@ func Dev(ctx context.Context, o DevOptions) (err error) {
 		return err
 	}
 	agents := host.New(host.Options{Control: c, Providers: providers, System: system, Servers: servers, Log: log})
-	api := &http.Server{Handler: New(c, token, agents.Wake, log, servers), ReadHeaderTimeout: 10 * time.Second}
+	handler := New(c, token, agents.Wake, log, servers)
+	api := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	api.RegisterOnShutdown(handler.EndWatches)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

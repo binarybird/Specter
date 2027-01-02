@@ -389,6 +389,7 @@ type letter struct {
 	reason       string
 	rule         *int    // the allow entry that permits it
 	resendOf     *string // the dead letter that it repeats
+	byOperator   bool
 }
 
 // deliver puts a message in a conversation, which also takes up its task again
@@ -400,10 +401,10 @@ func (w *write) deliver(ctx context.Context, run Run, l letter) (number int64, e
 		deadline = &at
 	}
 	err = w.QueryRow(ctx, `INSERT INTO inbox (id, run_uid, number, to_agent, from_agent, kind, type, body, thread, depth, reply_to,
-			from_conversation, conversation, deadline, state, reason, rule, resend_of, created_at)
-		VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM inbox WHERE run_uid = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'accepted', $14, $15, $16, now())
+			from_conversation, conversation, deadline, state, reason, rule, resend_of, by_operator, created_at)
+		VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM inbox WHERE run_uid = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'accepted', $14, $15, $16, $17, now())
 		RETURNING number`, l.id, run.UID, l.to, l.from, l.kind, l.typ, l.body, l.thread, l.depth, l.replyTo,
-		l.source, l.conversation, deadline, l.reason, l.rule, l.resendOf).Scan(&number)
+		l.source, l.conversation, deadline, l.reason, l.rule, l.resendOf, l.byOperator).Scan(&number)
 	if err != nil {
 		return 0, err
 	}
@@ -729,7 +730,7 @@ func (w *write) closeConversation(ctx context.Context, run Run, uid string) erro
 	for _, sql := range []string{
 		`UPDATE inbox SET answered = true, reason = 'the asker has moved on', state = CASE state WHEN 'accepted' THEN 'withdrawn' ELSE state END
 			WHERE from_conversation = $1 AND kind = 'ask' AND NOT answered`,
-		`UPDATE inbox SET state = 'withdrawn' WHERE conversation = $1 AND state = 'accepted' AND kind IN ('reply', 'notice')`,
+		`UPDATE inbox SET state = 'withdrawn' WHERE conversation = $1 AND state = 'accepted' AND kind IN ('reply', 'notice') AND NOT by_operator`,
 		`DELETE FROM timers WHERE conversation_uid = $1`,
 	} {
 		if _, err := w.Exec(ctx, sql, uid); err != nil {
@@ -743,7 +744,7 @@ func (w *write) closeConversation(ctx context.Context, run Run, uid string) erro
 // agent's general conversation.
 func (w *write) passOn(ctx context.Context, run Run, agent, uid string) error {
 	var unread bool
-	if err := w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted' AND kind IN ('tell', 'ask'))`, uid).Scan(&unread); err != nil {
+	if err := w.QueryRow(ctx, `SELECT EXISTS (SELECT FROM inbox WHERE conversation = $1 AND state = 'accepted' AND (kind IN ('tell', 'ask') OR by_operator))`, uid).Scan(&unread); err != nil {
 		return err
 	}
 	if unread {
@@ -751,7 +752,7 @@ func (w *write) passOn(ctx context.Context, run Run, agent, uid string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := w.Exec(ctx, `UPDATE inbox SET conversation = $2 WHERE conversation = $1 AND state = 'accepted' AND kind IN ('tell', 'ask')`, uid, general); err != nil {
+		if _, err := w.Exec(ctx, `UPDATE inbox SET conversation = $2 WHERE conversation = $1 AND state = 'accepted' AND (kind IN ('tell', 'ask') OR by_operator)`, uid, general); err != nil {
 			return err
 		}
 	}

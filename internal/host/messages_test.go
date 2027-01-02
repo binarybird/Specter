@@ -4,8 +4,10 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"specter/internal/control"
 	"specter/internal/model"
 	"specter/internal/spec"
@@ -286,13 +288,32 @@ func TestAgentResumeWhileWaiting(t *testing.T) {
 	team := alone + "  entrypoint: lead\n" + crew + "  hierarchy: [{supervisor: lead, over: [writer], powers: [assign, resume]}]\n" +
 		"  communication: {allow: [{from: [writer], to: [lead], kinds: [tell], types: [text]}, {from: [lead], to: [writer], kinds: [ask], types: [text]}], onFailure: {denied: {action: pause}}}\n"
 	const onTask = "Finish by calling task_complete"
-	r := startSmall(t, done, team, reacting(
+	var pool atomic.Pointer[pgxpool.Pool]
+	act := reacting(
 		reaction{"You are r1/lead-0", "It is paused", "agent_resume", `{"agent": "writer-0"}`},
 		reaction{"You are r1/lead-0", onTask, "task_create", `{"name": "a", "assignee": "writer", "text": "Write"}`},
 		reaction{"You are r1/lead-0", onTask, "ask", `{"to": "writer-0", "text": "How far?"}`},
 		reaction{"You are r1/writer", "How far?", "send", `{"to": "checker", "text": "Hello"}`},
 		reaction{"You are r1/writer", "Denied", "task_complete", `{"text": "Written."}`},
-		reaction{"You are r1/lead-0", "Written.", "task_complete", `{"text": "All done."}`}))
+		reaction{"You are r1/lead-0", "Written.", "task_complete", `{"text": "All done."}`})
+	r := startSmall(t, done, team, func(o *Options) {
+		act(o)
+		// The question is about a task that has begun, and the writer does
+		// nothing before it. On a slow machine neither is certain.
+		o.Providers = heldBack(o, func(q model.Request) bool {
+			p := pool.Load()
+			if p == nil {
+				return true
+			}
+			sql := `SELECT NOT EXISTS (SELECT FROM inbox WHERE body->>'text' = 'How far?')`
+			if strings.Contains(q.System, "You are r1/lead-0") {
+				sql = `SELECT EXISTS (SELECT FROM tasks WHERE name = 'a' AND phase IN ('Pending', 'Queued'))`
+			}
+			var hold bool
+			return p.QueryRow(ctx, sql).Scan(&hold) == nil && hold
+		})
+	})
+	pool.Store(r.pool)
 	r.endsWith("All done.")
 	if n := r.count("agent.resumed"); n != 1 {
 		t.Errorf("%d agents resumed", n)

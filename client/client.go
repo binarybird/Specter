@@ -36,11 +36,14 @@ type Client struct {
 	http   http.Client
 	slow   http.Client   // for content of any size
 	wait   time.Duration // before the first repetition
+
+	longest time.Duration // between two attempts of a watch
+	silence time.Duration // after which a watch's connection counts as lost
 }
 
 // New returns a client of a server, such as http://127.0.0.1:7070.
 func New(server, token string) *Client {
-	c := &Client{server: strings.TrimRight(server, "/"), token: token, wait: 200 * time.Millisecond}
+	c := &Client{server: strings.TrimRight(server, "/"), token: token, wait: 200 * time.Millisecond, longest: 5 * time.Second, silence: 45 * time.Second}
 	c.http.Timeout = time.Minute
 	// Another address must not get the token.
 	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -169,8 +172,8 @@ func (c *Client) fetch(ctx context.Context, path string, into io.Writer) error {
 }
 
 // stream makes a call that is answered in lines, and gives each to line.
-func (c *Client) stream(ctx context.Context, path string, line func(json.RawMessage) error) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.server+path, nil)
+func (c *Client) stream(ctx context.Context, method, path string, line func(json.RawMessage) error) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.server+path, nil)
 	if err != nil {
 		return err
 	}

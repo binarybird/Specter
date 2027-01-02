@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"specter/api"
 	"specter/internal/control"
 	"specter/internal/model"
 )
@@ -201,5 +204,26 @@ func TestMessageWhileBlocking(t *testing.T) {
 	})
 	if a := r.succeeds().Agents[0]; a.Restarts != 0 || a.Epoch != 1 {
 		t.Errorf("the agent crashed: %+v", a)
+	}
+}
+
+// What the operator says is read, and no run waits for the operator because of it.
+func TestOperatorMessageUnattended(t *testing.T) {
+	var let atomic.Bool
+	r := startSmall(t, "  - {match: You are r1/lead-0, text: Thinking.}\n"+done+"  - {match: You are r1/writer-0, text: Noted.}\n", alone+"  entrypoint: lead\n"+crew, func(o *Options) {
+		o.Providers = heldBack(o, func(model.Request) bool { return !let.Load() })
+	})
+	r.until("working", func(s *control.RunStatus) bool {
+		return slices.ContainsFunc(s.Agents, func(a api.AgentStatus) bool { return a.Address == "r1/lead-0" && a.State == "Active" })
+	})
+	for _, agent := range []string{"lead-0", "writer-0"} { // one that works and one that is idle
+		if _, err := r.MessageAgent(ctx, by("tell "+agent), run1, agent, "Anything new?"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	let.Store(true)
+	r.succeeds()
+	if q := r.asked("r1/lead-0"); !strings.Contains(textOf(q[len(q)-1]), "The operator says:\nAnything new?") {
+		t.Errorf("it does not know: %s", textOf(q[len(q)-1]))
 	}
 }

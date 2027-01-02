@@ -32,6 +32,7 @@ var Actions = map[string]ActionSpec{
 	"message.read":         {},
 	"message.resent":       {[]string{"kind", "resendOf"}},
 	"message.discarded":    {},
+	"operator.messaged":    {[]string{"message"}},
 	"tool.denied":          {[]string{"rule", "arguments", "argumentsSize", "argumentsHash"}},
 	"tool.started":         {[]string{"server", "effect", "attempt", "arguments", "argumentsSize", "argumentsHash"}},
 	"tool.finished":        {[]string{"server", "effect", "resultHash", "artifacts", "argumentsSize", "argumentsHash"}},

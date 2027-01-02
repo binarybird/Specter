@@ -32,6 +32,40 @@ func (c *Client) Apply(ctx context.Context, r api.ApplyRequest) ([]api.Change, e
 	return out.Changes, err
 }
 
+// ListProjects lists all projects, with what goes on in them.
+func (c *Client) ListProjects(ctx context.Context) ([]api.ProjectSummary, error) {
+	l, err := get[api.List[api.ProjectSummary]](ctx, c, "/v1/projects", nil)
+	if err != nil {
+		return nil, err
+	}
+	return l.Items, nil
+}
+
+// RunFilter narrows down what ListAllRuns returns. All of it is optional.
+type RunFilter struct {
+	Project, Phase string
+	Word           string // in the name of the run or its team
+	After          string // the Next of the page before
+	Limit          int    // 100 if 0, and 500 at most
+}
+
+// ListAllRuns lists the runs of all projects, newest first.
+func (c *Client) ListAllRuns(ctx context.Context, f RunFilter) (*api.Page[api.RunSummary], error) {
+	return get[api.Page[api.RunSummary]](ctx, c, "/v1/runs", query("project", f.Project, "phase", f.Phase, "word", f.Word, "after", f.After, "limit", number(f.Limit)))
+}
+
+// AgentFilter narrows down what ListAllAgents returns. All of it is optional.
+type AgentFilter struct {
+	Project, Run, State string
+	After               string // the Next of the page before
+	Limit               int    // 100 if 0, and 500 at most
+}
+
+// ListAllAgents lists the agents of all runs, by project, run and name.
+func (c *Client) ListAllAgents(ctx context.Context, f AgentFilter) (*api.Page[api.AgentSummary], error) {
+	return get[api.Page[api.AgentSummary]](ctx, c, "/v1/agents", query("project", f.Project, "run", f.Run, "state", f.State, "after", f.After, "limit", number(f.Limit)))
+}
+
 // Project is what a project holds.
 type Project struct {
 	client *Client
@@ -61,6 +95,13 @@ func query(pairs ...string) url.Values {
 		}
 	}
 	return q
+}
+
+func number(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
 }
 
 func yes(b bool) string {
@@ -222,6 +263,16 @@ func (p *Project) ResumeTask(ctx context.Context, run, task, text string) error 
 	return p.post(ctx, api.ResumeRequest{Text: text}, nil, runs, run, "tasks", task, "resume")
 }
 
+// SendMessage says something to an agent. Its current task goes on if it was
+// blocked. The agent does not answer, and never waits for more.
+func (p *Project) SendMessage(ctx context.Context, run, agent, text string) (*api.Sent, error) {
+	var out api.Sent
+	if err := p.post(ctx, api.MessageRequest{Text: text}, &out, runs, run, "agents", agent, "messages"); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Messages
 
 // ListDeadLetters lists the newest of one run, or of all if run is empty.
@@ -380,7 +431,7 @@ func (p *Project) TestToolServer(ctx context.Context, server string, progress fu
 	if err != nil {
 		return err
 	}
-	return p.client.stream(ctx, path, func(line json.RawMessage) error {
+	return p.client.stream(ctx, http.MethodPost, path, func(line json.RawMessage) error {
 		var v api.Progress
 		if err := json.Unmarshal(line, &v); err != nil || progress == nil {
 			return err

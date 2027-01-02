@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"specter/api"
 	"specter/internal/audit"
 	"specter/internal/model"
 	"specter/internal/spec"
@@ -139,10 +141,72 @@ func (c *Control) ResumeTask(ctx context.Context, by Caller, k spec.Key, task, t
 		if err := w.clean(ctx, run.Project, &text); err != nil {
 			return err
 		}
-		if err := w.notify(ctx, run, conversation, "The operator says:\n"+text); err != nil { // which resumes it
+		if err := w.notify(ctx, run, conversation, operatorSays+text); err != nil { // which resumes it
 			return err
 		}
 		return w.audit(ctx, taskEntry(run, "task.resumed", "succeeded", t.UID, t.Name))
+	})
+}
+
+const operatorSays = "The operator says:\n"
+
+// MessageAgent tells an agent something on a user's behalf. It goes to the
+// conversation of the task that the agent works on, which goes on if it was
+// blocked, and otherwise to the general one. Nothing waits for an answer.
+func (c *Control) MessageAgent(ctx context.Context, by Caller, k spec.Key, agent, text string) (api.Sent, error) {
+	return change(ctx, c, by, "messageAgent", []any{k, agent, text}, false, func(w *write) (sent api.Sent, err error) {
+		if strings.TrimSpace(text) == "" {
+			return sent, refuse("InvalidRequest", "say something to the agent")
+		}
+		if len(text) > maxBody {
+			return sent, refuse("InvalidRequest", "a message may have at most %d KiB", maxBody>>10)
+		}
+		if err := lockProject(ctx, w, k.Project); err != nil {
+			return sent, err
+		}
+		s, err := get(ctx, w, k)
+		if err != nil {
+			return sent, err
+		}
+		run, err := w.lockRun(ctx, s.UID)
+		if err != nil {
+			return sent, err
+		}
+		if ended(run.Phase) {
+			return sent, refuse("RecipientFailed", "%s has already ended: %s", k, run.Phase)
+		}
+		a, err := findAgent(ctx, w, run, agent)
+		if err != nil {
+			return sent, err
+		}
+		if a.State == "Failed" || a.State == "Stopped" {
+			return sent, refuse("RecipientFailed", "%s takes no messages: it is %s", a.Address, a.State)
+		}
+		var conversation string
+		err = w.QueryRow(ctx, `SELECT v.uid, t.name FROM conversations v JOIN tasks t ON t.uid = v.task_uid
+			WHERE v.agent_uid = $1 AND v.open AND v.kind = 'task' AND NOT (t.phase = 'InReview' OR t.phase = 'Blocked' AND t.reason = 'BudgetExceeded')
+			ORDER BY v.created_at DESC LIMIT 1`, a.UID).Scan(&conversation, &sent.Task)
+		if errors.Is(err, pgx.ErrNoRows) {
+			conversation, err = w.general(ctx, run, a.UID)
+		}
+		if err != nil {
+			return sent, err
+		}
+		if err := w.clean(ctx, run.Project, &text); err != nil {
+			return sent, err
+		}
+		id := uuid.NewString()
+		number, err := w.deliver(ctx, run, letter{id: id, to: a.UID, kind: "notice", typ: spec.TextType, body: body{Text: operatorSays + text}, thread: id, depth: 1, conversation: conversation, byOperator: true})
+		if err != nil {
+			return sent, err
+		}
+		sent.ID = fmt.Sprintf("m%d", number)
+		e := agentEntry(run, "operator.messaged", a)
+		e.Details = map[string]any{"message": sent.ID}
+		if err := w.audit(ctx, e); err != nil {
+			return sent, err
+		}
+		return sent, w.advance(ctx, run.UID, time.Now())
 	})
 }
 
@@ -182,6 +246,49 @@ func (c *Control) Transcripts(ctx context.Context, by Caller, k spec.Key, agent 
 		}
 	}
 	return all, nil
+}
+
+// NumberedTurn is one turn with its place.
+type NumberedTurn struct {
+	Conversation, Kind, Task string
+	Number                   int64
+	Turn                     model.Message
+}
+
+// OpenTranscript finds an agent whose transcript is to be followed, after
+// recording who reads it.
+func (c *Control) OpenTranscript(ctx context.Context, by Caller, k spec.Key, agent string) (uid string, err error) {
+	run, a, err := c.agentOf(ctx, k, agent)
+	if err != nil {
+		return "", err
+	}
+	_, err = c.record(ctx, by, agentEntry(run, "transcript.read", a))
+	return a.UID, err
+}
+
+// TurnsSince lists an agent's turns that were written since a position, or all
+// of them without one, and the position to go on from. Turns are never
+// forgotten, so a position stays good. exists is false once the agent is gone.
+func (c *Control) TurnsSince(ctx context.Context, agent, position string) (all []NumberedTurn, next string, exists bool, err error) {
+	next, err = c.view(ctx, func(tx pgx.Tx, database string) error {
+		since := "0"
+		if position != "" {
+			if since, err = transaction(ctx, tx, database, position); err != nil {
+				return err
+			}
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM agents WHERE uid = $1)`, agent).Scan(&exists); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT v.uid, v.kind, coalesce(t.name, ''), u.seq, u.body FROM turns u JOIN conversations v ON v.uid = u.conversation_uid
+			LEFT JOIN tasks t ON t.uid = v.task_uid WHERE v.agent_uid = $1 AND u.xid >= $2::text::xid8 ORDER BY v.created_at, v.uid, u.seq`, agent, since)
+		if err != nil {
+			return err
+		}
+		all, err = pgx.CollectRows(rows, pgx.RowToStructByPos[NumberedTurn])
+		return err
+	})
+	return all, next, exists, err
 }
 
 func (c *Control) agentOf(ctx context.Context, k spec.Key, agent string) (Run, AgentStatus, error) {

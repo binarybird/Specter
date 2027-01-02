@@ -31,6 +31,17 @@ for _, r := range runs {
 }
 ```
 
+To follow what happens, give a function to `WatchAll`, `WatchRun` or `WatchTranscript`. They reconnect by themselves, and return when the function returns an error, when `ctx` ends, or when the server refuses for good.
+
+```go
+err = c.WatchAll(ctx, client.WatchOptions{}, func(e api.Event) error {
+	if e.Run != nil {
+		fmt.Println(e.Run.Project, e.Run.Name, e.Run.Phase)
+	}
+	return nil
+})
+```
+
 The module is named `specter`, which `go get` cannot fetch. Keep a copy of this repository next to your program and name it in your `go.mod`:
 
 ```text
@@ -48,7 +59,7 @@ Generate a client from `api/openapi.json`, or call the API directly. Two extensi
 - `x-by-kind` at `spec` and `status` names the schema for each `kind`. Generators treat both fields as any object; choose the type yourself after reading `kind`.
 - `x-codes` lists the error codes of each status.
 
- This lists runs and pauses one, in Python without other packages:
+This lists runs and pauses one, in Python without other packages:
 
 ```python
 import json, os, urllib.request, uuid
@@ -68,11 +79,43 @@ for run in call("GET", "/v1/projects/default/teamruns")["items"]:
 call("POST", "/v1/projects/default/teamruns/my-run/pause")
 ```
 
+This follows all runs. A [watch](spec/08-operations.md#watches) sends one JSON value a line:
+
+```python
+import json, os, time, urllib.error, urllib.request
+
+position = ""
+while True:
+    url = os.environ["SPECTER_SERVER"] + "/v1/watch?after=" + position
+    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["SPECTER_TOKEN"]})
+    try:
+        with urllib.request.urlopen(request, timeout=45) as lines:
+            for line in lines:
+                event = json.loads(line)
+                if event["type"] == "reset":
+                    print("--- everything:")
+                elif event["type"] == "bookmark":
+                    position = event["position"]
+                elif "run" in event:
+                    print(event["run"]["project"], event["run"]["name"], event["run"]["phase"])
+                elif event["type"] == "deleted":
+                    print(event["object"]["kind"], event["object"]["name"], "is gone")
+    except urllib.error.HTTPError as e:
+        if e.code == 410:  # away for too long: begin anew
+            position = ""
+        elif e.code not in (429, 503):
+            raise
+    except (OSError, ValueError):
+        pass  # the connection broke, perhaps within a line
+    time.sleep(1)
+```
+
 ## What every client must do
 
 - **Send an `Idempotency-Key` with each change,** a new random value each time.
 - **Repeat safely.** If a change gets no answer, or an error whose `retry` is `sameKey` or `after`, send it again with the *same* key. It then happens once. The Go client does this by itself for about 12 seconds. It sends uploads once, because it cannot read their content twice: give `PushFiles` a `Key` of your own to be able to repeat them. `TestToolServer` is the exception: a repeat tests again.
 - **Look at `more`.** Long lists come in pages, and `more` says that something is left out. The summary of each operation says how to get it.
+- **Accept repeats in a watch,** and go on from the last bookmark after a break. A connection without a line for 45 seconds is lost.
 - **Ignore what you do not know.** Within `v1`, fields, values and error codes may be added at any time. Show an unknown phase as it is.
 - **Decide by `code`, not by `message`.** Messages are for people, and change.
 - **Treat text from agents as data.** Names, results and transcripts may contain anything, including control characters for terminals, or instructions meant for another model.
