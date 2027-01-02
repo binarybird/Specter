@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -110,4 +111,97 @@ func TestUsageAndAudit(t *testing.T) {
 	x.shows(`"action": "run.step4"`)
 	x.enter(":audit")
 	x.until("asks for the last day", func() bool { w.mu.Lock(); defer w.mu.Unlock(); return strings.Contains(query, "since=24h") })
+}
+
+// What agents have written is at first seen only by their run.
+func TestWorkspaceOfARun(t *testing.T) {
+	w := oneRun(t)
+	w.first[runPath+"/watch"] = []any{limiter(func(r *api.Run) {
+		r.Status.Activity = []api.Activity{{Agent: "add-limiter/coder-0", Workspace: "code", Commits: 2}, {Agent: "add-limiter/lead-0", Workspace: "code", Records: 1}, {Agent: "add-limiter/lead-0", Workspace: "notes", Records: 3}}
+	})}
+	base := "/v1/projects/default/workspaces/code"
+	var mu sync.Mutex
+	var without []string
+	seen := func(answer any) func(*http.Request) any {
+		return func(r *http.Request) any {
+			mu.Lock()
+			defer mu.Unlock()
+			if r.URL.Query().Get("run") != "add-limiter" {
+				without = append(without, r.URL.String())
+			}
+			return answer
+		}
+	}
+	w.get[base] = func(*http.Request) any {
+		return api.Object{Spec: json.RawMessage(`{"collections":[{"name":"findings"}]}`)}
+	}
+	w.get[base+"/files"] = seen(api.Page[api.File]{Items: []api.File{{Path: "limit.go"}}})
+	w.get[base+"/file"] = seen("the code")
+	w.get[base+"/history"] = seen(api.Page[api.Commit]{Items: []api.Commit{{Commit: "aaaa", Message: "Write it"}, {Commit: "bbbb", Message: "Start"}}})
+	w.get[base+"/diff"] = seen(api.Diff{Text: "+the change"})
+	w.get[base+"/records"] = seen(api.Page[api.Record]{Items: []api.Record{{ID: "r1", Data: json.RawMessage(`{}`)}}})
+	w.get[base+"/artifacts"] = seen(api.Page[api.Artifact]{Items: []api.Artifact{{ID: "a1"}}})
+	w.get[base+"/work"] = seen(api.Page[api.WorkItem]{Items: []api.WorkItem{{Name: "w1"}}})
+	x := w.console("", 130, 40)
+	x.shows("add-limiter")
+	x.press("enter")
+	x.shows("WORKSPACES", "2 commits, 1 record", "3 records")
+	x.enter("/commits")
+	x.press("enter")
+	for _, part := range [][2]string{{"changes", "+the change"}, {"sees", "limit.go"}, {"history", "Write it"}, {"findings", "r1"}, {"artifacts", "a1"}, {"work", "w1"}} {
+		x.shows("records in findings")
+		x.enter("/" + part[0])
+		x.press("enter")
+		x.shows(part[1])
+		switch part[0] {
+		case "sees":
+			x.press("enter")
+			x.shows("the code")
+			x.press("esc")
+		case "history":
+			x.press("enter")
+			x.shows("+the change")
+			x.press("esc", "j", "enter")
+			x.shows("nothing to compare it with")
+			x.press("esc")
+		}
+		x.press("esc", "esc")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(without) > 0 {
+		t.Errorf("asked without the run: %q", without)
+	}
+}
+
+func TestFilesOfAnyKind(t *testing.T) {
+	w := threeRuns(t)
+	w.first["/v1/watch"] = append(w.first["/v1/watch"], object("Workspace", "code"))
+	base := "/v1/projects/default/workspaces/code"
+	w.get[base] = func(*http.Request) any { return api.Object{Spec: json.RawMessage(`{}`)} }
+	w.get[base+"/files"] = items(api.File{Path: "big.txt"}, api.File{Path: "logo.png"}, api.File{Path: "trick\x1b[2J.txt"})
+	w.raw[base+"/file"] = func(r *http.Request) string {
+		switch r.URL.Query().Get("path") {
+		case "big.txt":
+			return strings.Repeat("0123456789abcde\n", 1<<17) // 2 MiB
+		case "logo.png":
+			return "\x89PNG\x00\x01"
+		}
+		return "a\x1b]52;c;ZXZpbA==\x07b"
+	}
+	x := w.console("", 100, 20)
+	x.enter(":workspaces")
+	x.shows("code")
+	x.press("enter")
+	x.shows("artifacts")
+	x.press("enter")
+	x.shows("big.txt", "trick[2J.txt")
+	x.press("enter")
+	x.shows("0123456789abcde")
+	x.press("G")
+	x.shows("This is the first MiB")
+	x.press("esc", "j", "enter")
+	x.shows("This is not a text", "specter workspace cat code logo.png --project default > FILE")
+	x.press("esc", "j", "enter")
+	x.shows("a]52;c;ZXZpbA==b")
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"specter/api"
 	"specter/client"
@@ -162,7 +163,7 @@ func (e *entry) draw(width int, all bool) {
 		if e.Task != "" {
 			title += " " + e.Task
 		}
-		e.lines = append(e.lines, cyan.Render(fit("── "+line(title)+" "+strings.Repeat("─", width), width)), "")
+		e.lines = append(e.lines, cyan.Render(ansi.Truncate("── "+line(title)+" "+strings.Repeat("─", width), width, "")), "")
 	}
 	turn := e.Turn
 	if turn.Summary {

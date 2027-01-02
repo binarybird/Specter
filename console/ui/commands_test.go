@@ -229,6 +229,17 @@ func TestLeavingWhileItWaits(t *testing.T) {
 	x.until("quits", func() bool { return x.quit })
 }
 
+func TestOpenRun(t *testing.T) {
+	w := oneRun(t)
+	x := w.console("", 100, 30)
+	x.shows("nightly")
+	x.press("j")
+	x.enter(":open add-limiter")
+	x.shows("TASKS", "coder-0")
+	x.enter(":quit")
+	x.until("quits", func() bool { return x.quit })
+}
+
 func TestEveryCommandIsExplained(t *testing.T) {
 	w := newWorld(t)
 	x := w.console("", 100, 60)

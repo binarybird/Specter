@@ -52,6 +52,8 @@ func TestRuns(t *testing.T) {
 	x.enter("/new")
 	x.shows("1 of 3")
 	x.lacks("add-limiter")
+	x.enter("/nightly") // another filter takes the place of the first
+	x.shows("1 of 3", "nightly")
 	x.press("esc")
 	x.shows("add-limiter")
 	x.enter(":project docs")

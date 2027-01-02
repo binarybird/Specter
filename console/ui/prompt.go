@@ -78,10 +78,6 @@ func (u *ui) start(kind string) tea.Cmd {
 		p.input.SetValue(p.about.agent + " ")
 	case kind == "@" && p.about.run != "":
 		p.input.SetValue(p.about.run + "/")
-	case kind == "/":
-		if f, ok := top.(interface{ filtered() string }); ok {
-			p.input.SetValue(f.filtered())
-		}
 	}
 	p.input.CursorEnd()
 	return p.input.Focus()

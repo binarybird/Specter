@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -39,6 +40,15 @@ func text(title string, about target, body func(width int) []string) func(*ui) t
 	return func(u *ui) tea.Cmd { return u.push(&reader{title: title, about: about, body: body}) }
 }
 
+// asRun are the flags with which a command of specter sees the same.
+func asRun(at target) string {
+	s := " --project " + at.project
+	if at.run != "" {
+		s += " --run " + at.run
+	}
+	return s
+}
+
 func size(n int64) string {
 	for _, u := range []struct {
 		name string
@@ -55,7 +65,8 @@ func workspaces() *table {
 	return objects("Workspaces", "Workspace", "No workspaces yet. They come with specter apply.", workspace)
 }
 
-// workspace lists the parts of a workspace, which depend on its spec.
+// workspace lists the parts of a workspace, which depend on its spec. If at
+// has a run, all is as that run sees it, with what it has not merged yet.
 func workspace(u *ui, at target, name string) screen {
 	p := u.client.Project(at.project)
 	t := &table{title: line(name), columns: []column{{title: "PART"}, {title: "WHAT IT HOLDS"}}}
@@ -73,7 +84,14 @@ func workspace(u *ui, at target, name string) screen {
 		add := func(part, what string, open func() screen) {
 			rows = append(rows, row{id: part, about: at, cells: []string{line(part), what}, enter: func(u *ui) tea.Cmd { return u.push(open()) }})
 		}
-		add("files", "the files on main", func() screen { return files(p, at, name) })
+		whose := "the files on main"
+		if at.run != "" {
+			whose = "the files as the run sees them"
+			add("changes", "what the run has changed in the files", func() screen {
+				return &reader{title: "changes", about: at, load: func(ctx context.Context) (string, error) { return diff(ctx, p, name, client.DiffOptions{Run: at.run}) }}
+			})
+		}
+		add("files", whose, func() screen { return files(p, at, name) })
 		add("history", "the commits, and what each changed", func() screen { return history(p, at, name) })
 		for _, c := range spec.Collections {
 			add("records in "+c.Name, "what agents have noted down", func() screen { return records(p, at, name, c.Name) })
@@ -95,43 +113,55 @@ func workspace(u *ui, at target, name string) screen {
 	return t
 }
 
+func diff(ctx context.Context, p *client.Project, ws string, o client.DiffOptions) (string, error) {
+	d, err := p.GetDiff(ctx, ws, o)
+	switch {
+	case err != nil:
+		return "", err
+	case d.Text == "":
+		return "Nothing was changed.", nil
+	case d.More:
+		return d.Text + "\n… The rest is left out.", nil
+	}
+	return d.Text, nil
+}
+
 // most is how much of a file is shown.
 const most = 1 << 20
 
 // limited keeps the beginning of what is written to it.
 type limited struct {
-	bytes.Buffer
+	b    bytes.Buffer // not embedded, because io.Copy would fill it without Write
 	more bool
 }
 
 func (l *limited) Write(b []byte) (int, error) {
-	if room := most - l.Len(); len(b) > room {
+	if room := most - l.b.Len(); len(b) > room {
 		l.more = true
-		l.Buffer.Write(b[:room])
-	} else {
-		l.Buffer.Write(b)
+		l.b.Write(b[:room])
+		return room, io.ErrShortWrite // so that the rest is not sent
 	}
-	return len(b), nil
+	return l.b.Write(b)
 }
 
 func files(p *client.Project, at target, ws string) screen {
 	return &table{title: "files", columns: []column{{title: "FILE"}, {title: "SIZE", right: true}}, empty: "No files yet. Put some there with specter workspace push " + line(ws) + " DIR",
 		load: func(ctx context.Context, _ string) (rows []row, _ string, err error) {
-			all, err := p.ListFiles(ctx, ws, client.View{})
+			all, err := p.ListFiles(ctx, ws, client.View{Run: at.run})
 			for _, f := range all {
 				rows = append(rows, row{id: f.Path, about: at, cells: []string{line(f.Path), size(f.Size)}, enter: func(u *ui) tea.Cmd {
 					return u.push(&reader{title: line(f.Path), about: at, load: func(ctx context.Context) (string, error) {
 						var b limited
-						if err := p.ReadFile(ctx, ws, f.Path, client.View{}, &b); err != nil {
+						if err := p.ReadFile(ctx, ws, f.Path, client.View{Run: at.run}, &b); err != nil && !b.more {
 							return "", err
 						}
-						if s := b.Bytes(); bytes.IndexByte(s, 0) >= 0 || !b.more && !utf8.Valid(s) {
-							return "This is not a text. Save it with: specter workspace cat " + ws + " " + f.Path + " > FILE", nil
+						if s := b.b.Bytes(); bytes.IndexByte(s, 0) >= 0 || !b.more && !utf8.Valid(s) {
+							return "This is not a text. Save it with: specter workspace cat " + ws + " " + f.Path + asRun(at) + " > FILE", nil
 						}
 						if b.more {
-							return b.String() + "\n… This is the first MiB.", nil
+							return b.b.String() + "\n… This is the first MiB.", nil
 						}
-						return b.String(), nil
+						return b.b.String(), nil
 					}})
 				}})
 			}
@@ -142,7 +172,7 @@ func files(p *client.Project, at target, ws string) screen {
 func history(p *client.Project, at target, ws string) screen {
 	return &table{title: "history", columns: []column{{title: "COMMIT"}, {title: "AGE", right: true, extra: true, age: true}, {title: "AUTHOR"}, {title: "MESSAGE"}}, empty: "No commits yet.",
 		load: func(ctx context.Context, _ string) (rows []row, _ string, err error) {
-			page, err := p.GetHistory(ctx, ws, client.View{})
+			page, err := p.GetHistory(ctx, ws, client.View{Run: at.run})
 			if err != nil {
 				return nil, "", err
 			}
@@ -155,18 +185,11 @@ func history(p *client.Project, at target, ws string) screen {
 				id := c.Commit[:min(len(c.Commit), 10)]
 				rows = append(rows, row{id: c.Commit, about: at, age: c.Time, cells: []string{line(id), "", line(c.Author), line(first)}, enter: func(u *ui) tea.Cmd {
 					return u.push(&reader{title: line(id), about: at, load: func(ctx context.Context) (string, error) {
-						if before == "" { // there is nothing to compare it with
-							return c.Message, nil
+						if before == "" {
+							return c.Message + "\n\nThis is the first commit in the list, so there is nothing to compare it with.", nil
 						}
-						d, err := p.GetDiff(ctx, ws, client.DiffOptions{From: before, To: c.Commit})
-						if err != nil {
-							return "", err
-						}
-						s := c.Message + "\n\n" + d.Text
-						if d.More {
-							s += "\n… The rest is left out."
-						}
-						return s, nil
+						s, err := diff(ctx, p, ws, client.DiffOptions{Run: at.run, From: before, To: c.Commit})
+						return c.Message + "\n\n" + s, err
 					}})
 				}})
 			}
@@ -182,7 +205,7 @@ func records(p *client.Project, at target, ws, collection string) screen {
 		load: func(ctx context.Context, after string) (rows []row, next string, err error) {
 			offset := 0
 			fmt.Sscan(after, &offset)
-			page, err := p.ListRecords(ctx, ws, collection, client.RecordOptions{Offset: offset})
+			page, err := p.ListRecords(ctx, ws, collection, client.RecordOptions{Run: at.run, Offset: offset})
 			if err != nil {
 				return nil, "", err
 			}
@@ -202,7 +225,7 @@ func records(p *client.Project, at target, ws, collection string) screen {
 func artifacts(p *client.Project, at target, ws string) screen {
 	return &table{title: "artifacts", columns: []column{{title: "ID"}, {title: "NAME"}, {title: "TYPE", extra: true}, {title: "SIZE", right: true}, {title: "AGE", right: true, extra: true, age: true}, {title: "AUTHOR"}}, empty: "No artifacts yet.",
 		load: func(ctx context.Context, _ string) (rows []row, _ string, err error) {
-			all, err := p.ListArtifacts(ctx, ws, "")
+			all, err := p.ListArtifacts(ctx, ws, at.run)
 			for _, a := range all {
 				body := func(width int) []string {
 					return append(facts(width, "name", a.Name, "type", a.Type, "size", size(a.Size), "author", a.Author, "task", a.Task, "made", a.CreatedAt.Local().Format(time.DateTime), "hash", a.Hash),
@@ -217,7 +240,7 @@ func artifacts(p *client.Project, at target, ws string) screen {
 func work(p *client.Project, at target, ws string) screen {
 	return &table{title: "work", columns: []column{{title: "WORK"}, {title: "STATE", toned: true}, {title: "HOLDER"}, {title: "AGE", right: true, extra: true, age: true}}, empty: "No work was claimed yet.",
 		load: func(ctx context.Context, after string) (rows []row, next string, err error) {
-			page, err := p.ListWork(ctx, ws, client.WorkOptions{After: after})
+			page, err := p.ListWork(ctx, ws, client.WorkOptions{Run: at.run, After: after})
 			if err != nil {
 				return nil, "", err
 			}

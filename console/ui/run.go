@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -146,6 +147,27 @@ func (s *runScreen) parts() (rows []row) {
 			detail: func(width int) []string { return aboutAgent(st, a, working[a.Address], width) },
 			enter:  func(u *ui) tea.Cmd { return u.push(newTranscript(at)) }})
 	}
+	var spaces []string
+	sums := map[string]*api.Activity{}
+	for _, w := range st.Activity {
+		if sums[w.Workspace] == nil {
+			sums[w.Workspace] = &api.Activity{}
+			spaces = append(spaces, w.Workspace)
+		}
+		s := sums[w.Workspace]
+		s.Commits += w.Commits
+		s.Records += w.Records
+		s.Artifacts += w.Artifacts
+		s.Claimed += w.Claimed
+		s.Done += w.Done
+	}
+	if slices.Sort(spaces); len(spaces) > 0 {
+		heading("WORKSPACES")
+	}
+	for _, name := range spaces {
+		rows = append(rows, row{id: "workspace " + name, about: s.at, cells: []string{line(name), "", did(*sums[name])},
+			enter: func(u *ui) tea.Cmd { return u.push(workspace(u, s.at, name)) }})
+	}
 	if len(st.Escalations) > 0 {
 		heading("ESCALATIONS")
 	}
@@ -171,6 +193,23 @@ func (s *runScreen) parts() (rows []row) {
 			}})
 	}
 	return rows
+}
+
+// did says what was done in a workspace.
+func did(w api.Activity) string {
+	var all []string
+	for _, c := range []struct {
+		n    int
+		what string
+	}{{w.Commits, "commit"}, {w.Records, "record"}, {w.Artifacts, "artifact"}} {
+		if c.n > 0 {
+			all = append(all, plural(c.n, c.what))
+		}
+	}
+	if s := some(w.Confirmations, "confirmed", w.Claimed, "claimed", w.Done, "done"); s != "" {
+		all = append(all, s)
+	}
+	return strings.Join(all, ", ")
 }
 
 // task is how a task is by now.
@@ -236,7 +275,7 @@ func aboutAgent(st api.RunStatus, a api.AgentStatus, working []string, width int
 		"why", a.Message, "limit", limit, "works on", strings.Join(working, ", "), "waiting", yes(a.Waiting, "for subtasks"), "restarts", restarts)...)
 	for _, w := range st.Activity {
 		if w.Agent == a.Address {
-			lines = append(lines, facts(width, "in "+line(w.Workspace), some(w.Commits, "commits", w.Records, "records", w.Confirmations, "confirmed", w.Artifacts, "artifacts", w.Claimed, "claimed", w.Done, "done"))...)
+			lines = append(lines, facts(width, "in "+line(w.Workspace), did(w))...)
 		}
 	}
 	return lines

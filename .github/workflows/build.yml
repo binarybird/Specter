@@ -26,6 +26,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/specter # the PostgreSQL that the first start downloads
@@ -35,11 +36,15 @@ jobs:
           files=$(gofmt -l .)
           if [ -n "$files" ]; then echo "Run gofmt on:"; echo "$files"; exit 1; fi
       - name: Check go.mod
-        run: go mod tidy -diff && go mod verify
+        run: |
+          go mod tidy -diff && go mod verify
+          cd console && go mod tidy -diff && go mod verify
       - name: Build
-        run: CGO_ENABLED=0 go build -o bin/ ./cmd/...
+        run: |
+          CGO_ENABLED=0 go build -o bin/ ./cmd/...
+          CGO_ENABLED=0 go build -C console -o ../bin/
       - name: Vet
-        run: go vet ./...
+        run: go vet ./... && cd console && go vet ./...
       - name: Check that the API only has additions
         if: ${{ github.event_name == 'pull_request' }}
         run: |
@@ -55,6 +60,11 @@ jobs:
         run: go test -count=1 -coverpkg=./api/...,./client/...,./internal/...,./cmd/... -coverprofile=coverage.out ./...
       - name: Check coverage
         run: .github/coverage.sh coverage.out 80
+      - name: Test the console
+        working-directory: console
+        run: |
+          go test -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+          ../.github/coverage.sh coverage.out 80
       - name: Show coverage by line
         if: ${{ !cancelled() && hashFiles('coverage.out') != '' }}
         run: go tool cover -html=coverage.out -o coverage.html
@@ -76,11 +86,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/specter
           key: postgres-${{ runner.os }}-${{ hashFiles('internal/db/embedded.go', 'go.sum') }}
       - run: go test -race -count=1 ./api/... ./client/... ./internal/...
+      - run: go test -race -count=1 ./ui
+        working-directory: console
 
   sandboxes:
     name: Test sandboxes and the browser
@@ -93,6 +106,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/specter

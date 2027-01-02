@@ -25,8 +25,9 @@ type world struct {
 	t     *testing.T
 	s     *httptest.Server
 	mu    sync.Mutex
-	first map[string][]any                   // the events of a new watch, by path
-	get   map[string]func(*http.Request) any // other answers, by path
+	first map[string][]any                      // the events of a new watch, by path
+	get   map[string]func(*http.Request) any    // other answers, by path
+	raw   map[string]func(*http.Request) string // and those that are no JSON
 	open  map[string][]chan any
 	calls []string // what was asked to change, with the body
 	deny  map[string]*api.Error
@@ -34,7 +35,7 @@ type world struct {
 }
 
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, first: map[string][]any{"/v1/watch": nil}, get: map[string]func(*http.Request) any{}, open: map[string][]chan any{}, deny: map[string]*api.Error{}, asked: map[string]int{}}
+	w := &world{t: t, first: map[string][]any{"/v1/watch": nil}, get: map[string]func(*http.Request) any{}, raw: map[string]func(*http.Request) string{}, open: map[string][]chan any{}, deny: map[string]*api.Error{}, asked: map[string]int{}}
 	w.get["/v1/version"] = func(*http.Request) any {
 		return api.Version{Version: "1", API: "v1", Features: []string{"watch", "operator-messages"}}
 	}
@@ -62,6 +63,8 @@ func (w *world) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	if !watched {
 		w.mu.Unlock()
 		switch {
+		case w.raw[path] != nil:
+			io.WriteString(out, w.raw[path](r))
 		case answer != nil:
 			json.NewEncoder(out).Encode(answer(r))
 		case r.Method != http.MethodGet:
