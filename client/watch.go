@@ -15,6 +15,11 @@ import (
 type WatchOptions struct {
 	Project string // only for WatchAll
 	After   string // the Position of a bookmark, to get only what changed since
+
+	// Connection is called with the cause when a watch that had begun loses its
+	// connection, and after each attempt to connect again that fails. It is
+	// called with nil before the first event that comes after that.
+	Connection func(error)
 }
 
 // WatchAll follows all changes, and gives each event to fn: a reset, then
@@ -48,7 +53,7 @@ func (p *Project) WatchTranscript(ctx context.Context, run, agent string, o Watc
 }
 
 func watch[T any](ctx context.Context, c *Client, path string, o WatchOptions, position func(T) string, fn func(T) error) error {
-	reached := false
+	reached, broken := false, false
 	for n := 0; ; n++ {
 		var stopped error // by fn, or by a line that makes no sense
 		// The server says something every 15 seconds, or the connection is dead.
@@ -59,6 +64,10 @@ func watch[T any](ctx context.Context, c *Client, path string, o WatchOptions, p
 			var e T
 			if stopped = json.Unmarshal(line, &e); stopped != nil {
 				return stopped
+			}
+			if broken {
+				broken = false
+				o.Connection(nil)
 			}
 			if stopped = fn(e); stopped != nil {
 				return stopped
@@ -89,6 +98,10 @@ func watch[T any](ctx context.Context, c *Client, path string, o WatchOptions, p
 			return err
 		case !reached && (refused == nil || n+1 >= attempts):
 			return err
+		}
+		if reached && o.Connection != nil {
+			broken = true
+			o.Connection(err)
 		}
 		select {
 		case <-time.After(min(c.wait<<min(n, 10), c.longest)):

@@ -302,7 +302,7 @@ func (c *cli) followTranscript(p *client.Project, run, agent, task string) (foun
 	ended := make(chan error, 1)
 	go func() {
 		defer stop()
-		err := p.WatchRun(running, run, client.WatchOptions{}, func(e api.RunEvent) error {
+		err := p.WatchRun(running, run, client.WatchOptions{Connection: c.connection()}, func(e api.RunEvent) error {
 			if e.Type == api.EventDeleted || e.Run != nil && runEnded(e.Run.Status.Phase) {
 				return errOver
 			}

@@ -427,6 +427,20 @@ func failure(s *api.RunStatus) error {
 	return errors.New(strings.Join(lines, "\n"))
 }
 
+// connection tells the user while a command that follows something is alone.
+func (c *cli) connection() func(error) {
+	lost := false
+	return func(err error) {
+		switch {
+		case err != nil && !lost:
+			fmt.Fprintf(c.err, "specter: lost the connection to Specter at %s, and trying again\n", c.client.Server())
+		case err == nil:
+			fmt.Fprintln(c.err, "specter: connected again")
+		}
+		lost = err != nil
+	}
+}
+
 // follow prints each change until the run ends, or cannot go on by itself.
 func (c *cli) follow(run string) error {
 	n, err := name(run)
@@ -441,7 +455,7 @@ func (c *cli) follow(run string) error {
 	defer stop()
 	states, ended := make(chan *api.RunStatus), make(chan error, 1)
 	go func() {
-		ended <- p.WatchRun(ctx, n, client.WatchOptions{}, func(e api.RunEvent) error {
+		ended <- p.WatchRun(ctx, n, client.WatchOptions{Connection: c.connection()}, func(e api.RunEvent) error {
 			switch {
 			case e.Type == api.EventDeleted:
 				return fmt.Errorf("%s was deleted", n)
