@@ -99,6 +99,15 @@ func parseCount(s string) (int64, error) {
 	return int64(v), nil
 }
 
+// exact writes a number in full, for decisions.
+func exact(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
 func plural(n int, one string) string {
 	if n == 1 {
 		return "1 " + one

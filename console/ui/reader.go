@@ -64,6 +64,7 @@ type reader struct {
 	text    string
 	loading bool
 	err     error
+	failed  time.Time
 	scroll  scroller
 	width   int
 	lines   []string // of a text that was loaded, at this width
@@ -79,7 +80,13 @@ func (r *reader) name() string             { return r.title + r.scroll.place() }
 func (r *reader) close()                   {}
 func (r *reader) target() target           { return r.about }
 func (r *reader) lost() (error, time.Time) { return nil, time.Time{} }
-func (r *reader) hints() string            { return "↑↓ scroll · Esc back" }
+
+func (r *reader) hints() string {
+	if r.load != nil {
+		return "↑↓ scroll · Esc back · r reload"
+	}
+	return "↑↓ scroll · Esc back"
+}
 
 func (r *reader) open(u *ui) tea.Cmd {
 	if r.load == nil {
@@ -93,9 +100,12 @@ func (r *reader) open(u *ui) tea.Cmd {
 	}
 }
 
-func (r *reader) update(_ *ui, m tea.Msg) tea.Cmd {
+func (r *reader) update(u *ui, m tea.Msg) tea.Cmd {
 	if m, ok := m.(read); ok && m.by == r {
-		r.loading, r.text, r.err, r.lines = false, clean(m.text), m.err, nil
+		r.loading, r.text, r.err, r.lines, r.failed = false, clean(m.text), m.err, nil, u.now()
+	}
+	if _, ok := m.(tick); ok && temporary(r.err) && !r.loading && u.now().Sub(r.failed) >= again {
+		return r.open(u)
 	}
 	return nil
 }

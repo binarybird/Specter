@@ -33,7 +33,7 @@ It begins with the list of runs, newest first. The details of the selected row a
 | `@` | Write a message to an agent |
 | Tab | Open the prompt for any of these. There, Tab completes and ↑ brings back what you wrote before |
 | `x` | In a transcript: show long tool results in full |
-| `r` | Load a list again that does not change by itself |
+| `r` | Load a list or text again that does not change by itself |
 | `?` | Help |
 | `q` | Leave |
 
@@ -43,7 +43,7 @@ From a run, its workspaces show what the run sees, with changes that are not on 
 
 ## Commands
 
-Without a name, a command is about what is open or selected.
+Without a name, a command is about what is open or selected. In an open run that is the selected task or agent: `:cancel` would cancel the task, and says so before. Only `:pause` means the whole run when a task is selected, because a task cannot be paused.
 
 | Command | Effect |
 |---|---|

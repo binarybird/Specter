@@ -14,6 +14,12 @@ import (
 // again is how long to wait before a watch that could not begin is tried again.
 var again = 5 * time.Second
 
+// temporary reports whether something may work later without any change.
+func temporary(err error) bool {
+	var refused *api.Error
+	return err != nil && (!errors.As(err, &refused) || refused.Retry == api.RetrySameKey || refused.Retry == api.RetryAfter)
+}
+
 // feed follows one watch, in a goroutine of its own, until it is closed.
 type feed[T any] struct {
 	news  chan news[T]
@@ -70,8 +76,7 @@ func follow[T any](ctx context.Context, watch func(context.Context, client.Watch
 				}
 				return send(news[T]{event: e})
 			})
-			var refused *api.Error
-			if errors.As(err, &refused) && refused.Retry != api.RetrySameKey && refused.Retry != api.RetryAfter {
+			if err != nil && !temporary(err) {
 				send(news[T]{end: err})
 				return
 			}

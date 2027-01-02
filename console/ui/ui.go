@@ -118,6 +118,9 @@ func (u *ui) home(s screen) tea.Cmd {
 	for len(u.stack) > 1 {
 		u.pop()
 	}
+	if f, ok := u.top().(filterable); ok {
+		f.filter(u, "") // the runs are all there, so there is nothing to load
+	}
 	if s == nil {
 		return nil
 	}
@@ -186,7 +189,11 @@ func (u *ui) Update(m tea.Msg) (tea.Model, tea.Cmd) {
 func (u *ui) press(m tea.KeyPressMsg) tea.Cmd {
 	k := m.String()
 	if q := u.asking; q != nil {
-		if u.asking = nil; k == "y" || k == "Y" {
+		agreed := k == "y" || k == "Y"
+		if _, whole := u.question(); agreed && !whole {
+			return nil // nobody agrees to what they cannot read
+		}
+		if u.asking = nil; agreed {
 			return q.yes()
 		}
 		u.say("Nothing was changed.", nil)
@@ -232,7 +239,10 @@ func (u *ui) View() tea.View {
 	bottom, cursor := u.bottom()
 	body := u.height - 2 - len(bottom)
 	cause, at := u.lost()
-	lines := append([]string{u.header(cause, at), u.path()}, u.top().view(u, u.width, body)...)
+	lines := []string{u.header(cause, at), u.path()}
+	if body > 0 {
+		lines = append(lines, u.top().view(u, u.width, body)...)
+	}
 	lines = lines[:min(len(lines), 2+body)]
 	for len(lines) < 2+body {
 		lines = append(lines, "")
@@ -305,7 +315,17 @@ func (u *ui) path() string {
 	if extra := ansi.StringWidth(s) - u.width; extra > 0 { // the end matters most
 		s = ansi.TruncateLeft(s, extra+1, "…")
 	}
-	return cyan.Render(s)
+	return cyan.Render(ansi.Truncate(s, u.width, "")) // a wide character may have been cut in half
+}
+
+// question is what is asked, and whether all of it fits the terminal.
+func (u *ui) question() (lines []string, whole bool) {
+	lines = wrap(line(u.asking.text), u.width)
+	if room := u.height - 3; len(lines) > room {
+		lines = append(lines[:room-1], "…")
+		return lines, false
+	}
+	return lines, true
 }
 
 // bottom is what was said, and the prompt, a question or the keys. cursor is
@@ -320,7 +340,13 @@ func (u *ui) bottom() (lines []string, cursor int) {
 		}
 	}
 	if u.asking != nil {
-		some(u.asking.text, yellow)
+		text, whole := u.question()
+		for _, l := range text {
+			lines = append(lines, yellow.Render(l))
+		}
+		if !whole {
+			return append(lines, bold.Render(ansi.Truncate("Make the terminal larger, or n = no", u.width, ""))), -1
+		}
 		return append(lines, bold.Render("y = yes, any other key = no")), -1
 	}
 	if u.said != "" {

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -92,7 +94,8 @@ func (u *ui) suggestions(kind string) (all []string) {
 		sign = ":"
 	}
 	runs := u.state.list(u.project)
-	for name, c := range commands {
+	for _, name := range slices.Sorted(maps.Keys(commands)) {
+		c := commands[name]
 		all = append(all, sign+name+" ")
 		for i := 0; c.names && i < min(len(runs), 200); i++ {
 			all = append(all, sign+name+" "+line(runs[i].Name))

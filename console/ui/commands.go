@@ -151,16 +151,18 @@ func showAudit(u *ui, rest string, about target) (tea.Cmd, error) {
 	return u.home(audit(u, project, rest)), nil
 }
 
+func (u *ui) known(project string) bool {
+	for _, o := range u.state.objects {
+		if o.Project == project {
+			return true
+		}
+	}
+	return len(u.state.list(project)) > 0
+}
+
 func chooseProject(u *ui, rest string, _ target) (tea.Cmd, error) {
 	if rest != "" {
-		known := false
-		for _, o := range u.state.objects {
-			known = known || o.Project == rest
-		}
-		for _, r := range u.state.runs {
-			known = known || r.Project == rest
-		}
-		if !known {
+		if !u.known(rest) {
 			return nil, fmt.Errorf("there is no project %s", rest)
 		}
 	}
@@ -220,7 +222,10 @@ func pause(u *ui, rest string, about target) (tea.Cmd, error) {
 		return u.change(at, "Pausing "+at.agent+"…", at.agent+" is paused.", func(ctx context.Context, p *client.Project) error { return p.PauseAgent(ctx, at.run, at.agent) }), nil
 	}
 	if at.task != "" {
-		return nil, errText("a task cannot be paused. Pause its agent, or the run with :pause " + at.run)
+		if rest != "" {
+			return nil, errText("a task cannot be paused. Pause its agent, or the run with :pause " + at.run)
+		}
+		at.task = "" // in an open run a task is selected at first, and the run is meant
 	}
 	return u.change(at, "Pausing "+at.run+"…", at.run+" is paused.", func(ctx context.Context, p *client.Project) error { return p.PauseRun(ctx, at.run) }), nil
 }
@@ -289,7 +294,7 @@ func budget(u *ui, rest string, about target) (tea.Cmd, error) {
 		if n == 0 {
 			return "no limit"
 		}
-		return count(n)
+		return exact(n)
 	}
 	var all []string
 	for _, w := range words {
@@ -314,7 +319,7 @@ func budget(u *ui, rest string, about target) (tea.Cmd, error) {
 			return nil, err
 		}
 		*into = n
-		all = append(all, field+" from "+was(before)+" to "+count(n))
+		all = append(all, field+" from "+was(before)+" to "+exact(n))
 	}
 	u.asking = &question{fmt.Sprintf("Change the limits of the run %s in project %s? %s.", at.run, at.project, strings.Join(all, ", ")), func() tea.Cmd {
 		return u.change(at, "Changing the budget of "+at.run+"…", at.run+" has a new budget.", func(ctx context.Context, p *client.Project) error { return p.SetRunBudget(ctx, at.run, b) })
@@ -384,8 +389,8 @@ func newHelp() *reader {
 			}
 		}
 		lines = append(lines, bold.Render("Keys"))
-		for _, k := range [][2]string{{"Enter, →", "open what is selected"}, {"Esc, ←", "go back"}, {"↑ ↓, j k", "move"}, {"PgUp PgDn, g G", "a page, or to the start or end"},
-			{"/", "show only rows with these words"}, {":", "a command"}, {"@", "a message to an agent"}, {"Tab", "the prompt, for any of these"}, {"q", "leave; nothing stops because of it"}} {
+		for _, k := range [][2]string{{"Enter, →", "open what is selected"}, {"Esc, ←", "go back"}, {"↑ ↓, j k", "move"}, {"PgUp PgDn", "a page"}, {"g G", "the start or the end, where a transcript will follow again"},
+			{"/", "show only rows with these words"}, {":", "a command"}, {"@", "a message to an agent"}, {"r", "load a list or text again"}, {"x", "in a transcript, show long tool results in full"}, {"Tab", "the prompt, for any of these"}, {"q", "leave; nothing stops because of it"}} {
 			both(k[0], k[1])
 		}
 		lines = append(lines, "", bold.Render("Commands"))

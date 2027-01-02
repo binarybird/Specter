@@ -35,7 +35,7 @@ func TestCommands(t *testing.T) {
 		{":resume add-limiter/build Use the test database.", "", `POST default/teamruns/add-limiter/tasks/build/resume {"text":"Use the test database."}`, "build goes on"},
 		{":cancel add-limiter", "Cancel the run add-limiter in project default", "POST default/teamruns/add-limiter/cancel", "add-limiter is cancelled"},
 		{":cancel add-limiter/build", "Cancel the task build of the run add-limiter in project default", "POST default/teamruns/add-limiter/tasks/build/cancel", "build is cancelled"},
-		{":budget add-limiter tokens=2M turns=50 time=4h", "tokens from 1.0M to 2.0M", `POST default/teamruns/add-limiter/budget {"tokens":2000000,"turns":50,"activeTime":"4h"}`, "add-limiter has a new budget"},
+		{":budget add-limiter tokens=2M turns=50 time=4h", "tokens from 1,000,000 to 2,000,000", `POST default/teamruns/add-limiter/budget {"tokens":2000000,"turns":50,"activeTime":"4h"}`, "add-limiter has a new budget"},
 		{"@add-limiter/coder-0 Use the v2 API.", "", `POST default/teamruns/add-limiter/agents/coder-0/messages {"text":"Use the v2 API."}`, "coder-0 has the message"},
 
 		{":pause fix-login", "", "", "in several projects: default, docs"},

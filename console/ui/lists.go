@@ -19,6 +19,12 @@ func newRuns() *table {
 		title:   "Runs",
 		columns: []column{{title: "RUN"}, {title: "PROJECT", auto: true}, {title: "PHASE", toned: true}, {title: "TASKS", right: true, extra: true}, {title: "TOKENS", right: true, extra: true}, {title: "AGE", right: true, extra: true, age: true}},
 		empty:   "No runs yet. Start one with :run TEAM \"request\"",
+		nothing: func(u *ui) string {
+			if u.project != "" && u.project != "default" && !u.known(u.project) {
+				return "Nothing is in a project " + line(u.project) + ". :project shows all projects."
+			}
+			return ""
+		},
 		local: func(u *ui) (rows []row) {
 			for _, r := range u.state.list(u.project) {
 				at := target{project: r.Project, run: r.Name}
@@ -32,11 +38,16 @@ func newRuns() *table {
 	}
 }
 
+// over reports whether a run or task has ended.
+func over(phase string) bool {
+	return phase == "Succeeded" || phase == "Failed" || phase == "Cancelled"
+}
+
 // phase says how a run is in a few words.
 func phase(r api.RunSummary) string {
 	s := line(r.Phase)
 	switch {
-	case r.Paused:
+	case r.Paused && !over(r.Phase): // a run that was paused stays marked when it ends
 		s = "Paused"
 	case r.Reason != "":
 		s += ": " + line(r.Reason)

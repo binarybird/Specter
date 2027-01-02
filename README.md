@@ -175,7 +175,7 @@ Enter open · ↑↓ move · / filter · : command · ? help · q quit
 ```
 
 - **Look:** open a run to see its tasks, agents, escalations and result, then an agent to follow its transcript as it grows. Workspaces, tool servers, secrets (never their values), usage and the audit log have views too.
-- **Step in:** `:run TEAM REQUEST` starts a run. `:pause`, `:resume`, `:cancel` and `:budget` act on what is selected, and `@coder-0 Use the v2 API.` tells an agent something.
+- **Step in:** `:run TEAM REQUEST` starts a run. `:pause`, `:resume`, `:cancel` and `:budget` act on what is open or selected, and `@coder-0 Use the v2 API.` tells an agent something.
 - **Leave:** nothing stops. If `specterd` goes away, the console says so and goes on once it is back.
 
 [The console](docs/console.md) explains all keys and commands. It uses only the public API, so you can also [write your own](docs/api-clients.md).

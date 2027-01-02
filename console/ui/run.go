@@ -82,12 +82,12 @@ func (s *runScreen) about(u *ui, width int) (lines []string) {
 	}
 	st := s.run.Status
 	state := withReason(st.Phase, st.Reason)
-	if st.Paused {
+	if st.Paused && !over(st.Phase) {
 		state = "Paused"
 	}
 	ended := 0
 	for _, t := range st.Tasks {
-		if t.Phase == "Succeeded" || t.Phase == "Failed" || t.Phase == "Cancelled" {
+		if over(t.Phase) {
 			ended++
 		}
 	}

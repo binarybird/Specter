@@ -23,6 +23,8 @@ type transcript struct {
 	gone   bool
 	all    bool // of long tool results
 	scroll scroller
+	width  int // for which the turns were drawn last, like long
+	long   bool
 }
 
 type talk struct {
@@ -128,9 +130,20 @@ func (t *transcript) view(_ *ui, width, height int) (lines []string) {
 	case len(t.entries) == 0:
 		lines = append(lines, "", faint.Render("  Nothing yet. What the agent does appears here."))
 	}
+	// Turns that get another height must not move the reader to another turn.
+	moved := !t.scroll.end && (t.width != width || t.long != t.all)
+	top, within := 0, t.scroll.top
+	for moved && top < len(t.entries)-1 && within >= len(t.entries[top].lines) {
+		within -= len(t.entries[top].lines)
+		top++
+	}
+	t.width, t.long = width, t.all
 	total := 0
-	for _, e := range t.entries {
+	for i, e := range t.entries {
 		e.draw(width, t.all)
+		if moved && i == top {
+			t.scroll.top = total + max(0, min(within, len(e.lines)-1))
+		}
 		total += len(e.lines)
 	}
 	from, to := t.scroll.window(total, max(1, height-len(lines)))

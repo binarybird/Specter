@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -36,7 +37,8 @@ type column struct {
 type table struct {
 	title   string
 	columns []column
-	empty   string // what to say without rows
+	empty   string           // what to say without rows
+	nothing func(*ui) string // or what to say instead, if it is not empty
 	local   func(*ui) []row
 	load    func(ctx context.Context, after string) (rows []row, next string, err error)
 	live    bool // load again when a run changes
@@ -231,7 +233,7 @@ func (t *table) update(u *ui, m tea.Msg) tea.Cmd {
 		t.set(m.rows)
 		return t.more(u)
 	case tick:
-		old := t.live && t.version != u.state.version || t.err != nil
+		old := t.live && t.version != u.state.version || temporary(t.err)
 		if old && t.load != nil && u.now().Sub(t.loadedAt) >= t.pause {
 			return t.fetch(u, true)
 		}
@@ -297,7 +299,11 @@ func (t *table) view(u *ui, width, height int) (lines []string) {
 		case t.ready && t.words != "":
 			return append(lines, "", faint.Render(fit("  Nothing matches. Esc shows all.", width)))
 		case t.ready:
-			for _, l := range wrap(t.empty, width-2) {
+			why := t.empty
+			if t.nothing != nil {
+				why = cmp.Or(t.nothing(u), why)
+			}
+			for _, l := range wrap(why, width-2) {
 				lines = append(lines, faint.Render("  "+l))
 			}
 		}
@@ -306,7 +312,7 @@ func (t *table) view(u *ui, width, height int) (lines []string) {
 	t.height = max(1, height-1)
 	t.first = max(0, min(t.first, t.index, len(t.shown)-t.height))
 	t.first = max(t.first, t.index-t.height+1)
-	if t.first > 0 && t.first == t.index && t.shown[t.first-1].head {
+	if t.height > 1 && t.first > 0 && t.first == t.index && t.shown[t.first-1].head {
 		t.first-- // the heading of what is selected
 	}
 	rows := t.shown[t.first:min(len(t.shown), t.first+t.height)]
