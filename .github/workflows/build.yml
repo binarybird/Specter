@@ -37,8 +37,12 @@ jobs:
           if [ -n "$files" ]; then echo "Run gofmt on:"; echo "$files"; exit 1; fi
       - name: Check go.mod
         run: |
-          go mod tidy -diff && go mod verify
-          cd console && go mod tidy -diff && go mod verify
+          go mod tidy -diff
+          (cd console && go mod tidy -diff)
+          # Alone, the console cannot be verified: its module specter is a folder.
+          export GOWORK="$RUNNER_TEMP/go.work"
+          go work init . ./console
+          go mod verify
       - name: Build
         run: |
           CGO_ENABLED=0 go build -o bin/ ./cmd/...
